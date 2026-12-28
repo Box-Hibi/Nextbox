@@ -29,10 +29,14 @@ impl Repeat {
         }
     }
 }
+pub enum Input {
+    Local(PathBuf),
+    Online(String, bool),
+}
 pub enum Command {
-    Start(Vec<(Id, PathBuf)>, usize),
+    Start(Vec<(Id, Input)>, usize),
     Jump(usize),
-    Reorder(Id, Vec<(Id, PathBuf)>),
+    Reorder(Id, Vec<(Id, Input)>),
     Toggle,
     Next,
     Prev,
@@ -44,6 +48,7 @@ pub enum Command {
 pub struct Status {
     pub id: Option<Id>,
     pub playing: bool,
+    pub loading: bool,
     pub pos: f32,
     pub duration: f32,
     pub error: Option<String>,
@@ -77,8 +82,11 @@ impl Engine {
 #[derive(Default)]
 struct Player {
     sink: Option<Sink>,
+    pending: Option<crate::stream::Pending>,
+    failed: Option<Arc<std::sync::atomic::AtomicBool>>,
+
     stream: Option<OutputStream>,
-    queue: Vec<(Id, PathBuf)>,
+    queue: Vec<(Id, Input)>,
     index: usize,
     repeat: Repeat,
     volume: f32,
@@ -99,10 +107,7 @@ fn advance(at: usize, len: usize, repeat: Repeat, automatic: bool) -> Option<usi
     }
 }
 impl Player {
-    fn open(&mut self) -> Result<(), String> {
-        let (_, path) = &self.queue[self.index];
-        let file = File::open(path).map_err(|_| "Archivo inaccesible. Comprueba su ubicación.")?;
-        let audio = Decoder::try_from(file).map_err(|_| "No se pudo decodificar esta pista.")?;
+    fn play(&mut self, audio: impl Source + Send + 'static) -> Result<(), String> {
         if self.stream.is_none() {
             self.stream = Some(
                 OutputStreamBuilder::open_default_stream()
@@ -114,12 +119,15 @@ impl Player {
         self.status.duration = audio.total_duration().unwrap_or_default().as_secs_f32();
         sink.append(audio);
         self.sink = Some(sink);
+        self.status.playing = true;
         Ok(())
     }
     fn start(&mut self, index: usize) {
         let Some(&(id, _)) = self.queue.get(index) else {
             return;
         };
+        self.pending.take();
+        self.failed.take();
         self.sink.take();
         self.index = index;
         self.status = Status {
@@ -127,13 +135,41 @@ impl Player {
             generation: self.status.generation + 1,
             ..Default::default()
         };
-        match self.open() {
-            Ok(()) => self.status.playing = true,
-            Err(e) => {
-                self.status.error = Some(e);
-                self.stream.take();
+        match &self.queue[index].1 {
+            Input::Local(path) => {
+                let result = File::open(path)
+                    .map_err(|_| "Archivo inaccesible. Comprueba su ubicación.".to_string())
+                    .and_then(|file| {
+                        Decoder::try_from(file)
+                            .map_err(|_| "No se pudo decodificar esta pista.".to_string())
+                    })
+                    .and_then(|audio| self.play(audio));
+                if let Err(msg) = result {
+                    self.status.error = Some(msg);
+                    self.stream.take();
+                }
+            }
+            Input::Online(id, eco) => {
+                self.status.loading = true;
+                self.pending = Some(crate::stream::Pending::start(id.clone(), *eco));
             }
         }
+    }
+    fn poll_stream(&mut self) -> bool {
+        let Some(result) = self.pending.as_ref().and_then(|s| s.poll()) else {
+            return false;
+        };
+        self.pending.take();
+        self.status.loading = false;
+        let outcome = result.map_err(str::to_owned).and_then(|audio| {
+            self.failed = Some(audio.failed.clone());
+            self.play(audio)
+        });
+        if let Err(msg) = outcome {
+            self.status.error = Some(msg);
+            self.stream.take();
+        }
+        true
     }
     fn step(&mut self, auto: bool) {
         if let Some(i) = advance(self.index, self.queue.len(), self.repeat, auto) {
@@ -162,7 +198,11 @@ impl Player {
                 }
             }
             Toggle => {
-                if let Some(s) = &self.sink {
+                if self.pending.take().is_some() {
+                    self.status.loading = false;
+                    self.status.error =
+                        Some("Carga cancelada. Pulsa reproducir para volver a intentar.".into());
+                } else if let Some(s) = &self.sink {
                     if s.is_paused() {
                         s.play()
                     } else {
@@ -199,13 +239,29 @@ impl Player {
     fn run(mut self, rx: Receiver<Command>, out: Arc<Mutex<Status>>, ctx: Context) {
         loop {
             let mut changed = true;
-            if self.status.playing {
+            if self.status.playing || self.pending.is_some() {
                 match rx.recv_timeout(Duration::from_millis(40)) {
                     Ok(c) => self.command(c),
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(_) => {
-                        if self.sink.as_ref().is_some_and(Sink::empty) {
-                            self.step(true)
+                        if self.pending.is_some() {
+                            changed = self.poll_stream();
+                        } else if self.sink.as_ref().is_some_and(Sink::empty) {
+                            if self
+                                .failed
+                                .as_ref()
+                                .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                            {
+                                self.status.error = Some(
+                                    "Se interrumpió el audio. Pulsa reproducir para reintentar."
+                                        .into(),
+                                );
+                                self.status.playing = false;
+                                self.sink.take();
+                                self.stream.take();
+                            } else {
+                                self.step(true)
+                            }
                         } else {
                             changed = false
                         }
@@ -243,7 +299,7 @@ mod tests {
     fn missing_file_is_recoverable() {
         let mut p = Player::default();
         p.command(Command::Start(
-            vec![(0, PathBuf::from("missing-file-for-test.wav"))],
+            vec![(0, Input::Local(PathBuf::from("missing-file-for-test.wav")))],
             0,
         ));
         assert!(p.status.error.is_some() && !p.status.playing);

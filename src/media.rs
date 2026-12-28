@@ -101,7 +101,7 @@ struct ResultItem {
     words: Words,
     clip: Option<PathBuf>,
 }
-type Request = (u64, Vec<(Id, PathBuf, Extras)>);
+type Request = (u64, Vec<(Id, PathBuf, Extras, Option<String>)>);
 pub struct Cache {
     pub items: HashMap<Id, Art>,
     rx: Receiver<ResultItem>,
@@ -128,12 +128,16 @@ impl Cache {
                         task = newer;
                     }
                     let (epoch, files) = task;
-                    for (key, path, extra) in files {
+                    for (key, path, extra, remote) in files {
                         if let Ok(next) = requests.try_recv() {
                             task = next;
                             continue 'update;
                         }
-                        let photo = library::cover(&path, if thumbs { 88 } else { 512 });
+                        let photo = if let Some(url) = remote {
+                            catalog::agent().ok().and_then(|a| catalog::cover(&a, &url))
+                        } else {
+                            library::cover(&path, if thumbs { 88 } else { 512 })
+                        };
                         if thumbs {
                             if results
                                 .send(ResultItem {
@@ -199,6 +203,7 @@ impl Cache {
                     id,
                     db.tracks[id].path.clone(),
                     db.extras.get(&id).cloned().unwrap_or_default(),
+                    db.remote.get(&id).map(|s| s.art.clone()),
                 )
             })
             .collect();

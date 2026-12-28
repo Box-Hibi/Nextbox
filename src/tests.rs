@@ -261,7 +261,7 @@ fn switch_tabs_preserves_local_song_and_clock() {
     }
 }
 #[test]
-fn online_cover_opens_provider() {
+fn online_cover_starts_native_queue() {
     let dir = Temp::new();
     let ctx = Context::default();
     let mut app = sample(&ctx, &dir, 0);
@@ -277,10 +277,15 @@ fn online_cover_opens_provider() {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
     click(&ctx, &mut app, pos2(694., 164.));
-    assert_eq!(
-        app.online.web.as_deref(),
-        Some("https://music.youtube.com/watch?v=abcdefghijk")
-    );
+    assert_eq!(app.queue, [0]);
+    assert!(app.gallery.open);
+    assert_eq!(app.db.remote[&0].id, "abcdefghijk");
+    assert!(app.db.tracks[0].path.as_os_str().is_empty());
+    app.go(Page::Library);
+    assert!(app.visible.is_empty());
+    app.like(0);
+    app.go(Page::Likes);
+    assert_eq!(app.visible, [0]);
 }
 
 #[test]
@@ -321,7 +326,7 @@ fn browse_and_style_controls_are_interactive() {
     }
     click(&ctx, &mut app, pos2(491., 484.));
     assert_eq!(app.scene.focus, 1);
-    assert!(app.online.web.is_none());
+    assert!(app.queue.is_empty());
     click(&ctx, &mut app, pos2(804., 44.));
     assert!(app.scene.settings);
     for _ in 0..2 {

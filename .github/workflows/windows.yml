@@ -16,6 +16,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Empaquetar y probar el motor de Android
+        shell: pwsh
+        run: ./scripts/motor.ps1
       - name: Verificar Rust
         run: |
           rustup default stable
@@ -41,7 +48,7 @@ jobs:
       - name: Preparar paquete portable
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path dist
+          New-Item -ItemType Directory -Path dist -Force
           Copy-Item target/release/nextbox.exe dist/Nextbox.exe
           Copy-Item scripts/medir.ps1, README.md, assets/OFL.txt dist/
           Get-FileHash dist/Nextbox.exe
@@ -76,11 +83,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "windows-0.3.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $tag = "windows-0.4.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           $zip = 'Nextbox-Windows-x64.zip'
-          Compress-Archive -Path dist/* -DestinationPath $zip
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path dist).Path, (Join-Path $PWD $zip))
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD $zip))
+          try {
+            foreach ($item in 'Nextbox.exe','motor/runtime/bin/java.exe','motor/classes/Catalog.class','motor/lib/NewPipeExtractor.jar') {
+              if (!$archive.GetEntry($item)) {throw "Falta $item en el ZIP"}
+            }
+          } finally { $archive.Dispose() }
           $hash = (Get-FileHash $zip).Hash
           "ZIP | $((Get-Item $zip).Length) bytes | SHA256 $hash"
-          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Nueva interfaz de cristal con cuatro tonos, control de transparencia y portadas de mayor resolución. Reproducción en línea con YouTube Music y WebView2. Tres vistas para archivos locales. Binario sin firma digital. SHA256 del ZIP $hash"
+          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Nueva interfaz de cristal con cuatro tonos, control de transparencia y portadas de mayor resolución. Adaptador de audio de Android y reproducción nativa con Rust. Conserva la carpeta motor junto a Nextbox.exe. Binario sin firma digital. SHA256 del ZIP $hash"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets,url

@@ -15,8 +15,6 @@ use winit::{
 };
 
 struct Desktop {
-    #[cfg(windows)]
-    web: Option<wry::WebView>,
     ctx: Context,
     app: App,
     window: Option<Arc<Window>>,
@@ -43,8 +41,6 @@ pub fn run() -> Result<(), winit::error::EventLoopError> {
         std::env::args_os().skip(1).map(PathBuf::from).collect(),
     );
     let mut shell = Desktop {
-        #[cfg(windows)]
-        web: None,
         ctx,
         app,
         window: None,
@@ -69,43 +65,6 @@ impl Desktop {
         let state = self.input.as_mut().unwrap();
         let raw = state.take_egui_input(window);
         let mut out = self.ctx.run(raw, |ctx| self.app.draw(ctx));
-        #[cfg(windows)]
-        if let Some(url) = &self.app.online.web {
-            use wry::{
-                dpi::{PhysicalPosition, PhysicalSize},
-                Rect,
-            };
-            let top = (60. * out.pixels_per_point).round() as u32;
-            let bounds = Rect {
-                position: PhysicalPosition::new(0, top as i32).into(),
-                size: PhysicalSize::new(size.width, size.height.saturating_sub(top).max(1)).into(),
-            };
-            if let Some(web) = &self.web {
-                let _ = web.set_bounds(bounds);
-            } else {
-                match wry::WebViewBuilder::new()
-                    .with_bounds(bounds)
-                    .with_incognito(true)
-                    .with_navigation_handler(|s| allowed(&s))
-                    .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-                    .with_url(url)
-                    .build_as_child(window.as_ref())
-                {
-                    Ok(web) => {
-                        self.web = Some(web);
-                        window.request_redraw();
-                    }
-                    Err(_) => {
-                        external(url);
-                        self.app.online.web = None;
-                        self.app.note("Se abrió YouTube Music en el navegador.");
-                        window.request_redraw();
-                    }
-                }
-            }
-        } else if self.web.take().is_some() {
-            window.request_redraw();
-        }
         state.handle_platform_output(window, std::mem::take(&mut out.platform_output));
         let delay = out.viewport_output[&ViewportId::ROOT].repaint_delay;
         let surface = self.surface.as_mut().unwrap();
@@ -191,30 +150,6 @@ impl ApplicationHandler<()> for Desktop {
         events.set_control_flow(control);
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        #[cfg(windows)]
-        self.web.take();
         self.app.save_db();
-    }
-}
-
-#[cfg(windows)]
-fn allowed(s: &str) -> bool {
-    url::Url::parse(s).is_ok_and(|u| {
-        u.scheme() == "https"
-            && matches!(
-                u.host_str(),
-                Some(
-                    "music.youtube.com"
-                        | "www.youtube.com"
-                        | "consent.youtube.com"
-                        | "consent.google.com"
-                )
-            )
-    })
-}
-#[cfg(windows)]
-pub fn external(s: &str) {
-    if allowed(s) {
-        let _ = std::process::Command::new("explorer.exe").arg(s).spawn();
     }
 }

@@ -160,7 +160,7 @@ fn pill(ui: &mut Ui, r: Rect, icon: &str, s: &str, primary: bool) -> bool {
     } else {
         bubble(ui, r, res.hovered());
     }
-    if primary {
+    if primary && icon != ic::PLUS {
         glyph(ui, r.left_center() + vec2(22., 0.), icon, 18., c);
     } else {
         center(ui, r.left_center() + vec2(22., 0.), icon, 18., c);
@@ -315,6 +315,7 @@ impl App {
             170.,
             (bottom - sep - 124.).max(36.),
         )));
+        list.set_clip_rect(list.max_rect().intersect(ui.clip_rect()));
         ScrollArea::vertical()
             .drag_to_scroll(false)
             .id_salt("playlists")
@@ -432,7 +433,7 @@ impl App {
         }
         if pill(
             ui,
-            rect(end - 280., 23., 132., 38.),
+            rect(end - 292., 23., 124., 38.),
             ic::FOLDER_PLUS,
             "Carpeta",
             false,
@@ -441,14 +442,14 @@ impl App {
         }
         if pill(
             ui,
-            rect(end - 138., 23., 138., 38.),
+            rect(end - 158., 23., 158., 38.),
             ic::PLUS,
             "Añadir música",
             true,
         ) {
             self.pick(ui.ctx(), false)
         }
-        if self.db.tracks.is_empty() && self.page == Page::Library {
+        if self.db.tracks.len() == self.db.remote.len() && self.page == Page::Library {
             let hero = rect(x, 94., width, (bottom - 166.).min(352.));
             let size = (hero.height() - 12.).min(width * 0.44);
             self.scene.vinyl(
@@ -558,6 +559,7 @@ impl App {
         block(ui, rect(x, 219., width, 1.), 0, LINE);
         let mut list = ui.new_child(UiBuilder::new().max_rect(rect(x, 226., width, bottom - 232.)));
         list.spacing_mut().item_spacing.y = 2.;
+        list.set_clip_rect(list.max_rect().intersect(ui.clip_rect()));
         let mut play = None;
         let mut like = None;
         let mut add = None;
@@ -732,7 +734,11 @@ impl App {
             ui,
             104.,
             y + 59.,
-            song.map_or("Sin reproducción", |t| t.artist.as_str()),
+            if self.now.loading {
+                "Conectando…"
+            } else {
+                song.map_or("Sin reproducción", |t| t.artist.as_str())
+            },
             13.,
             DIM,
             left - 108.,
@@ -942,40 +948,6 @@ impl App {
 }
 
 impl App {
-    pub fn open_music(&mut self, url: String) {
-        if self.now.playing {
-            self.engine.send(Command::Toggle);
-        }
-        self.online.web = Some(url)
-    }
-    pub fn web_header(&mut self, ctx: &Context) {
-        CentralPanel::default()
-            .frame(Frame::NONE.fill(SIDE))
-            .show(ctx, |ui| {
-                if pill(
-                    ui,
-                    rect(12., 10., 143., 40.),
-                    ic::ARROW_LEFT,
-                    "Nextbox",
-                    false,
-                ) {
-                    self.online.web = None;
-                }
-                title(ui, 177., 30., "YouTube Music", 18., WHITE, 190.);
-                #[cfg(windows)]
-                if pill(
-                    ui,
-                    rect(ui.max_rect().width() - 223., 10., 211., 40.),
-                    ic::ARROW_SQUARE_OUT,
-                    "Abrir en navegador",
-                    false,
-                ) {
-                    if let Some(url) = self.online.web.take() {
-                        crate::desktop::external(&url)
-                    }
-                }
-            });
-    }
     fn options(&mut self, ctx: &Context) {
         if !self.scene.settings {
             return;
@@ -1074,12 +1046,12 @@ impl App {
         picture(ui, art, self.online.pics.get(&song.id), 18);
         let mid = w * 0.5;
         title(ui, 106., y + 36., &song.name, 16., WHITE, mid - 230.);
-        text(ui, 106., y + 59., "YouTube Music", 13., DIM);
+        title(ui, 106., y + 59., &song.artist, 13., DIM, mid - 230.);
         if hit(ui, rect(34., y + 11., mid - 154., 74.), Sense::click())
-            .on_hover_text("Abrir en YouTube Music")
+            .on_hover_text("Reproducir en Nextbox")
             .clicked()
         {
-            self.open_music(song.url());
+            self.play_online(self.scene.focus);
         }
         let cy = y + 47.;
         for (d, icon, tip) in [
@@ -1100,8 +1072,8 @@ impl App {
         let res = hit(ui, play, Sense::click());
         mint_button(ui, play, res.hovered());
         glyph(ui, play.center() + vec2(1., 0.), ic::PLAY, 23., BG);
-        if res.on_hover_text("Escuchar en YouTube Music").clicked() {
-            self.open_music(song.url());
+        if res.on_hover_text("Escuchar en Nextbox").clicked() {
+            self.play_online(self.scene.focus);
         }
         if pill(
             ui,
@@ -1115,11 +1087,11 @@ impl App {
         if button(
             ui,
             rect(w - 80., cy - 20., 40., 40.),
-            ic::ARROW_SQUARE_OUT,
-            "Ver en YouTube Music",
+            ic::QUEUE,
+            "A continuación",
             WHITE,
         ) {
-            self.open_music(self.online.feed.url());
+            self.go(Page::Queue);
         }
     }
     fn discover(&mut self, ui: &mut Ui, w: f32, bottom: f32) {
@@ -1143,7 +1115,11 @@ impl App {
                 .id_salt("music-search")
                 .char_limit(140)
                 .font(FontId::proportional(16.))
-                .hint_text("Buscar canciones o artistas")
+                .hint_text(if w < 930. {
+                    "Buscar música"
+                } else {
+                    "Buscar canciones o artistas"
+                })
                 .frame(false),
         );
         if !self.online.input.is_empty()
@@ -1206,12 +1182,13 @@ impl App {
                 }
                 if pill(
                     ui,
-                    rect(x + 143., cy + 36., 212., 43.),
-                    ic::ARROW_SQUARE_OUT,
-                    "Abrir YouTube Music",
+                    rect(x + 143., cy + 36., 155., 43.),
+                    ic::COMPASS,
+                    "Descubre",
                     false,
                 ) {
-                    self.open_music(self.online.feed.url())
+                    self.online.input.clear();
+                    self.feed(Feed::Home);
                 }
             } else {
                 let cy = bottom * 0.46;
@@ -1401,16 +1378,16 @@ impl App {
             self.feed(catalog::Feed::Radio(song.id.clone(), song.name.clone()));
         } else {
             self.scene.focus = idx;
-            self.open_music(song.url());
+            self.play_online(self.scene.focus);
         }
     }
     fn feature(&mut self, ui: &mut Ui, x: f32, span: f32, r: Rect) {
         let song = self.online.songs[self.scene.focus].clone();
         let cy = r.center().y;
-        let h = r.height().max(145.);
-        let size = (h - 12.).clamp(136., (span * 0.31).max(136.));
+        let h = r.height().max(124.);
+        let size = (h - 12.).clamp(112., (span * 0.31).max(112.));
         let compact = h < 207.;
-        let dy = if compact { 37. } else { 51. };
+        let dy = if compact { 32. } else { 51. };
         let at = ui.input(|i| i.time) - self.scene.focus_at;
         let slide = if self.scene.focus_at > 0. && (0.0..0.38).contains(&at) {
             ui.ctx().request_repaint();
@@ -1429,7 +1406,7 @@ impl App {
             .translate(vec2(size * (0.435 - 0.30 * slide), 0.));
         self.scene.vinyl(ui, record);
         let width = (art.left() - x - 39. - slide * 35.).max(218.);
-        let by = cy - 1.75 * dy;
+        let by = cy - 1.56 * dy;
         glyph(ui, pos2(x + 11., by), ic::WAVEFORM, 21., AQUA);
         title(ui, x + 29., by, "DESTACADA", 12., AQUA, width - 31.);
         let font = (width * 1.56 / (song.name.chars().count().max(1) as f32)).clamp(
@@ -1461,9 +1438,9 @@ impl App {
         );
         picture(ui, art, self.online.pics.get(&song.id), 18);
         let cover =
-            hit(ui, art.union(record), Sense::click()).on_hover_text("Abrir en YouTube Music");
+            hit(ui, art.union(record), Sense::click()).on_hover_text("Reproducir en Nextbox");
         if listen || cover.clicked() {
-            self.open_music(song.url());
+            self.play_online(self.scene.focus);
         }
         if radio {
             self.feed(catalog::Feed::Radio(song.id, song.name));

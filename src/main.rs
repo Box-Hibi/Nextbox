@@ -5,6 +5,7 @@ mod gallery;
 mod glass;
 mod library;
 mod media;
+mod stream;
 #[cfg(test)]
 mod tests;
 mod video;
@@ -185,7 +186,9 @@ impl App {
         let db = &self.db;
         self.visible = match self.page {
             Page::Online => vec![],
-            Page::Library => (0..db.tracks.len()).collect(),
+            Page::Library => (0..db.tracks.len())
+                .filter(|i| !db.remote.contains_key(i))
+                .collect(),
             Page::Likes => (0..db.tracks.len())
                 .filter(|i| db.likes.contains(i))
                 .collect(),
@@ -203,6 +206,20 @@ impl App {
             });
         }
     }
+    fn play_online(&mut self, index: usize) {
+        if index >= self.online.songs.len() {
+            return;
+        }
+        self.scene.focus = index;
+        self.queue = self
+            .online
+            .songs
+            .iter()
+            .map(|s| self.db.register(s))
+            .collect();
+        self.changed();
+        self.start_queue(index);
+    }
     fn play(&mut self, index: usize, shuffle: bool) {
         if index >= self.visible.len() {
             return;
@@ -212,11 +229,12 @@ impl App {
         if shuffle {
             fastrand::shuffle(&mut self.queue);
         }
+        self.start_queue(index);
+    }
+    fn start_queue(&mut self, index: usize) {
+        self.gallery.open = true;
         self.engine.send(Command::Start(
-            self.queue
-                .iter()
-                .map(|&i| (i, self.db.tracks[i].path.clone()))
-                .collect(),
+            self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
             index,
         ));
         if self.page == Page::Queue {
@@ -225,9 +243,7 @@ impl App {
     }
     fn toggle(&mut self) {
         if self.page == Page::Online && self.now.id.is_none() {
-            if let Some(song) = self.online.songs.get(self.scene.focus) {
-                self.open_music(song.url());
-            }
+            self.play_online(self.scene.focus);
             return;
         }
         if self.now.id.is_some() {
@@ -274,6 +290,13 @@ impl App {
         }
         self.now = next;
         self.cache.drain(ctx);
+        for (id, item) in &mut self.cache.items {
+            if let Some(song) = self.db.remote.get(id) {
+                if let Some(tex) = self.online.pics.get(&song.id) {
+                    item.texture = Some(tex.clone());
+                }
+            }
+        }
         self.thumbnails.drain(ctx);
         self.art = self
             .now
@@ -332,14 +355,6 @@ impl App {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
-        if self.online.web.is_some() {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.online.web = None;
-            } else {
-                self.web_header(ctx);
-                return;
-            }
-        }
         self.import(ctx, drops);
         if self.gallery.open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.gallery.open = false;

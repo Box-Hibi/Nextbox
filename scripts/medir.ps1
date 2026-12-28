@@ -9,10 +9,10 @@ $samples = for ($i=0; $i -lt $Segundos; $i++) {
     $player.Refresh()
     if ($player.HasExited) {break}
     $ids = @([int]$player.Id)
-    $web = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" -Property ProcessId,ParentProcessId)
+    $motor = @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -Property ProcessId,ParentProcessId)
     do {
         $last = $ids.Count
-        foreach ($child in $web) {
+        foreach ($child in $motor) {
             if ($ids -contains [int]$child.ParentProcessId -and $ids -notcontains [int]$child.ProcessId) { $ids += [int]$child.ProcessId }
         }
     } while ($ids.Count -gt $last)

@@ -470,10 +470,7 @@ impl App {
                 fastrand::shuffle(&mut self.queue[k + 1..]);
                 self.engine.send(Command::Reorder(
                     id,
-                    self.queue
-                        .iter()
-                        .map(|&i| (i, self.db.tracks[i].path.clone()))
-                        .collect(),
+                    self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
                 ));
                 self.gallery.transition(&self.queue, None, id, 0.);
                 self.cache.plan(&self.db, &self.gallery.neighbors);
@@ -956,7 +953,9 @@ impl App {
                     self.like(show)
                 }
                 self.strip(ui, &l, color, id);
-                if let Some(msg) = &self.now.error {
+                if self.now.loading {
+                    l.text(800., 793., "Conectando con el audio…", 24., ink);
+                } else if let Some(msg) = &self.now.error {
                     l.text(
                         800.,
                         793.,

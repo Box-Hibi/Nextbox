@@ -36,6 +36,7 @@ pub struct Playlist {
 #[serde(default)]
 pub struct Library {
     pub tracks: Vec<Track>,
+    pub remote: std::collections::HashMap<Id, crate::catalog::Song>,
     pub likes: HashSet<Id>,
     pub lists: Vec<Playlist>,
     pub history: Vec<Id>,
@@ -51,6 +52,7 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             tracks: vec![],
+            remote: Default::default(),
             likes: HashSet::new(),
             lists: vec![],
             history: vec![],
@@ -68,6 +70,32 @@ pub fn location() -> Option<PathBuf> {
     ProjectDirs::from("", "Box-Hibi", "Nextbox").map(|d| d.data_local_dir().join("library.json"))
 }
 impl Library {
+    pub fn register(&mut self, song: &crate::catalog::Song) -> Id {
+        let id = self
+            .remote
+            .iter()
+            .find_map(|(&id, t)| (t.id == song.id).then_some(id))
+            .unwrap_or_else(|| {
+                let id = self.tracks.len();
+                self.tracks.push(Track {
+                    path: PathBuf::new(),
+                    title: song.name.clone(),
+                    artist: song.artist.clone(),
+                    album: "En línea".into(),
+                    seconds: 0,
+                });
+                id
+            });
+        self.remote.insert(id, song.clone());
+        id
+    }
+    pub fn input(&self, id: Id) -> crate::engine::Input {
+        match self.remote.get(&id) {
+            Some(s) => crate::engine::Input::Online(s.id.clone(), self.game),
+            None => crate::engine::Input::Local(self.tracks[id].path.clone()),
+        }
+    }
+
     pub fn read(path: &Path) -> io::Result<Self> {
         let f = match fs::File::open(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
@@ -75,6 +103,8 @@ impl Library {
         };
         let mut db: Self = serde_json::from_reader(io::BufReader::new(f))?;
         let n = db.tracks.len();
+        db.remote
+            .retain(|id, s| *id < n && crate::catalog::valid_id(&s.id));
         db.likes.retain(|i| *i < n);
         db.history.retain(|i| *i < n);
         for list in &mut db.lists {

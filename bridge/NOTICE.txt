@@ -1,0 +1,8 @@
+Nextbox desktop adapter. Derived from Box-Hibi/NyxBox, nextbox-beta, Catalog.java.
+The isolated adapter includes its source and is distributed under GPL-3.0-or-later.
+NewPipe Extractor v0.27.1, Team NewPipe (GPL-3.0-or-later).
+Source: https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1
+Versioned library coordinates and hashes are in libraries.json.
+Additional components: nanojson (MIT), jsoup (MIT), jsr305 (BSD),
+protobuf-javalite (BSD), Rhino and Rhino Engine (MPL-2.0).
+The private OpenJDK runtime is built with Temurin 21. See runtime/legal.

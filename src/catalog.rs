@@ -1,4 +1,4 @@
-// Metadata only. Playback stays in YouTube Music's own site.
+// Metadata only. Playback is handled by the native engine.
 use super::*;
 use serde_json::{json, Value};
 use std::{
@@ -30,17 +30,6 @@ impl Feed {
             Self::Radio(_, s) => format!("Radio de {s}"),
         }
     }
-    pub fn url(&self) -> String {
-        match self {
-            Self::Search(q) => format!(
-                "{BASE}/search?q={}",
-                url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>()
-            ),
-            Self::Charts => format!("{BASE}/charts"),
-            Self::Radio(id, _) if valid_id(id) => format!("{BASE}/watch?v={id}&list=RDAMVM{id}"),
-            _ => HOME.into(),
-        }
-    }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Song {
@@ -49,12 +38,7 @@ pub struct Song {
     pub artist: String,
     pub art: String,
 }
-impl Song {
-    pub fn url(&self) -> String {
-        format!("{BASE}/watch?v={}", self.id)
-    }
-}
-fn valid_id(s: &str) -> bool {
+pub fn valid_id(s: &str) -> bool {
     s.len() == 11
         && s.bytes()
             .all(|x| x.is_ascii_alphanumeric() || b"_-".contains(&x))
@@ -152,7 +136,7 @@ fn collect(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Song>) {
         _ => {}
     }
 }
-fn agent() -> Fallible<ureq::Agent> {
+pub fn agent() -> Fallible<ureq::Agent> {
     let tls = native_tls::TlsConnector::new()?;
     Ok(ureq::AgentBuilder::new()
         .user_agent(UA)
@@ -235,7 +219,7 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<Vec<Song
     }
     Ok(result)
 }
-fn cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
+pub fn cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
     // Album tiles may be supplied as tiny list thumbnails.
     if let Some((base, size)) = url.rsplit_once("=w") {
         if size.starts_with("120-h120-")
@@ -296,7 +280,6 @@ pub struct Online {
     pub input: String,
     pub loading: bool,
     pub failed: bool,
-    pub web: Option<String>,
     pub started: bool,
     tx: mpsc::Sender<(usize, Feed)>,
     rx: Receiver<(usize, Answer)>,
@@ -356,7 +339,6 @@ impl Online {
             pics: HashMap::new(),
             loading: false,
             failed: false,
-            web: None,
             input: String::new(),
             started: false,
             tx,
