@@ -5,6 +5,7 @@ use std::{collections::HashMap, fs, io::Read, path::Path};
 pub struct Line {
     pub at: f32,
     pub words: String,
+    pub beats: Vec<(f32, usize)>,
 }
 #[derive(Default, Clone)]
 pub struct Words {
@@ -16,6 +17,33 @@ fn stamp(s: &str) -> Option<f32> {
     let n = min.parse::<u32>().ok()? as f32;
     let t = sec.replace(',', ".").parse::<f32>().ok()?;
     (n < 1440. && (0.0..60.).contains(&t)).then_some(n * 60. + t)
+}
+// Enhanced LRC as in HikibiBox. Offsets are UTF-8 boundaries in the displayed text.
+fn enhanced(mut raw: &str) -> (String, Vec<(f32, usize)>) {
+    let mut out = String::new();
+    let mut beats = Vec::new();
+    while let Some((before, tail)) = raw.split_once('<') {
+        out.push_str(before);
+        if let Some((t, rest)) = tail.split_once('>') {
+            if let Some(n) = stamp(t) {
+                beats.push((n, out.len()));
+                raw = rest;
+                continue;
+            }
+        }
+        out.push('<');
+        raw = tail;
+    }
+    out.push_str(raw);
+    beats.retain(|&(_, i)| i < out.len());
+    if beats.first().is_none_or(|b| b.1 != 0)
+        || beats
+            .windows(2)
+            .any(|a| a[0].0 > a[1].0 || a[0].1 >= a[1].1)
+    {
+        beats.clear()
+    }
+    (out, beats)
 }
 pub fn lyrics(s: &str) -> Words {
     if s.lines().take(16).any(|l| l.contains(" --> ")) {
@@ -36,6 +64,7 @@ pub fn lyrics(s: &str) -> Words {
             if let Some(at) = stamp(t).filter(|_| !words.is_empty()) {
                 lines.push(Line {
                     at: at + h as f32 * 3600.,
+                    beats: vec![],
                     words: words.chars().take(512).collect(),
                 })
             }
@@ -66,13 +95,23 @@ pub fn lyrics(s: &str) -> Words {
         }
         let words: String = rest.chars().take(512).collect();
         if times.is_empty() {
-            plain.push(Line { at: 0., words })
+            plain.push(Line {
+                at: 0.,
+                words,
+                beats: vec![],
+            })
         } else {
+            let (words, beats) = enhanced(&words);
+            if words.trim().is_empty() {
+                continue;
+            }
+            let first = times[0];
             for at in times.into_iter().take(32) {
                 if lines.len() < 8192 {
                     lines.push(Line {
                         at,
                         words: words.clone(),
+                        beats: beats.iter().map(|&(t, i)| (t + at - first, i)).collect(),
                     })
                 }
             }
@@ -85,7 +124,10 @@ pub fn lyrics(s: &str) -> Words {
         };
     }
     for l in &mut lines {
-        l.at = (l.at - shift).max(0.)
+        l.at = (l.at - shift).max(0.);
+        for b in &mut l.beats {
+            b.0 = (b.0 - shift).max(0.);
+        }
     }
     lines.sort_by(|a, b| a.at.total_cmp(&b.at));
     Words { lines, timed: true }
@@ -145,6 +187,8 @@ fn accent(pic: &ColorImage) -> Color32 {
 }
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Extras {
+    #[serde(default)]
+    pub sync_ms: i32,
     pub lyric: Option<PathBuf>,
     pub clip: Option<PathBuf>,
 }
@@ -194,7 +238,9 @@ impl Cache {
                             continue 'update;
                         }
                         let photo = if let Some(url) = remote {
-                            catalog::agent().ok().and_then(|a| catalog::cover(&a, &url))
+                            catalog::agent().ok().and_then(|a| {
+                                catalog::cached_cover(&a, &url, if thumbs { 88 } else { 384 })
+                            })
                         } else {
                             library::cover(&path, if thumbs { 88 } else { 512 })
                         };
@@ -345,12 +391,34 @@ fn lookup(s: &catalog::Song, duration: f32) -> Option<Words> {
             .ok()?;
         serde_json::from_reader(r.into_reader().take(1_500_000)).ok()
     };
+    let mut exact = None;
+    if duration.is_finite() && duration > 0. {
+        let mut url = url::Url::parse("https://lrclib.net/api/get").ok()?;
+        url.query_pairs_mut()
+            .append_pair("track_name", &s.name)
+            .append_pair("artist_name", &s.artist)
+            .append_pair("duration", &duration.round().to_string());
+        exact = get(url.as_str()).and_then(|v| {
+            choose(
+                &serde_json::Value::Array(vec![v]),
+                &s.name,
+                &s.artist,
+                duration,
+            )
+        });
+        if exact.as_ref().is_some_and(|w| w.timed) {
+            return exact;
+        }
+    }
     let mut url = url::Url::parse("https://lrclib.net/api/search").ok()?;
     url.query_pairs_mut()
         .append_pair("track_name", &s.name)
         .append_pair("artist_name", &s.artist);
     if let Some(w) = get(url.as_str()).and_then(|v| choose(&v, &s.name, &s.artist, duration)) {
         return Some(w);
+    }
+    if exact.is_some() {
+        return exact;
     }
     let mut url = url::Url::parse("https://api.lyrics.ovh/v1").ok()?;
     url.path_segments_mut().ok()?.push(&s.artist).push(&s.name);
@@ -360,6 +428,7 @@ fn lookup(s: &catalog::Song, duration: f32) -> Option<Words> {
 #[derive(Default)]
 pub struct LyricSearch {
     current: Option<Id>,
+    exact_attempted: bool,
     pending: Option<Receiver<Option<Words>>>,
 }
 impl LyricSearch {
@@ -381,7 +450,8 @@ impl LyricSearch {
             self.pending = None;
             return;
         }
-        if self.current != Some(id) {
+        if self.current != Some(id) || (!self.exact_attempted && duration > 0.) {
+            self.exact_attempted = duration > 0.;
             self.current = Some(id);
             let (tx, rx) = mpsc::channel();
             self.pending = Some(rx);
@@ -413,4 +483,14 @@ fn timed_sources_match_recording() {
     assert!(choose(&rows, "Sol", "A", 80.).unwrap().timed);
     assert!(choose(&rows, "Sol", "B", 80.).is_none());
     assert!(choose(&rows, "Sol", "A", 200.).is_none());
+}
+
+#[test]
+fn enhanced_words_use_real_times_and_utf8() {
+    let l = lyrics(
+        "[offset:200]\n[00:02]<00:02>Árbol <00:03>azul<00:04>\n[00:05]<00:06>uno <00:05>dos",
+    );
+    assert_eq!(l.lines[0].words, "Árbol azul");
+    assert_eq!(l.lines[0].beats, vec![(1.8, 0), (2.8, 7)]);
+    assert!(l.lines[1].beats.is_empty());
 }

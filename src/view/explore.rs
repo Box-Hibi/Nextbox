@@ -199,6 +199,26 @@ impl App {
     fn feature(&mut self, ui: &mut Ui, r: Rect) -> Choice {
         let count = self.online.songs.len().min(3);
         self.desk.featured %= count;
+        let now = ui.input(|i| i.time);
+        if self.desk.slide_at <= 0.
+            || ui.rect_contains_pointer(r)
+            || self.scene.settings
+            || self.desk.queue_open
+        {
+            self.desk.slide_at = now + 7.;
+        }
+        if count > 1 && !self.db.reduce_motion {
+            if now >= self.desk.slide_at {
+                self.desk.featured = (self.desk.featured + 1) % count;
+                self.desk.slide_at = now + 7.;
+                if self.now.id.is_none() {
+                    self.scene.focus = self.desk.featured;
+                }
+            }
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(
+                (self.desk.slide_at - now).clamp(0.01, 7.),
+            ));
+        }
         let i = self.desk.featured;
         let s = &self.online.songs[i];
         let palette = self
@@ -210,11 +230,11 @@ impl App {
         let mut paint = ui.new_child(UiBuilder::new().max_rect(r));
         paint.set_clip_rect(ui.clip_rect().intersect(r));
         glass::field(&paint, r, palette, 1.8, true);
-        let x = r.left() + 28.;
+        let x = r.left() + if count > 1 { 48. } else { 28. };
         let y = r.top();
         let h = r.height();
         let d = (h - 38.).min(r.width() * 0.30);
-        let cover = rect(r.right() - d * 1.54 - 13., r.center().y - d * 0.5, d, d);
+        let cover = rect(r.right() - d * 1.54 - 36., r.center().y - d * 0.5, d, d);
         disc(&paint, cover, self.online.pics.get(&s.id), palette[0]);
         let mut action = self.menu(&hit(ui, cover, Sense::click()), i);
         let room = cover.left() - x - 20.;
@@ -251,6 +271,16 @@ impl App {
             action = Some((i, Action::Play))
         }
         if count > 1 {
+            for (x, icon, label, step) in [
+                (r.left() + 21., ic::CARET_LEFT, "Anterior", count - 1),
+                (r.right() - 21., ic::CARET_RIGHT, "Siguiente", 1),
+            ] {
+                if btn(ui, x, r.center().y, icon, label, WHITE) {
+                    self.desk.featured = (i + step) % count;
+                    self.desk.slide_at = now + 7.;
+                    ui.ctx().request_repaint();
+                }
+            }
             for k in 0..count {
                 let p = pos2(
                     r.center().x + (k as f32 - (count - 1) as f32 / 2.) * 21.,
@@ -371,8 +401,9 @@ impl App {
                         action = self.feature(ui, area)
                     }
                     top += h + 26.;
-                    if self.desk.featured < count {
-                        order.remove(self.desk.featured);
+                    // The grid must stay still when the banner rotates.
+                    if count > 1 {
+                        order.remove(0);
                     }
                 } else {
                     top += 12.;
@@ -412,7 +443,7 @@ impl App {
                         }
                         let area = rect(x + (k % cols) as f32 * pitch, top, size, size + 57.);
                         if ui.is_rect_visible(area) {
-                            action = action.or_else(|| self.tile(ui, area, i))
+                            action = action.or(self.tile(ui, area, i))
                         }
                         if k % cols == cols - 1 || k + 1 == order.len() {
                             top += size + 73.;
@@ -441,7 +472,7 @@ impl App {
                 for i in order {
                     let row = rect(x, top, w, 54.);
                     if ui.is_rect_visible(row) {
-                        action = action.or_else(|| self.song_line(ui, row, i))
+                        action = action.or(self.song_line(ui, row, i))
                     }
                     top += 56.;
                 }

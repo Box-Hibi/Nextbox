@@ -415,7 +415,9 @@ pub fn video_id(id: &str) -> Option<String> {
     if song.id != id {
         return None;
     }
-    let kind = find(main, "musicVideoType")?.as_str()?;
+    let kind = find(main, "musicVideoType")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if matches!(kind, "MUSIC_VIDEO_TYPE_OMV" | "MUSIC_VIDEO_TYPE_UGC") {
         return Some(id.into());
     }
@@ -507,7 +509,23 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
     }
     Ok((result, profile))
 }
+#[cfg(test)]
 pub fn cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
+    cached_cover(a, url, 384)
+}
+pub fn cached_cover(a: &ureq::Agent, url: &str, side: u32) -> Option<ColorImage> {
+    let epoch = crate::storage::generation();
+    let path = crate::storage::artwork(url);
+    if let Some(img) = path.as_deref().and_then(|p| crate::storage::read(p, side)) {
+        return Some(img);
+    }
+    let pic = fetch_cover(a, url)?;
+    if let Some(p) = path {
+        let _ = crate::storage::save(&p, &pic, epoch);
+    }
+    Some(thumbnail(pic, side as usize))
+}
+fn fetch_cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
     // Album tiles may be supplied as tiny list thumbnails.
     if let Some((base, size)) = url.rsplit_once("=w") {
         if size.starts_with("120-h120-")
@@ -576,47 +594,17 @@ fn thumbnail(pic: ColorImage, limit: usize) -> ColorImage {
 }
 
 fn portrait(a: &ureq::Agent, id: &str, ver: &mut String) -> Option<ColorImage> {
-    // Only validated channel IDs can name a cache entry.
-    let path = library::location().map(|p| p.with_file_name("portraits").join(format!("{id}.jpg")));
-    if let Some(p) = &path {
-        if p.metadata().is_ok_and(|m| {
-            m.len() < 150_000
-                && m.modified()
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age < Duration::from_secs(14 * 86400))
-        }) {
-            if let Ok(bytes) = std::fs::read(p) {
-                if let Some(pic) = library::decode(&bytes, 160) {
-                    return Some(pic);
-                }
-            }
-        }
+    let epoch = crate::storage::generation();
+    let path = crate::storage::portrait(id)?;
+    if let Some(pic) = crate::storage::read(&path, 160) {
+        return Some(pic);
     }
     let (_, profile) = load(a, &Feed::Artist(id.into(), String::new()), ver).ok()?;
-    let photo = thumbnail(cover(a, &profile?.image)?, 160);
-    if let Some(p) = path {
-        let rgb: Vec<u8> = photo
-            .pixels
-            .iter()
-            .flat_map(|v| [v.r(), v.g(), v.b()])
-            .collect();
-        if let Some(parent) = p.parent() {
-            let _ = std::fs::create_dir_all(parent);
-            if std::fs::read_dir(parent).is_ok_and(|dir| dir.take(512).count() < 512) {
-                let _ = image::save_buffer(
-                    &p,
-                    &rgb,
-                    photo.width() as u32,
-                    photo.height() as u32,
-                    image::ColorType::Rgb8,
-                );
-            }
-        }
-    }
+    let photo = cached_cover(a, &profile?.image, 160)?;
+    let _ = crate::storage::save(&path, &photo, epoch);
     Some(photo)
 }
-type Face = (String, Option<ColorImage>);
+type Face = (String, Option<ColorImage>, bool);
 pub struct Online {
     pub feed: Feed,
     pub songs: Vec<Song>,
@@ -624,7 +612,9 @@ pub struct Online {
     pub colors: HashMap<String, [Color32; 2]>,
     pub profile: Option<Profile>,
     pub portraits: HashMap<String, TextureHandle>,
-    faces: mpsc::SyncSender<String>,
+    faces: mpsc::SyncSender<(String, bool)>,
+    pub warm: std::collections::VecDeque<String>,
+    background: usize,
     done: Receiver<Face>,
     recent: std::collections::VecDeque<String>,
     attempts: HashMap<String, Instant>,
@@ -638,7 +628,7 @@ pub struct Online {
 }
 impl Online {
     pub fn new(ctx: &Context) -> Self {
-        let (faces, jobs) = mpsc::sync_channel::<String>(24);
+        let (faces, jobs) = mpsc::sync_channel::<(String, bool)>(24);
         let jobs = Arc::new(std::sync::Mutex::new(jobs));
         let (result, done) = mpsc::sync_channel::<Face>(6);
         for _ in 0..3 {
@@ -648,12 +638,12 @@ impl Online {
                 let mut client = None;
                 loop {
                     let next = work.lock().unwrap().recv();
-                    let Ok(id) = next else { break };
+                    let Ok((id, bg)) = next else { break };
                     if client.is_none() {
                         client = agent().ok()
                     }
                     let pic = client.as_ref().and_then(|a| portrait(a, &id, &mut version));
-                    if send.send((id, pic)).is_err() {
+                    if send.send((id, pic, bg)).is_err() {
                         return;
                     }
                     wake.request_repaint();
@@ -690,6 +680,10 @@ impl Online {
                     let mut unique = HashSet::new();
                     batch.retain(|(_, url)| unique.insert(url.clone()));
                 }
+                let profile_id = profile
+                    .as_ref()
+                    .map(|p| p.channel.clone())
+                    .unwrap_or_default();
                 if let Some(info) = &profile {
                     if !info.image.is_empty() {
                         batch.insert(0, ("portrait".to_owned(), info.image.clone()));
@@ -742,7 +736,7 @@ impl Online {
                             if active.load(Ordering::Relaxed) != n {
                                 break;
                             }
-                            if let Some(pic) = cover(&a, &song.art) {
+                            if let Some(pic) = cached_cover(&a, &song.art, 178) {
                                 if out
                                     .send((n, Answer::Photo(song.id, thumbnail(pic, 178))))
                                     .is_err()
@@ -757,13 +751,34 @@ impl Online {
                 for lane in 0..3 {
                     let (a, wake, active, out) =
                         (a.clone(), wake.clone(), active.clone(), output.clone());
-                    let group: Vec<_> = batch.iter().skip(lane).step_by(3).cloned().collect();
+                    let profile_id = profile_id.clone();
+                    let group: Vec<_> = batch
+                        .iter()
+                        .cloned()
+                        .enumerate()
+                        .skip(lane)
+                        .step_by(3)
+                        .collect();
                     thread::spawn(move || {
-                        for (id, art) in group {
+                        for (idx, (id, art)) in group {
                             if active.load(Ordering::Relaxed) != n {
                                 break;
                             }
-                            if let Some(pic) = cover(&a, &art) {
+                            let epoch = crate::storage::generation();
+                            if let Some(pic) =
+                                cached_cover(&a, &art, if idx < 3 { 384 } else { 178 })
+                            {
+                                if let Some(p) = crate::storage::portrait(if id == "portrait" {
+                                    &profile_id
+                                } else {
+                                    &id
+                                }) {
+                                    let _ = crate::storage::save(
+                                        &p,
+                                        &thumbnail(pic.clone(), 160),
+                                        epoch,
+                                    );
+                                }
                                 if out.send((n, Answer::Photo(id, pic))).is_err() {
                                     break;
                                 }
@@ -782,6 +797,8 @@ impl Online {
             profile: None,
             portraits: HashMap::new(),
             faces,
+            warm: Default::default(),
+            background: 0,
             done,
             recent: Default::default(),
             attempts: HashMap::new(),
@@ -831,12 +848,19 @@ impl Online {
         {
             return;
         }
-        if self.faces.try_send(id.to_owned()).is_ok() {
+        if self.faces.try_send((id.to_owned(), false)).is_ok() {
             self.attempts.insert(id.into(), Instant::now());
         }
     }
     pub fn poll(&mut self, ctx: &Context) {
-        for (key, img) in self.done.try_iter() {
+        for (key, img, bg) in self.done.try_iter() {
+            if bg {
+                self.background = self.background.saturating_sub(1);
+                if img.is_some() {
+                    self.attempts.remove(&key);
+                }
+                continue;
+            }
             if let Some(pic) = img {
                 self.attempts.remove(&key);
                 self.recent.retain(|k| k != &key);
@@ -851,6 +875,16 @@ impl Online {
         for (n, result) in self.rx.try_iter() {
             if n != self.seq.load(Ordering::Relaxed) {
                 continue;
+            }
+            if let Answer::Songs(items, _) | Answer::More(items) = &result {
+                for s in items {
+                    if crate::storage::channel(&s.channel)
+                        && !self.warm.contains(&s.channel)
+                        && self.warm.len() < 200
+                    {
+                        self.warm.push_back(s.channel.clone());
+                    }
+                }
             }
             match result {
                 Answer::Failed => {
@@ -897,7 +931,23 @@ impl Online {
                 }
             }
         }
-        while self.recent.len() > 80 {
+        while self.background < 2 && !crate::extractor_service::foreground() {
+            let Some(id) = self.warm.pop_front() else {
+                break;
+            };
+            if self.portraits.contains_key(&id)
+                || self.attempts.contains_key(&id)
+                || !crate::storage::channel(&id)
+            {
+                continue;
+            }
+            if self.faces.try_send((id.clone(), true)).is_err() {
+                self.warm.push_front(id);
+                break;
+            }
+            self.background += 1;
+        }
+        while self.recent.len() > 60 {
             if let Some(old) = self.recent.pop_front() {
                 self.portraits.remove(&old);
             }

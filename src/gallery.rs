@@ -20,6 +20,7 @@ pub struct Gallery {
     pub since: f64,
     pub edit: Option<Edit>,
     scroll: usize,
+    pub(crate) moving: bool,
     pending_seek: Option<(f64, f32)>,
 }
 impl Gallery {
@@ -29,6 +30,7 @@ impl Gallery {
         self.scroll = 0;
         self.search = Default::default();
         self.pending_seek = None;
+        self.moving = false;
         self.edit = None;
         self.video = Default::default();
         self.neighbors = vec![id];
@@ -52,6 +54,7 @@ impl Gallery {
         self.edit = None;
         self.past = None;
         self.pending_seek = None;
+        self.moving = false;
     }
 }
 const DARK: Color32 = Color32::from_rgb(25, 21, 22);
@@ -520,18 +523,31 @@ impl App {
         );
         let center = limit.clamp(screen.min + screen.size() * vec2(anchor[0], anchor[1]));
         let area = Rect::from_center_size(center, vec2(w, h));
+        let enabled = video || self.gallery.moving;
         let res = ui
             .interact(
                 area,
                 ui.make_persistent_id("text-block"),
-                Sense::click_and_drag(),
+                if enabled {
+                    Sense::click_and_drag()
+                } else {
+                    Sense::click()
+                },
             )
-            .on_hover_cursor(CursorIcon::Grab);
+            .on_hover_cursor(if enabled {
+                CursorIcon::Grab
+            } else {
+                CursorIcon::PointingHand
+            });
         if res.double_clicked() {
             self.gallery.pending_seek = None;
-            self.gallery.edit = Some(Edit::Text);
+            if video {
+                self.gallery.edit = Some(Edit::Text)
+            } else {
+                self.gallery.moving = !self.gallery.moving;
+            }
         }
-        if res.dragged() {
+        if enabled && res.dragged() {
             let at = (limit.clamp(center + res.drag_delta()) - screen.min) / screen.size();
             if video {
                 self.db.player.captions = [at.x, at.y]
@@ -542,7 +558,22 @@ impl App {
             self.changed();
         }
         let pen = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-        if res.hovered() || res.dragged() {
+        if !video && self.gallery.moving {
+            let tip = area.center_top() - vec2(0., 17.);
+            ui.painter().rect_filled(
+                Rect::from_center_size(tip, vec2(274., 27.)),
+                14,
+                Color32::from_black_alpha(142),
+            );
+            ui.painter().text(
+                tip,
+                Align2::CENTER_CENTER,
+                "Arrastra la letra  ·  Doble clic para fijar",
+                FontId::proportional(14.),
+                WHITE,
+            );
+        }
+        if (!video && self.gallery.moving) || (video && (res.hovered() || res.dragged())) {
             pen.rect_stroke(
                 area,
                 12,
@@ -572,7 +603,12 @@ impl App {
             return;
         };
         let lines = &words.lines;
-        let t = self.now.pos;
+        let sync = self
+            .db
+            .extras
+            .get(&id)
+            .map_or(0., |x| x.sync_ms as f32 / 1000.);
+        let t = self.now.pos + sync;
         if !words.timed && res.hovered() {
             let wheel = ui.input(|i| i.raw_scroll_delta.y.clamp(-1., 1.).round() as isize);
             self.gallery.scroll = self
@@ -592,22 +628,40 @@ impl App {
                 self.engine.send(Command::Seek(position));
             }
         }
-        let mut slide = 0.;
-        if words.timed && !self.db.reduce_motion {
-            if let Some(next) = lines.get(index + 1) {
-                slide = smooth(1. - (next.at - t) / 0.32);
-            }
-        }
+        let slide = if words.timed && !self.db.reduce_motion && !video && index > 0 {
+            1. - smooth((t - lines[index].at) / 0.30)
+        } else {
+            0.
+        };
         let size = (if video { 49. } else { 36. }) * l.s * zoom;
         let face = FontFamily::Name("strong".into());
         let left = !video;
-        let make = |line: &str, alpha: u8| {
+        let make = |row: &media::Line, alpha: u8| {
+            let line = &row.words;
             let mut job = epaint::text::LayoutJob::simple(
                 line.to_owned(),
                 FontId::new(size, face.clone()),
                 glass::white(alpha),
                 w - 26.,
             );
+            if alpha == 255 && !row.beats.is_empty() {
+                let count = row.beats.partition_point(|b| b.0 <= t);
+                job.text.clear();
+                job.sections.clear();
+                for (i, &(_, from)) in row.beats.iter().enumerate() {
+                    let to = row.beats.get(i + 1).map_or(line.len(), |b| b.1);
+                    let color = match (i + 1).cmp(&count) {
+                        std::cmp::Ordering::Less => WHITE,
+                        std::cmp::Ordering::Equal => Color32::from_rgb(128, 255, 234),
+                        std::cmp::Ordering::Greater => glass::white(133),
+                    };
+                    job.append(
+                        &line[from..to],
+                        0.,
+                        epaint::text::TextFormat::simple(FontId::new(size, face.clone()), color),
+                    );
+                }
+            }
             job.halign = if left { Align::LEFT } else { Align::Center };
             job.wrap.max_rows = if video { 3 } else { 2 };
             job.wrap.break_anywhere = true;
@@ -622,15 +676,20 @@ impl App {
             } else {
                 (176. - (i.abs_diff(index) as f32 - 1.) * 51.).max(28.) as u8
             };
-            let g = make(&line.words, opacity);
+            let opacity = if i + 1 == index {
+                (opacity as f32 + (255. - opacity as f32) * slide) as u8
+            } else {
+                opacity
+            };
+            let g = make(line, opacity);
             let height = g.size().y + size * 0.56;
             rows.push((i, g, height));
         }
         let mut y = center.y
             - rows[..index - start].iter().map(|x| x.2).sum::<f32>()
             - rows[index - start].1.size().y * 0.5;
-        if !video {
-            y -= slide * rows[index - start].2;
+        if slide > 0. {
+            y += slide * (rows[index - start - 1].2 + rows[index - start].2) * 0.5;
         }
         for (i, g, height) in rows {
             let origin = pos2(if left { area.left() + 12. } else { center.x }, y);
@@ -659,6 +718,8 @@ impl App {
             pen.galley(origin, g, WHITE);
             if res.clicked()
                 && !res.double_clicked()
+                && !self.gallery.moving
+                && !res.triple_clicked()
                 && words.timed
                 && res
                     .interact_pointer_pos()
@@ -666,7 +727,8 @@ impl App {
                 && i != index
             {
                 // Delay a single-click seek so double-click editing cannot skip the song.
-                self.gallery.pending_seek = Some((ui.input(|i| i.time) + 0.35, lines[i].at));
+                self.gallery.pending_seek =
+                    Some((ui.input(|i| i.time) + 0.35, (lines[i].at - sync).max(0.)));
                 ui.ctx().request_repaint_after(Duration::from_millis(355));
             }
             y += height;
@@ -913,6 +975,7 @@ impl App {
             );
             if res.on_hover_text(*tip).clicked() {
                 self.db.mode = *tab;
+                self.gallery.moving = false;
                 self.gallery.pending_seek = None;
                 self.changed();
                 ui.ctx().request_repaint();
@@ -940,6 +1003,7 @@ impl App {
         }
         #[derive(Clone, Copy)]
         enum Tool {
+            Download,
             Queue,
             List,
             Settings,
@@ -966,8 +1030,15 @@ impl App {
         if mode == Mode::Lyrics || mode == Mode::Video && self.db.player.subtitles {
             actions.push((ic::TEXT_T, "Ajustar letra", Tool::Text));
         }
+        if self.db.remote.contains_key(&id) {
+            actions.push((ic::DOWNLOAD_SIMPLE, "Sin conexión", Tool::Download));
+        }
         actions.push((ic::GEAR_SIX, "Ajustes", Tool::Settings));
         match view::flyout(ui, pos2(right, y), 39. * s, &actions, false) {
+            Some(Tool::Download) => {
+                self.offline.notice = None;
+                self.offline.selected = Some(id)
+            }
             Some(Tool::Queue) => self.show_queue(),
             Some(Tool::List) => self.adding = Some(id),
             Some(Tool::Settings) => self.scene.settings = true,
@@ -1029,9 +1100,23 @@ impl App {
                         .add(Slider::new(size, 0.65..=1.65).show_value(false))
                         .changed();
                 }
+                if edit == Edit::Text {
+                    if let Some(id) = self.now.id {
+                        let ms = &mut self.db.extras.entry(id).or_default().sync_ms;
+                        ui.label(format!("Sincronización   {:+.2} s", *ms as f32 / 1000.));
+                        changed |= ui
+                            .add(Slider::new(ms, -5000..=5000).step_by(50.).show_value(false))
+                            .changed();
+                    }
+                }
                 ui.horizontal(|ui| {
                     if ui.button("Restablecer").clicked() {
                         let defaults = Preferences::default();
+                        if edit == Edit::Text {
+                            if let Some(id) = self.now.id {
+                                self.db.extras.entry(id).or_default().sync_ms = 0;
+                            }
+                        }
                         if edit == Edit::Video {
                             p.zoom = 1.;
                             p.fill = false;
@@ -1114,7 +1199,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(if clip.is_some() {
                 33
             } else if mode == Mode::Lyrics && !self.db.reduce_motion {
-                55
+                35
             } else {
                 500
             }));

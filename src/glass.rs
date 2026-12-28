@@ -151,6 +151,19 @@ pub fn field(ui: &Ui, r: Rect, [a, b]: [Color32; 2], phase: f32, banner: bool) {
                 (x - 0.98 + 0.15 * t.cos()) * 4.,
                 (y - 0.45 - 0.3 * t.sin()) * 2.9,
             );
+            let glow = if banner {
+                0.
+            } else {
+                let cloud =
+                    |u: f32, v: f32, scale: f32| spot((x - u) * scale * 1.6, (y - v) * scale);
+                0.67 * cloud(0.46 + 0.4 * (0.87 * t).cos(), 0.46 + 0.34 * t.sin(), 4.)
+                    + 0.59
+                        * cloud(
+                            0.5 + 0.41 * (t + 2.).cos(),
+                            0.52 + 0.36 * (1.3 * t).sin(),
+                            3.6,
+                        )
+            };
             let end = if banner {
                 (1. - y).powf(1.5)
             } else {
@@ -160,8 +173,13 @@ pub fn field(ui: &Ui, r: Rect, [a, b]: [Color32; 2], phase: f32, banner: bool) {
                 let base = if banner { 23. } else { 6. };
                 (base
                     + end
-                        * ((main * 0.82 + low * 0.7 + edge * 0.37) * a[k] as f32
-                            + (high * 0.58 + edge * 0.36) * b[k] as f32))
+                        * (((main * 0.82 + low * 0.7 + edge * 0.37)
+                            * if banner { 1. } else { 0.62 }
+                            + glow)
+                            * a[k] as f32
+                            + ((high * 0.58 + edge * 0.36) * if banner { 1. } else { 0.72 }
+                                + glow * 0.28)
+                                * b[k] as f32))
                     .min(204.) as u8
             };
             m.colored_vertex(vertex, Color32::from_rgb(c(0), c(1), c(2)));

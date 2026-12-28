@@ -9,7 +9,7 @@ $samples = for ($i=0; $i -lt $Segundos; $i++) {
     $player.Refresh()
     if ($player.HasExited) {break}
     $ids = @([int]$player.Id)
-    $motor = @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -Property ProcessId,ParentProcessId)
+    $motor = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'node.exe'" -Property ProcessId,ParentProcessId)
     do {
         $last = $ids.Count
         foreach ($child in $motor) {

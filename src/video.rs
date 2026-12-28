@@ -27,7 +27,14 @@ fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::err
         Source::Catalog(key) => {
             let clip = catalog::video_id(key).ok_or("Sin videoclip")?;
             if !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                for url in stream::resolve(&clip, "video", stop)? {
+                // An audio transition has priority. Retry a preempted video lookup once.
+                let urls = match stream::resolve(&clip, "video", stop) {
+                    Err(stream::OFFLINE) if !stop.load(std::sync::atomic::Ordering::Relaxed) => {
+                        stream::resolve(&clip, "video", stop)?
+                    }
+                    result => result?,
+                };
+                for url in urls {
                     if stop.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }

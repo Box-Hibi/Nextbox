@@ -1,6 +1,8 @@
 use super::*;
 mod controls;
 mod explore;
+mod notices;
+mod sound;
 use controls::*;
 const PINK: Color32 = Color32::from_rgb(255, 115, 151);
 
@@ -299,6 +301,7 @@ enum Action {
     Save,
     Playlist,
     Radio,
+    Download,
     Artist,
     Remove,
 }
@@ -408,6 +411,7 @@ fn dots(ui: &mut Ui, p: Pos2, radio: bool, saved: bool) -> Option<Action> {
         (ic::USERS, "Ver artista", Action::Artist),
     ];
     if radio {
+        items.push((ic::DOWNLOAD_SIMPLE, "Sin conexión", Action::Download));
         items.push((ic::BROADCAST, "Radio de la canción", Action::Radio))
     }
     flyout(ui, p, 32., &items, saved)
@@ -432,9 +436,12 @@ fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<
             (Action::Playlist, "Guardar en playlist"),
             (Action::Artist, "Ver artista"),
             (Action::Radio, "Ir a la radio de la canción"),
+            (Action::Download, "Sin conexión"),
             (Action::Remove, "Quitar de la cola"),
         ] {
-            if (item == Action::Radio && !radio) || (item == Action::Remove && !remove) {
+            if (matches!(item, Action::Radio | Action::Download) && !radio)
+                || (item == Action::Remove && !remove)
+            {
                 continue;
             }
             if ui.button(label).clicked() {
@@ -462,6 +469,10 @@ pub(super) struct Desktop {
     reveal: bool,
     rename: Option<usize>,
     featured: usize,
+    slide_at: f64,
+    pub(super) inbox: notices::Inbox,
+    sound: bool,
+    peaks: [f32; 9],
 }
 impl App {
     fn location(&self) -> Location {
@@ -494,6 +505,7 @@ impl App {
             if self.online.feed != feed || !self.online.started {
                 self.scene.focus = 0;
                 self.desk.featured = 0;
+                self.desk.slide_at = 0.;
                 self.online.request(feed);
             }
         }
@@ -571,7 +583,25 @@ impl App {
                 let left = if self.db.compact {
                     72.
                 } else {
-                    (w * 0.193).clamp(216., 310.)
+                    let max = (w * 0.32).clamp(216., 380.);
+                    let mut width = if self.db.library_width > 0. {
+                        self.db.library_width.clamp(170., max)
+                    } else {
+                        (w * 0.166).clamp(216., 248.)
+                    };
+                    let handle = rect(width + 8., 64., 8., y - 64.);
+                    let res = ui
+                        .interact(handle, ui.id().with("library-width"), Sense::drag())
+                        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+                    if res.hovered() || res.dragged() {
+                        block(ui, handle.shrink2(vec2(3., 6.)), 1, GREEN);
+                    }
+                    if res.dragged() {
+                        width = (width + res.drag_delta().x).clamp(170., max);
+                        self.db.library_width = width;
+                        self.changed();
+                    }
+                    width
                 };
                 let right = if wide {
                     (w * 0.228).clamp(250., 356.) + 8.
@@ -628,6 +658,10 @@ impl App {
                 }
             });
 
+        if self.desk.inbox.open {
+            self.notices(ctx);
+            return;
+        }
         self.dialog(ctx);
         self.options(ctx);
     }
@@ -735,6 +769,14 @@ fn sample(
 }
 impl App {
     pub(super) fn options(&mut self, ctx: &Context) {
+        if self.desk.sound {
+            self.sound_dialog(ctx);
+            return;
+        }
+        if self.storage.open {
+            self.storage.show(ctx);
+            return;
+        }
         if !self.scene.settings {
             return;
         }
@@ -931,7 +973,7 @@ impl App {
                 {
                     if chip(
                         ui,
-                        rect(foot.left() + i as f32 * 123., foot.top(), 116., 31.),
+                        rect(foot.left() + i as f32 * 112., foot.top(), 106., 31.),
                         name,
                         false,
                     ) {
@@ -940,14 +982,22 @@ impl App {
                         close = true;
                     }
                 }
-                text(
+                if chip(
                     ui,
-                    foot.right() - 113.,
-                    foot.center().y,
-                    concat!("Nextbox  ·  ", env!("CARGO_PKG_VERSION")),
-                    13.,
-                    DIM,
-                );
+                    rect(foot.left() + 224., foot.top(), 106., 31.),
+                    "Sonido",
+                    false,
+                ) {
+                    self.desk.sound = true;
+                }
+                if chip(
+                    ui,
+                    rect(foot.right() - 132., foot.top(), 132., 31.),
+                    "Almacenamiento",
+                    false,
+                ) {
+                    self.storage.start(ctx, false);
+                }
             });
         if close || result.should_close() {
             self.scene.settings = false;
@@ -1063,6 +1113,7 @@ impl App {
                 input.request_focus()
             }
         }
+        self.bell(ui, w - 80.);
         if btn(ui, w - 38., 30., ic::GEAR_SIX, "Ajustes", WHITE) {
             self.scene.settings = true
         }
@@ -1099,6 +1150,7 @@ impl App {
                     (Page::Online, "Inicio", ic::COMPASS),
                     (Page::Artists, "Artistas", ic::USERS),
                     (Page::Likes, "Favoritas", ic::HEART),
+                    (Page::Downloads, "Descargas", ic::DOWNLOAD_SIMPLE),
                 ] {
                     let pitch = if r.height() < 470. { 34. } else { 42. };
                     let row = rect(x, top, w, pitch - 2.);
@@ -1221,6 +1273,7 @@ impl App {
                 return;
             }
             Page::Library => (Color32::from_rgb(0, 97, 74), ic::MUSIC_NOTES),
+            Page::Downloads => (Color32::from_rgb(20, 98, 105), ic::DOWNLOAD_SIMPLE),
             Page::History => (Color32::from_rgb(57, 48, 96), ic::CLOCK_COUNTER_CLOCKWISE),
 
             Page::List(i) => {
@@ -1305,6 +1358,10 @@ impl App {
             Action::Artist => self.open_artist(id),
             Action::Playlist => self.adding = Some(id),
             Action::Save => self.like(id),
+            Action::Download => {
+                self.offline.notice = None;
+                self.offline.selected = Some(id)
+            }
             Action::Radio => {
                 if let Some(s) = self.db.remote.get(&id) {
                     self.feed(Feed::Radio(s.id.clone(), s.name.clone()))
@@ -1347,6 +1404,7 @@ impl App {
         let (name, color) = match self.page {
             Page::Likes => ("Favoritas", Color32::from_rgb(161, 48, 92)),
             Page::Library => ("Canciones", Color32::from_rgb(22, 90, 75)),
+            Page::Downloads => ("Descargas", Color32::from_rgb(18, 96, 110)),
             Page::History => ("Historial", Color32::from_rgb(59, 55, 101)),
             Page::List(i) => (
                 self.db.lists[i].name.as_str(),
@@ -1462,6 +1520,7 @@ impl App {
             } else {
                 match self.page {
                     Page::Library => "Arrastra canciones a esta ventana.",
+                    Page::Downloads => "Usa los tres puntos de una canción y elige Sin conexión.",
                     Page::Likes => "Pulsa el corazón de una canción para guardarla aquí.",
                     Page::List(_) => "Usa el icono de lista para añadir canciones.",
                     _ => "Reproduce una canción para verla aquí.",
@@ -2128,7 +2187,7 @@ impl App {
                     for i in 0..self.online.songs.len() {
                         let row = rect(x, y, w, 54.);
                         if ui.is_rect_visible(row) {
-                            action = action.or_else(|| self.song_line(ui, row, i));
+                            action = action.or(self.song_line(ui, row, i));
                         }
                         y += 56.;
                     }

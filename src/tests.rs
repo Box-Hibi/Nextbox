@@ -128,7 +128,7 @@ fn small_window_controls_and_large_library() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    let y = if app.page == Page::Likes { 160. } else { 195. };
+    let y = if app.page == Page::Likes { 124. } else { 195. };
     click(&ctx, &mut app, pos2(690., y));
     assert!(app.db.likes.contains(&0));
     click(&ctx, &mut app, pos2(55., 194.));
@@ -182,7 +182,7 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(100., 290.));
+    click(&ctx, &mut app, pos2(100., 324.));
     assert_eq!(app.visible, [0]);
 }
 #[test]
@@ -547,7 +547,7 @@ fn favorite_and_playlist_survive_restart_without_playing() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    let y = if app.page == Page::Likes { 160. } else { 195. };
+    let y = if app.page == Page::Likes { 124. } else { 195. };
     click(&ctx, &mut app, pos2(690., y));
     assert!(app.visible.is_empty() && app.db.likes.is_empty());
     assert_eq!(app.db.lists[0].ids, [0]);
@@ -622,4 +622,50 @@ fn mini_controls_work_for_a_suggestion_before_playback() {
     assert_eq!(app.adding, Some(0));
     assert!(app.queue.is_empty());
     assert_eq!(app.db.tracks.len(), 1);
+}
+
+#[test]
+fn double_click_locks_and_unlocks_lyrics_without_zoom() {
+    let dir = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &dir, 2);
+    app.now.id = Some(1);
+    app.gallery.open = true;
+    app.db.mode = gallery::Mode::Lyrics;
+    app.db.player.minimal = true;
+    let start = app.db.player.lyrics;
+    let p = pos2(851., 355.);
+    let q = p + vec2(-89., 55.);
+    let mut t = 0.;
+    let mut gesture = |app: &mut App, from: Pos2, to: Pos2, click: bool| {
+        t += 0.55;
+        for (point, state) in [
+            (from, None),
+            (from, None),
+            (from, Some(true)),
+            (if click { from } else { to }, None),
+            (to, Some(false)),
+        ] {
+            t += 0.04;
+            player_pointer(&ctx, app, point, state, t);
+        }
+        if click {
+            for state in [true, false] {
+                t += 0.04;
+                player_pointer(&ctx, app, to, Some(state), t);
+            }
+        }
+    };
+    gesture(&mut app, p, q, false);
+    assert_eq!(start, app.db.player.lyrics);
+    gesture(&mut app, p, p, true);
+    assert!(app.gallery.moving);
+    gesture(&mut app, p, q, false);
+    let end = app.db.player.lyrics;
+    assert_ne!(end, start);
+    gesture(&mut app, q, q, true);
+    assert!(!app.gallery.moving);
+    gesture(&mut app, q, p, false);
+    assert_eq!(end, app.db.player.lyrics);
+    assert!(app.gallery.edit.is_none());
 }

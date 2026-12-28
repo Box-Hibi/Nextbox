@@ -1,7 +1,11 @@
 // Playback and end-of-track transitions live outside the window event loop.
-use crate::library::Id;
+use crate::{
+    equalizer::{Controls, Equalizer},
+    library::Id,
+};
 use egui::Context;
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
+use std::sync::atomic::Ordering::Relaxed;
 use std::{
     fs::File,
     path::PathBuf,
@@ -56,6 +60,7 @@ pub struct Status {
     pub generation: u64,
 }
 pub struct Engine {
+    pub eq: Arc<Controls>,
     tx: Sender<Command>,
     state: Arc<Mutex<Status>>,
 }
@@ -64,14 +69,17 @@ impl Engine {
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(Status::default()));
         let output = state.clone();
+        let eq = Arc::<Controls>::default();
+        let controls = eq.clone();
         thread::spawn(move || {
             Player {
+                eq: controls,
                 volume,
                 ..Default::default()
             }
             .run(rx, output, ctx)
         });
-        Self { tx, state }
+        Self { tx, state, eq }
     }
     pub fn send(&self, c: Command) {
         let _ = self.tx.send(c);
@@ -82,6 +90,9 @@ impl Engine {
 }
 #[derive(Default)]
 struct Player {
+    eq: Arc<Controls>,
+    fading: Option<(Sink, f32)>,
+    preparing: Option<(usize, crate::stream::Pending)>,
     sleep: Option<std::time::Instant>,
     sink: Option<Sink>,
     pending: Option<crate::stream::Pending>,
@@ -89,6 +100,7 @@ struct Player {
     warmed: Option<Id>,
     resume: Option<f32>,
     retried: bool,
+    skip_overlap: bool,
     failed: Option<Arc<std::sync::atomic::AtomicBool>>,
 
     stream: Option<OutputStream>,
@@ -97,6 +109,17 @@ struct Player {
     repeat: Repeat,
     volume: f32,
     status: Status,
+}
+fn fade_gains(time: f32, length: f32) -> (f32, f32) {
+    let u = (time / length.max(0.001)).clamp(0., 1.);
+    (u.sqrt(), (1. - u).sqrt())
+}
+#[test]
+fn equal_power_fade() {
+    assert_eq!(fade_gains(0., 4.), (0., 1.));
+    assert_eq!(fade_gains(5., 4.), (1., 0.));
+    let (a, b) = fade_gains(1., 4.);
+    assert!((a * a + b * b - 1.).abs() < 0.001);
 }
 fn advance(at: usize, len: usize, repeat: Repeat, automatic: bool) -> Option<usize> {
     if len == 0 {
@@ -121,9 +144,13 @@ impl Player {
             );
         }
         let sink = Sink::connect_new(self.stream.as_ref().unwrap().mixer());
-        sink.set_volume(self.volume);
+        sink.set_volume(if self.sink.is_none() && self.status.playing {
+            0.
+        } else {
+            self.volume
+        });
         self.status.duration = audio.total_duration().unwrap_or_default().as_secs_f32();
-        sink.append(audio);
+        sink.append(Equalizer::new(audio, self.eq.clone()));
         self.sink = Some(sink);
         self.status.playing = true;
         Ok(())
@@ -132,6 +159,7 @@ impl Player {
         let Some(&(id, _)) = self.queue.get(index) else {
             return;
         };
+        self.cancel_fade();
         self.pending.take();
         self.failed.take();
         self.sink.take();
@@ -139,6 +167,7 @@ impl Player {
         self.warmed = None;
         self.resume = None;
         self.retried = false;
+        self.skip_overlap = false;
         self.status = Status {
             id: Some(id),
             generation: self.status.generation + 1,
@@ -160,12 +189,18 @@ impl Player {
                 }
             }
             Input::Online(id, eco) => {
+                let (id, eco) = (id.clone(), *eco);
+                if let Some(dec) = crate::downloads::existing(&id)
+                    .and_then(|p| File::open(p).ok())
+                    .and_then(|f| Decoder::try_from(f).ok())
+                {
+                    if self.play(dec).is_ok() {
+                        self.warm = None;
+                        return;
+                    }
+                }
                 self.status.loading = true;
-                self.pending = Some(crate::stream::Pending::start(
-                    id.clone(),
-                    *eco,
-                    self.warm.take(),
-                ));
+                self.pending = Some(crate::stream::Pending::start(id, eco, self.warm.take()));
             }
         }
     }
@@ -189,6 +224,107 @@ impl Player {
         }
         true
     }
+    fn cancel_fade(&mut self) {
+        self.preparing = None;
+        if self.fading.take().is_some() {
+            if let Some(s) = &self.sink {
+                s.set_volume(self.volume);
+            }
+        }
+    }
+    fn overlap(&mut self) -> bool {
+        if let Some((tail, seconds)) = &self.fading {
+            if let Some(s) = &self.sink {
+                let (a, b) = fade_gains(s.get_pos().as_secs_f32(), *seconds);
+                tail.set_volume(self.volume * b);
+                s.set_volume(self.volume * a);
+                if tail.empty() || b <= 0. {
+                    self.cancel_fade();
+                }
+            }
+            return false;
+        }
+        let span = (self.eq.fade.load(Relaxed) as f32).min(self.status.duration * 0.4);
+        let left = self.status.duration - self.status.pos;
+        if self.skip_overlap
+            || span <= 0.
+            || left > span
+            || left < 0.12
+            || !self.status.playing
+            || self.repeat == Repeat::One
+        {
+            return false;
+        }
+        let Some(i) = advance(self.index, self.queue.len(), self.repeat, true) else {
+            return false;
+        };
+        if i == self.index {
+            return false;
+        }
+        let (id, input) = &self.queue[i];
+        let id = *id;
+        let path = match input {
+            Input::Local(p) => Some(p.clone()),
+            Input::Online(key, _) => crate::downloads::existing(key),
+        };
+        let Some(tail) = self.sink.take() else {
+            return false;
+        };
+        let previous = self.status.clone();
+        let local = path.is_some();
+        let ok = if let Some(p) = path {
+            File::open(p)
+                .ok()
+                .and_then(|f| Decoder::try_from(f).ok())
+                .is_some_and(|dec| self.play(dec).is_ok())
+        } else if let Input::Online(key, eco) = input {
+            if self.preparing.is_none() {
+                self.preparing = Some((
+                    i,
+                    crate::stream::Pending::start(key.clone(), *eco, self.warm.take()),
+                ));
+            }
+            let prepared = self.preparing.as_ref().and_then(|(_, p)| p.poll());
+            if matches!(prepared, Some(Err(_))) {
+                self.preparing = None;
+                self.skip_overlap = true;
+            }
+            if let Some(Ok(source)) = prepared {
+                let failed = source.failed.clone();
+                if self.play(source).is_ok() {
+                    self.failed = Some(failed);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !ok {
+            self.sink = Some(tail);
+            self.status = previous;
+            return false;
+        }
+        self.sink.as_ref().unwrap().set_volume(0.);
+        if local {
+            self.failed = None;
+        }
+        self.preparing = None;
+        self.warmed = None;
+        self.warm = None;
+        self.index = i;
+        self.retried = false;
+        self.skip_overlap = false;
+        self.fading = Some((tail, left));
+        self.status.id = Some(id);
+        self.status.generation += 1;
+        self.status.pos = 0.;
+        self.status.error = None;
+        true
+    }
     fn preflight(&mut self) {
         if self.status.pos < 3. || self.warmed.is_some() || !self.status.playing {
             return;
@@ -197,6 +333,9 @@ impl Player {
             advance(self.index, self.queue.len(), self.repeat, true).and_then(|n| self.queue.get(n))
         {
             self.warmed = Some(*id);
+            if crate::downloads::existing(key).is_some() {
+                return;
+            }
             self.warm = Some(crate::stream::Warm::new(key.clone(), *eco));
         }
     }
@@ -212,7 +351,24 @@ impl Player {
     }
     fn step(&mut self, auto: bool) {
         if let Some(i) = advance(self.index, self.queue.len(), self.repeat, auto) {
-            self.start(i)
+            let prepared = self.preparing.take().filter(|(index, _)| *index == i);
+            if let Some((_, p)) = prepared {
+                self.sink.take();
+                self.failed = None;
+                self.index = i;
+                self.pending = Some(p);
+                self.warmed = None;
+                self.retried = false;
+                self.skip_overlap = false;
+                self.status = Status {
+                    id: Some(self.queue[i].0),
+                    generation: self.status.generation + 1,
+                    loading: true,
+                    ..Default::default()
+                };
+            } else {
+                self.start(i)
+            }
         } else {
             self.sink.take();
             self.stream.take();
@@ -222,6 +378,9 @@ impl Player {
     }
     fn command(&mut self, c: Command) {
         use Command::*;
+        if matches!(c, Toggle | Seek(_) | Repeat(_) | Reorder(..)) {
+            self.cancel_fade();
+        }
         match c {
             Start(q, i) => {
                 self.queue = q;
@@ -271,6 +430,10 @@ impl Player {
             }
             Volume(v) => {
                 self.volume = v;
+                if self.fading.is_some() {
+                    self.overlap();
+                    return;
+                }
                 if let Some(s) = &self.sink {
                     s.set_volume(v);
                 }
@@ -308,7 +471,7 @@ impl Player {
                             }
                         } else {
                             self.preflight();
-                            changed = false
+                            changed = self.overlap()
                         }
                     }
                 }
@@ -327,6 +490,7 @@ impl Player {
                 .sleep
                 .is_some_and(|until| std::time::Instant::now() >= until)
             {
+                self.cancel_fade();
                 self.sleep = None;
                 self.pending.take();
                 self.status.loading = false;

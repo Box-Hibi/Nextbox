@@ -1,0 +1,68 @@
+# Adapted from Box-Hibi/Nextbox-PC (HikibiBox), bc7509b1c1. GPL-3.0.
+"""HiKibi JSON-lines worker. The Rust supervisor owns lifetime and cancellation.
+Uses yt-dlp's public embedding API; no credentials, cookies or downloads.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+import yt_dlp
+
+class Quiet:
+    def debug(self, *_): pass
+    def warning(self, *_): pass
+    def error(self, *_): pass
+
+root = Path(__file__).resolve().parent
+common = dict(quiet=True, no_warnings=True, logger=Quiet(), noplaylist=True,
+              cachedir=False, socket_timeout=10, retries=1, extractor_retries=1,
+              age_limit=17, skip_download=True,
+              js_runtimes={'node': {'path': str(root / 'node.exe')}})
+# Retain extractor objects, downloaded player scripts and HTTP sessions across tracks.
+players = {}
+
+# Only return the selected URL over the private pipe. No cookies or credentials.
+def resolve(request):
+    target = request['target']
+    key = request['mode']
+    import re
+    if not re.fullmatch(r'https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}', target):
+        raise ValueError()
+    choices = {
+        'audio': 'bestaudio[ext=m4a][protocol=https]/best[ext=mp4][acodec^=mp4a][height<=480][protocol=https]',
+        'offline': 'bestaudio[ext=m4a][protocol=https]',
+        'video': 'bestvideo[ext=mp4][vcodec^=avc][height<=720][protocol=https]/best[ext=mp4][vcodec^=avc][height<=720][protocol=https]'
+    }
+    if key not in players:
+        opts = dict(common, check_formats='selected', format=choices[key])
+        players[key] = yt_dlp.YoutubeDL(opts)
+    info = players[key].extract_info(target, download=False)
+    if (not info or info.get('id') != target[-11:] or info.get('is_live')
+            or info.get('has_drm') or info.get('is_drm')
+            or info.get('availability') not in (None,'public','unlisted')):
+        raise ValueError()
+    if info.get('vcodec' if key == 'video' else 'acodec') in (None, 'none'):
+        raise ValueError()
+    return {'id':info['id'], 'url':info['url']}
+
+def handle_line(line):
+    # Request/response and serialized text must die before waiting on stdin.
+    # Module-level loop variables otherwise retain the last response indefinitely.
+    try:
+        request = json.loads(line)
+        if request.get('op') == 'ping':
+            response = {'ok': True, 'data': {'pid': os.getpid(), 'version': yt_dlp.version.__version__}}
+        else:
+            response = {'ok': True, 'data': resolve(request)}
+        encoded = json.dumps(response, ensure_ascii=True, separators=(',', ':'))
+        if len(encoded) > 8_000_000:
+            raise ValueError('response too large')
+    except Exception:
+        # Never expose signed media URLs, response bodies or local paths in logs.
+        encoded = '{"ok":false,"error":"No se pudo resolver la fuente publica."}'
+    sys.stdout.write(encoded + '\n')
+    sys.stdout.flush()
+
+if __name__ == '__main__':
+    for line in sys.stdin:
+        handle_line(line)

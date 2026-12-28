@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "nextbox"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "directories",
  "egui",
@@ -1263,6 +1263,7 @@ dependencies = [
  "url",
  "walkdir",
  "windows",
+ "windows-sys 0.61.2",
  "winit",
  "winresource",
 ]

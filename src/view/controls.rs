@@ -102,6 +102,10 @@ impl App {
         }
     }
     pub(crate) fn dialog(&mut self, ctx: &Context) {
+        if let Some(id) = self.offline.selected {
+            self.download_dialog(ctx, id);
+            return;
+        }
         if self.desk.queue_open {
             self.queue_dialog(ctx);
             return;

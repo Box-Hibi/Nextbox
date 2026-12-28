@@ -1,10 +1,16 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod catalog;
+mod downloads;
 mod engine;
+mod equalizer;
+#[cfg(windows)]
+mod extractor_budget;
+mod extractor_service;
 mod gallery;
 mod glass;
 mod library;
 mod media;
+mod storage;
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -28,6 +34,7 @@ enum Page {
     Artists,
     Likes,
     History,
+    Downloads,
     List(usize),
 }
 
@@ -50,6 +57,8 @@ struct App {
     gallery: gallery::Gallery,
     scene: glass::Scene,
     desk: view::Desktop,
+    storage: storage::Storage,
+    offline: downloads::Manager,
     art: Option<TextureHandle>,
     logo: TextureHandle,
     new_list: Option<String>,
@@ -71,7 +80,9 @@ fn icon() -> IconData {
 mod desktop;
 mod raster;
 fn main() -> Result<(), winit::error::EventLoopError> {
-    desktop::run()
+    let exit = desktop::run();
+    extractor_service::shutdown();
+    exit
 }
 impl App {
     fn new(ctx: &Context, mut path: Option<PathBuf>, files: Vec<PathBuf>) -> Self {
@@ -93,6 +104,7 @@ impl App {
                 Library::default()
             });
         let engine = Engine::new(ctx.clone(), db.volume());
+        engine.eq.set(&db.eq);
         let mut app = Self {
             db,
             path,
@@ -116,6 +128,8 @@ impl App {
             gallery: Default::default(),
             scene: Default::default(),
             desk: Default::default(),
+            storage: Default::default(),
+            offline: Default::default(),
             art: None,
             logo,
             new_list: None,
@@ -124,6 +138,9 @@ impl App {
             muted: false,
         };
 
+        app.online
+            .warm
+            .extend(app.db.follows.iter().map(|t| t.0.clone()).take(100));
         app.filter();
         app.import(ctx, files);
         app
@@ -179,6 +196,9 @@ impl App {
                 .filter(|i| db.likes.contains(i))
                 .collect(),
             Page::History => db.history.clone(),
+            Page::Downloads => (0..db.tracks.len())
+                .filter(|i| db.offline.contains(i))
+                .collect(),
 
             Page::List(i) => db.lists[i].ids.clone(),
         };
@@ -257,6 +277,7 @@ impl App {
     }
     fn poll(&mut self, ctx: &Context) {
         self.online.poll(ctx);
+        self.download_poll(ctx);
         let next = self.engine.status();
         if next.generation != self.now.generation {
             if let Some(i) = next.id {
@@ -276,7 +297,11 @@ impl App {
         self.cache.drain(ctx);
         for (id, item) in &mut self.cache.items {
             if let Some(song) = self.db.remote.get(id) {
-                if let Some(tex) = self.online.pics.get(&song.id) {
+                if let Some(tex) = self.online.pics.get(&song.id).filter(|tex| {
+                    item.texture
+                        .as_ref()
+                        .is_none_or(|t| t.size()[0] < tex.size()[0])
+                }) {
                     item.texture = Some(tex.clone());
                     if let Some(palette) = self.online.colors.get(&song.id) {
                         item.palette = *palette;
@@ -371,6 +396,8 @@ impl App {
             && self.new_list.is_none()
             && !self.scene.settings
             && !self.desk.queue_open
+            && !self.desk.inbox.open
+            && self.offline.selected.is_none()
             && !ctx.memory(|m| m.any_popup_open())
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
@@ -383,6 +410,8 @@ impl App {
         if self.now.id.is_some()
             && !self.scene.settings
             && !self.desk.queue_open
+            && !self.desk.inbox.open
+            && self.offline.selected.is_none()
             && self.adding.is_none()
             && self.new_list.is_none()
             && self.gallery.edit.is_none()
@@ -395,6 +424,8 @@ impl App {
             && self.gallery.edit.is_none()
             && !ctx.wants_keyboard_input()
             && !self.desk.queue_open
+            && !self.desk.inbox.open
+            && self.offline.selected.is_none()
             && self.adding.is_none()
             && self.new_list.is_none()
         {
@@ -425,6 +456,10 @@ impl App {
         } else {
             self.gallery.hide();
             self.window(ctx);
+        }
+        if self.gallery.open && self.desk.thumbs.is_empty() {
+            // Keep the last small row thumbnails until the library is visible again.
+            return;
         }
         self.desk.thumbs.sort_unstable();
         self.desk.thumbs.dedup();

@@ -1,10 +1,9 @@
-// Resolve the selected ID in the Android adapter. Neither the UI nor the audio
+// Resolve the selected ID with the resident HikibiBox engine. Neither the UI nor the audio
 // callback performs HTTP, runs the resolver, or waits for a network read.
 use crate::catalog;
 use rodio::{Decoder, Source};
 use std::{
     io::{self, Read, Seek, SeekFrom},
-    process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
@@ -13,11 +12,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-const UNAVAILABLE: &str = "Audio no disponible. Prueba otra canción.";
-const OFFLINE: &str = "Se agotaron los reintentos de conexión. Revisa tu red.";
+pub(crate) const UNAVAILABLE: &str = "Audio no disponible. Prueba otra canción.";
+pub(crate) const OFFLINE: &str = "Se agotaron los reintentos de conexión. Revisa tu red.";
 const DENIED: &str = "El proveedor rechazó el acceso a esta pista.";
-const FORMAT: &str = "No se encontró audio compatible para esta versión.";
-const MISSING: &str = "Falta el motor de Nextbox. Extrae la carpeta completa del ZIP.";
+pub(crate) const FORMAT: &str = "No se encontró audio compatible para esta versión.";
+pub(crate) const MISSING: &str = "Falta el motor de Nextbox. Extrae la carpeta completa del ZIP.";
 type Result<T> = std::result::Result<T, &'static str>;
 type Cancel = Arc<AtomicBool>;
 // Warm only the next link, never PCM or media bytes. No URLs on disk.
@@ -43,7 +42,7 @@ impl Warm {
         let (tx, rx) = mpsc::channel();
         let id = key.clone();
         thread::spawn(move || {
-            let _ = tx.send(resolve(&id, if eco { "eco" } else { "normal" }, &cancel));
+            let _ = tx.send(resolve(&id, "warm", &cancel));
         });
         Self {
             key,
@@ -112,70 +111,8 @@ pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<String>> {
         .parent()
         .ok_or(MISSING)?
         .join("motor");
-    let mut cmd = Command::new(base.join("runtime/bin/java.exe"));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    cmd.current_dir(&base)
-        .args([
-            "-XX:+UseSerialGC",
-            "-Xms6m",
-            "-Xmx72m",
-            "-XX:ActiveProcessorCount=2",
-            "-Djava.awt.headless=true",
-            "-cp",
-            "classes;lib/*",
-            "Catalog",
-            id,
-            mode,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut process = cmd.spawn().map_err(|_| MISSING)?;
-    let pipe = process.stdout.take().ok_or(MISSING)?;
-    let output = thread::spawn(move || {
-        let mut s = String::new();
-        pipe.take(131072).read_to_string(&mut s).map(|_| s)
-    });
-    let start = Instant::now();
-    loop {
-        match process.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return Err(match status.code() {
-                        Some(3) => FORMAT,
-                        Some(4) => OFFLINE,
-                        _ => UNAVAILABLE,
-                    });
-                }
-                break;
-            }
-            Ok(None)
-                if start.elapsed() < Duration::from_secs(24) && !stop.load(Ordering::Relaxed) =>
-            {
-                thread::sleep(Duration::from_millis(40))
-            }
-            _ => {
-                let _ = process.kill();
-                let _ = process.wait();
-                return Err(OFFLINE);
-            }
-        }
-    }
-    let raw = output.join().map_err(|_| OFFLINE)?.map_err(|_| OFFLINE)?;
-    let list: Vec<_> = raw
-        .lines()
-        .filter(|u| permitted(u))
-        .take(3)
-        .map(str::to_owned)
-        .collect();
-    if list.is_empty() {
-        return Err(UNAVAILABLE);
-    }
-    Ok(list)
+    let url = crate::extractor_service::request(&base, id, mode, stop)?;
+    Ok(vec![url])
 }
 
 const BLOCK: u64 = 256 * 1024;
@@ -508,6 +445,60 @@ impl Source for Playback {
     }
 }
 
+pub fn save_authorized(
+    id: &str,
+    stop: Cancel,
+    progress: &std::sync::atomic::AtomicUsize,
+    limit: u64,
+    file: std::fs::File,
+) -> Result<()> {
+    let url = resolve(id, "offline", &stop)?.pop().ok_or(UNAVAILABLE)?;
+    let agent = catalog::agent().map_err(|_| OFFLINE)?;
+    let network = Network {
+        agent,
+        url,
+        pos: 0,
+        len: u64::MAX,
+        base: 0,
+        data: vec![],
+        tail: None,
+        aborted: stop,
+        failed: Arc::default(),
+    };
+    save_stream(network, progress, limit, file)
+}
+fn save_stream(
+    mut reader: Network,
+    progress: &std::sync::atomic::AtomicUsize,
+    limit: u64,
+    mut file: std::fs::File,
+) -> Result<()> {
+    use std::io::Write;
+    let error = "No se pudo guardar el audio.";
+    reader.fill().map_err(|_| OFFLINE)?;
+    if reader.len > limit {
+        return Err("No hay espacio suficiente para esta pista.");
+    }
+    let mut block = [0; 32768];
+    while reader.pos < reader.len {
+        if reader.aborted.load(Ordering::Relaxed) {
+            return Err(OFFLINE);
+        }
+        let n = reader.read(&mut block).map_err(|_| OFFLINE)?;
+        if n == 0 {
+            return Err(OFFLINE);
+        }
+        file.write_all(&block[..n]).map_err(|_| error)?;
+        progress.store((reader.pos * 100 / reader.len) as usize, Ordering::Relaxed);
+    }
+    file.sync_all().map_err(|_| error)?;
+    file.rewind().map_err(|_| error)?;
+    Decoder::try_from(file)
+        .map_err(|_| FORMAT)?
+        .next()
+        .ok_or(FORMAT)?;
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,7 +512,37 @@ mod tests {
         assert_eq!(range("bytes 9-2/16"), None);
     }
     #[test]
-    fn range_server_to_native_playback() {
+    fn offline_stream_saves_verified_audio() {
+        let (url, agent, server) = local_server();
+        let path = std::env::temp_dir().join(format!("nextbox-{}.m4a", fastrand::u64(..)));
+        let file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .read(true)
+            .open(&path)
+            .unwrap();
+        let progress = std::sync::atomic::AtomicUsize::new(0);
+        let network = Network {
+            agent,
+            url,
+            pos: 0,
+            len: u64::MAX,
+            base: 0,
+            data: vec![],
+            tail: None,
+            aborted: Arc::default(),
+            failed: Arc::default(),
+        };
+        save_stream(network, &progress, 200 << 20, file).unwrap();
+        assert_eq!(progress.load(Ordering::Relaxed), 100);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            include_bytes!("../fixtures/silence.mp4")
+        );
+        std::fs::remove_file(path).unwrap();
+        server.join().unwrap();
+    }
+    fn local_server() -> (String, ureq::Agent, thread::JoinHandle<()>) {
         use std::io::{BufRead, BufReader, Write};
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/silence.m4a", socket.local_addr().unwrap());
@@ -546,6 +567,11 @@ mod tests {
             .try_proxy_from_env(false)
             .timeout(Duration::from_secs(5))
             .build();
+        (url, agent, server)
+    }
+    #[test]
+    fn range_server_to_native_playback() {
+        let (url, agent, server) = local_server();
         let source = connect(vec![url], Arc::new(AtomicBool::new(false)), agent).unwrap();
         assert!(source.total_duration().unwrap().as_secs_f32() > 0.8);
         let (sink, mut audio) = rodio::Sink::new();

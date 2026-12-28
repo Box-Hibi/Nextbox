@@ -38,6 +38,8 @@ pub struct Library {
     pub tracks: Vec<Track>,
     pub remote: std::collections::HashMap<Id, crate::catalog::Song>,
     pub likes: HashSet<Id>,
+    #[serde(skip)]
+    pub offline: HashSet<Id>,
     pub lists: Vec<Playlist>,
     pub history: Vec<Id>,
     pub volumes: [f32; 2],
@@ -48,6 +50,10 @@ pub struct Library {
     pub extras: std::collections::HashMap<Id, crate::media::Extras>,
     pub reduce_motion: bool,
     pub compact: bool,
+    pub seen: Vec<String>,
+    pub seen_version: String,
+    pub library_width: f32,
+    pub eq: crate::equalizer::Settings,
     pub hide_panel: bool,
     pub mode: crate::gallery::Mode,
 }
@@ -57,6 +63,7 @@ impl Default for Library {
             tracks: vec![],
             remote: Default::default(),
             likes: HashSet::new(),
+            offline: Default::default(),
             lists: vec![],
             history: vec![],
             volumes: [0.65, 0.25],
@@ -67,6 +74,10 @@ impl Default for Library {
             extras: Default::default(),
             reduce_motion: false,
             compact: false,
+            seen: vec![],
+            seen_version: String::new(),
+            library_width: 0.,
+            eq: Default::default(),
             hide_panel: true,
             mode: Default::default(),
         }
@@ -135,6 +146,16 @@ impl Library {
             *v = v.clamp(0., 1.);
         }
         db.player.sanitize();
+        db.offline = db
+            .remote
+            .iter()
+            .filter(|(_, s)| crate::downloads::existing(&s.id).is_some())
+            .map(|(&id, _)| id)
+            .collect();
+        db.eq.fade = db.eq.fade.min(10);
+        for g in &mut db.eq.bands {
+            *g = (*g).clamp(-12, 12);
+        }
         Ok(db)
     }
     pub fn write(&self, path: &Path) -> io::Result<()> {

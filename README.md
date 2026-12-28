@@ -1,10 +1,10 @@
 # Nextbox para Windows
 
-Versión 0.8.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.9.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Probar la versión portable
 
-En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última prueba privada. Extrae el ZIP completo y abre **Nextbox.exe**. Mantén la carpeta **motor** junto al ejecutable. Incluye el entorno que necesita el adaptador y funciona sin instalar Java por separado. Esta compilación privada carece de firma digital.
+En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última prueba privada. Extrae el ZIP completo y abre **Nextbox.exe**. Mantén la carpeta **motor** junto al ejecutable. Incluye el entorno que necesita el adaptador y funciona sin instalar Python ni Node por separado. Esta compilación privada carece de firma digital.
 
 ## Reproductor
 
@@ -16,7 +16,7 @@ Pulsa la portada de la barra inferior o **F11** para ampliar el reproductor. La 
 
 Arrastra un **MP4 H.264** o un archivo de letras **LRC, TXT, SRT o VTT** sobre el reproductor ampliado para asociarlo a la canción actual, incluso si es del catálogo en línea. Los archivos propios tienen prioridad. En una canción en línea, al abrir Video se consulta el catálogo para localizar el clip asociado y se intenta abrir un MP4 progresivo compatible con Media Foundation. Puede faltar el clip, estar restringido o tener una edición diferente a la pista de audio. Al abrir Letras o activar los subtítulos en Video, si faltan letras locales se consulta [LRCLIB](https://lrclib.net/docs) y después [lyrics.ovh](https://github.com/NTag/lyrics.ovh) con el título y el artista. La primera opción prioriza versiones sincronizadas. Estos servicios externos pueden no responder o carecer de la canción. Para pistas locales puedes dejar `Tema.mp3`, `Tema.jpg`, `Tema.lrc` y `Tema.mp4` juntos. Se admiten también carátulas integradas y `cover.jpg`. Windows necesita Media Foundation para el video. El audio sigue a cargo de la canción.
 
-Arrastra la letra para moverla. Haz doble clic sobre ella para ajustar su tamaño. Un clic en una línea sincronizada del LRC salta a ese momento. Haz doble clic sobre el video para encajar la imagen, llenar la pantalla, cambiar el zoom o restablecer el encuadre. Arrastra el video para desplazarlo.
+En **Portada y letras**, haz doble clic para desbloquear el texto, arrástralo y vuelve a hacer doble clic para fijarlo. La posición se guarda y se bloquea también al cambiar de tema. En Video los subtítulos se pueden arrastrar directamente. Para cambiar el tamaño o la sincronización por canción usa **⋯ → Ajustar letra**. Las etiquetas LRC con tiempos por palabra activan el karaoke. Las letras con tiempos por línea se desplazan por línea. Un clic en una línea sincronizada del LRC salta a ese momento. Haz doble clic sobre el video para encajar la imagen, llenar la pantalla, cambiar el zoom o restablecer el encuadre. Arrastra el video para desplazarlo.
 
 ## Inicio y cola
 
@@ -42,9 +42,9 @@ Usa **Espacio** para reproducir o pausar y **Ctrl + izquierda o derecha** para c
 
 Al abrir aparece **Inicio**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o la lupa. En **Top Ecuador** puedes explorar las listas del país. Haz clic derecho sobre una canción en línea y elige **Ir a la radio de la canción** para ver recomendaciones similares. No necesitas importar archivos para usar estas funciones.
 
-Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio adapta la selección de audio de Catalog.java de NyxBox con NewPipeExtractor v0.27.1. Durante la reproducción también se puede preparar en memoria el enlace de la siguiente pista. Se descarta al cambiar la cola o si caduca. Rust y Rodio reciben audio M4A/AAC progresivo en bloques y gestionan la reproducción. El primer bloque solicitado es de 48 KiB. Hay reintentos limitados ante lecturas interrumpidas y un intento de reconexión para retomar la posición si se corta la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
+Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio utiliza el proceso residente de HikibiBox de Box-Hibi/Nextbox-PC, adaptado a Rust y al reproductor de Nextbox. El audio de primer plano tiene prioridad. El modo Video comprueba el clip asociado, el tipo del elemento y coincidencias de título y artista. El motor intenta resolver una fuente H.264 de hasta 720p. Durante la reproducción también se puede preparar en memoria el enlace de la siguiente pista. Se descarta al cambiar la cola o si caduca. Rust y Rodio reciben audio M4A/AAC progresivo en bloques y gestionan la reproducción. El primer bloque solicitado es de 48 KiB. Hay reintentos limitados ante lecturas interrumpidas y un intento de reconexión para retomar la posición si se corta la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
 
-Usa contenido al que tengas acceso autorizado. El catálogo se consulta sin cuenta. Las búsquedas y los identificadores se envían al proveedor. Las carátulas provienen de sus servidores de imágenes. Las miniaturas de artistas se reutilizan durante 14 días con un límite de 512 archivos en la carpeta local portraits. Los datos biográficos proceden del catálogo de YouTube Music y pueden incluir extractos de Wikipedia, disponibles con [atribución y licencia CC BY-SA](https://es.wikipedia.org/wiki/Wikipedia:Derechos_de_autor). El programa no inserta publicidad ni abre páginas externas. La disponibilidad depende del proveedor. No guarda los enlaces temporales ni copias del audio en disco. Las fichas de las canciones en cola se guardan localmente para poder usarlas en favoritas, historial y playlists. La biblioteca de Android todavía no se sincroniza.
+Usa contenido al que tengas acceso autorizado. El catálogo se consulta sin cuenta. Las búsquedas y los identificadores se envían al proveedor. Las carátulas provienen de sus servidores de imágenes. Las imágenes se conservan como JPEG en covers y portraits junto a la biblioteca. Las fotos de artistas se preparan en segundo plano cuando el catálogo proporciona su canal. Los datos biográficos proceden del catálogo de YouTube Music y pueden incluir extractos de Wikipedia, disponibles con [atribución y licencia CC BY-SA](https://es.wikipedia.org/wiki/Wikipedia:Derechos_de_autor). El programa no inserta publicidad ni abre páginas externas. La disponibilidad depende del proveedor. No guarda enlaces temporales. Solo guarda copias de audio cuando se solicita una descarga. Las fichas de las canciones en cola se guardan localmente para poder usarlas en favoritas, historial y playlists. La biblioteca de Android todavía no se sincroniza.
 
 ## Consumo
 
@@ -52,11 +52,25 @@ La interfaz se dibuja con la CPU sin OpenGL y adapta la frecuencia de dibujo a l
 
 La meta es mantenerse por debajo de 300 MB de RAM, con 400 MB como límite deseado, y alrededor del 2–3 % de GPU o menos. Son objetivos que requieren medición en el equipo de uso.
 
-Con una instancia abierta ejecuta `./medir.ps1 -Segundos 60` en PowerShell desde la carpeta extraída. Repite en reposo, con música y con la ventana minimizada. El script muestra media y máximo, y guarda un CSV temporal. RAM_MiB suma los conjuntos de trabajo de Nextbox y los subprocesos Java detectados. Las páginas compartidas pueden contarse varias veces. 300 MB decimales equivalen a unos 286 MiB. GPU_porcentaje es el motor de GPU más ocupado entre esos procesos y queda vacío si Windows no ofrece contadores. El consumo depende del equipo, el controlador, la escala de pantalla y los archivos.
+Con una instancia abierta ejecuta `./medir.ps1 -Segundos 60` en PowerShell desde la carpeta extraída. Repite en reposo, con música y con la ventana minimizada. El script muestra media y máximo, y guarda un CSV temporal. RAM_MiB suma los conjuntos de trabajo de Nextbox y los subprocesos Python y Node detectados. Las páginas compartidas pueden contarse varias veces. 300 MB decimales equivalen a unos 286 MiB. GPU_porcentaje es el motor de GPU más ocupado entre esos procesos y queda vacío si Windows no ofrece contadores. El consumo depende del equipo, el controlador, la escala de pantalla y los archivos.
+
+## Sonido, descargas y avisos
+
+En **Ajustes → Sonido** activa el ecualizador de nueve bandas. Arrastra cada control o haz doble clic para devolverlo a cero. La gráfica refleja la energía por banda mientras está abierta. El fundido entre pistas es opcional, de 0 a 10 segundos. Se acorta en canciones breves o si la nueva pista tarda en estar lista. No se aplica al salto manual ni al repetir una canción.
+
+Para guardar material propio o con permiso del proveedor usa **⋯ → Sin conexión**. Puedes continuar en segundo plano, cancelar o eliminar la copia desde el mismo menú. Una descarga a la vez, máximo 200 MiB por canción y 2 GiB en total. La sección **Descargas** reúne las copias terminadas. Se comprueba el audio antes de guardar el M4A. Las pistas guardadas se reproducen desde disco incluso si ya estaban en la cola. No se importan automáticamente archivos de otros programas.
+
+Las portadas y fotos permanecen guardadas sin caducidad. **Ajustes → Almacenamiento** muestra el tamaño y permite eliminar solo esas imágenes. Las que sigan visibles se conservarán en memoria mientras se usen. Las nuevas solicitudes volverán a crear archivos. El borde derecho de la biblioteca se puede arrastrar con el ratón. La destacada cambia cada siete segundos si el puntero está fuera de la franja y el movimiento está permitido.
+
+La campana muestra la versión instalada. Para distribuir avisos o anunciar actualizaciones, el responsable puede incluir **avisos.url** junto al ejecutable con una única URL HTTPS a un JSON público de hasta 64 KiB. Ejemplo de contenido del JSON
+```json
+[{"id":"aviso-1","title":"Actualización disponible","body":"Ya puedes probar la siguiente versión."}]
+```
+La aplicación consulta el canal al iniciar, al abrir la campana y como máximo una vez por hora durante el uso normal. Los mensajes son texto y se marcan como leídos localmente. Sin ese archivo no se conecta a ningún canal de avisos. Las actualizaciones son manuales.
 
 ## Desarrollo
 
-Con Rust estable MSVC y las herramientas de compilación C++ de Visual Studio instaladas, ejecuta `cargo test --locked` y `cargo build --release --locked`. El ejecutable se crea en `target/release/nextbox.exe`. Con Temurin JDK 21 x64 en JAVA_HOME y PowerShell 7, ejecuta `./scripts/motor.ps1 -Destination target/release/motor` para empaquetar el adaptador. Las dependencias se comprueban con SHA-256 y el paso de verificación de arranque no accede a música remota. Las pruebas usan archivos temporales y un MP4 sintético con un segundo de color y silencio. Para comprobar los metadatos en vivo ejecuta `cargo test live_metadata -- --ignored --nocapture`. No necesitan altavoces.
+Con Rust estable MSVC y las herramientas de compilación C++ de Visual Studio instaladas, ejecuta `cargo test --locked` y `cargo build --release --locked`. El ejecutable se crea en `target/release/nextbox.exe`. Con PowerShell 7 y curl.exe, ejecuta `./scripts/motor.ps1 -Destination target/release/motor` para empaquetar el adaptador. Las dependencias se comprueban con SHA-256 y el paso de verificación de arranque no accede a música remota. Las pruebas usan archivos temporales y un MP4 sintético con un segundo de color y silencio. Para comprobar los metadatos en vivo ejecuta `cargo test live_metadata -- --ignored --nocapture`. No necesitan altavoces.
 
 El repositorio de Android se mantiene por separado en [NyxBox](https://github.com/Box-Hibi/NyxBox). Iconos de interfaz de [Phosphor](https://phosphoricons.com/) mediante egui-phosphor.
 
