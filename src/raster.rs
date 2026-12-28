@@ -106,6 +106,13 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         && ((a.pos.y == b.pos.y && a.color == b.color)
             || (c.pos.y == b.pos.y && c.color == b.color));
     let white = a.color == Color32::WHITE && a.color == b.color && a.color == c.color;
+    // When the cached glass background maps to physical pixels 1:1, the
+    // source and destination offsets coincide. Verify all corners, including
+    // the image bounds, before bypassing UV interpolation on the inner loop.
+    let aligned = white
+        && [a, b, c].iter().all(|v| {
+            v.pos.x == v.uv.x * tex.width() as f32 && v.pos.y == v.uv.y * tex.height() as f32
+        });
     let intersect = |u: Pos2, v: Pos2, y: f32| u.x + (v.x - u.x) * (y - u.y) / (v.y - u.y);
     let pixel = |v: f32| (v - 0.5).ceil() as usize;
     for y in pixel(a.pos.y.max(clip.top()))..pixel(c.pos.y.min(clip.bottom())) {
@@ -124,6 +131,17 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         let span = &mut target[y * width + x0..y * width + x1];
         if solid {
             span.fill(packed(a.color));
+            continue;
+        }
+        if aligned && x1 <= tex.width() && y < tex.height() {
+            let row = &tex.pixels[y * tex.width() + x0..y * tex.width() + x1];
+            for (out, &p) in span.iter_mut().zip(row) {
+                *out = if p.a() == 255 {
+                    packed(p)
+                } else {
+                    blend(*out, p.to_array().map(u32::from))
+                };
+            }
             continue;
         }
         if vertical {
@@ -158,6 +176,40 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
                 (tint * sample[i] as f32 / 255. + 0.5) as u32
             });
             *dest = blend(*dest, rgba);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aligned_image_honors_clip_and_alpha() {
+        let mut tex = ColorImage::new([6, 4], Color32::from_rgb(41, 153, 130));
+        tex.pixels[8] = Color32::TRANSPARENT;
+        tex.pixels[9] = Color32::from_rgba_premultiplied(64, 16, 0, 128);
+        let mut target = vec![0x202020; 8 * 4];
+        let p = |x: f32, y: f32| Vertex {
+            pos: pos2(x * 6., y * 4.),
+            uv: pos2(x, y),
+            color: Color32::WHITE,
+        };
+        let clip = Rect::from_min_max(pos2(1., 1.), pos2(5., 3.));
+        for vertices in [
+            [p(0., 0.), p(1., 0.), p(1., 1.)],
+            [p(0., 0.), p(0., 1.), p(1., 1.)],
+        ] {
+            triangle(&mut target, 8, &tex, clip, vertices);
+        }
+        for y in 0..4 {
+            for x in 0..8 {
+                let expected = if (1..=2).contains(&y) && (1..=4).contains(&x) {
+                    blend(0x202020, tex.pixels[y * 6 + x].to_array().map(u32::from))
+                } else {
+                    0x202020
+                };
+                assert_eq!(target[y * 8 + x], expected, "({x}, {y})");
+            }
         }
     }
 }
