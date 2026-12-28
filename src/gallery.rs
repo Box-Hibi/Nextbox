@@ -178,7 +178,7 @@ fn card(
     let mut top = vec![];
     let mut bottom = vec![];
     let round = 0.063 * w;
-    let cols = 32;
+    let cols = 14;
     for i in 0..=cols {
         let t = (1. - (std::f32::consts::PI * i as f32 / cols as f32).cos()) / 2.;
         let u = (t - 0.5) * w;
@@ -225,16 +225,16 @@ fn card(
         }
     }
     let hull: Vec<_> = top.into_iter().chain(bottom.into_iter().rev()).collect();
-    for n in [2, 5, 8, 10] {
-        let d = n as f32 * l.s;
+    {
+        let d = 6. * l.s;
         let shift = vec2(0., 10. * l.s + d);
         let shadow = hull
             .iter()
-            .map(|p| *p + (*p - bounds.center()) * (n as f32 * 0.009) + shift)
+            .map(|p| *p + (*p - bounds.center()) * 0.054 + shift)
             .collect();
         l.p.add(Shape::convex_polygon(
             shadow,
-            Color32::from_black_alpha(12),
+            Color32::from_black_alpha(40),
             Stroke::NONE,
         ));
     }

@@ -96,17 +96,15 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         && a.color == b.color
         && a.color == c.color;
     let flat_color = a.color.to_array().map(u32::from);
-    // A vertical gradient has one opaque colour per scanline.
+    // Gradients over video need only one opacity per scanline.
     let vertical = a.uv == Pos2::ZERO
         && b.uv == a.uv
         && c.uv == a.uv
-        && a.color.a() == 255
-        && b.color.a() == 255
-        && c.color.a() == 255
+        && !flat
         && ((a.pos.y == b.pos.y && a.color == b.color)
             || (c.pos.y == b.pos.y && c.color == b.color));
     let white = a.color == Color32::WHITE && a.color == b.color && a.color == c.color;
-    // When the cached glass background maps to physical pixels 1:1, the
+    // When an image maps to physical pixels 1:1, the
     // source and destination offsets coincide. Verify all corners, including
     // the image bounds, before bypassing UV interpolation on the inner loop.
     let aligned = white
@@ -131,6 +129,11 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
     } else {
         [0.; 3]
     };
+    // For axis-aligned images, each scanline uses just one row of the texture.
+    let straight = white
+        && a.pos.y != c.pos.y
+        && ((a.pos.y == b.pos.y && a.uv.y == b.uv.y) || (c.pos.y == b.pos.y && c.uv.y == b.uv.y));
+    let du = ((b.uv.x - a.uv.x) * ac.y - (c.uv.x - a.uv.x) * ab.y) / det;
     let intersect = |u: Pos2, v: Pos2, y: f32| u.x + (v.x - u.x) * (y - u.y) / (v.y - u.y);
     let pixel = |v: f32| (v - 0.5).ceil() as usize;
     for y in pixel(a.pos.y.max(clip.top()))..pixel(c.pos.y.min(clip.bottom())) {
@@ -164,32 +167,55 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         }
         if vertical {
             let t = ((fy - a.pos.y) / (c.pos.y - a.pos.y)).clamp(0., 1.);
-            let [r, g, b] = [0, 1, 2]
-                .map(|i| (a.color[i] as f32 * (1. - t) + c.color[i] as f32 * t + 0.5) as u8);
-            span.fill(u32::from_be_bytes([0, r, g, b]));
+            let rgba = [0, 1, 2, 3]
+                .map(|i| (a.color[i] as f32 * (1. - t) + c.color[i] as f32 * t + 0.5) as u32);
+            if rgba[3] == 255 {
+                span.fill((rgba[0] << 16) | (rgba[1] << 8) | rgba[2]);
+            } else {
+                for dest in span {
+                    *dest = blend(*dest, rgba);
+                }
+            }
             continue;
         }
         if field {
             let d = pos2(x0 as f32 + 0.5, fy) - a.pos;
             let u = cross(d, ac) / det;
             let v = cross(ab, d) / det;
-            let mut value = [0, 1, 2].map(|i| {
+            let value = [0, 1, 2].map(|i| {
                 a.color[i] as f32 * (1. - u - v)
                     + b.color[i] as f32 * u
                     + c.color[i] as f32 * v
                     + 0.5
             });
-            for dest in span {
-                *dest = u32::from_be_bytes([0, value[0] as u8, value[1] as u8, value[2] as u8]);
-                for i in 0..3 {
-                    value[i] += slope[i];
-                }
+            // Independent pixels allow the compiler to vectorize the field.
+            for (i, dest) in span.iter_mut().enumerate() {
+                let rgb = [0, 1, 2].map(|k| (value[k] + i as f32 * slope[k]) as u8);
+                *dest = u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]]);
             }
             continue;
         }
         if flat {
             for dest in span.iter_mut() {
                 *dest = blend(*dest, flat_color);
+            }
+            continue;
+        }
+        if straight && span.len() > 6 {
+            let f = (fy - a.pos.y) / ac.y;
+            let ty = ((a.uv.y + (c.uv.y - a.uv.y) * f) * tex.height() as f32) as usize;
+            let begin = ty.min(tex.height() - 1) * tex.width();
+            let row = &tex.pixels[begin..begin + tex.width()];
+            let u = a.uv.x + (c.uv.x - a.uv.x) * f + (x0 as f32 + 0.5 - s) * du;
+            let tx = u * tex.width() as f32;
+            let step = du * tex.width() as f32;
+            for (x, dest) in span.iter_mut().enumerate() {
+                let sample = row[((tx + step * x as f32) as usize).min(row.len() - 1)];
+                *dest = if sample.a() == 255 {
+                    packed(sample)
+                } else {
+                    blend(*dest, sample.to_array().map(u32::from))
+                };
             }
             continue;
         }
@@ -245,6 +271,51 @@ mod tests {
                     0x202020
                 };
                 assert_eq!(target[y * 8 + x], expected, "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn scaled_clip_and_vertical_shade() {
+        let mut tex = ColorImage::new([2, 1], Color32::RED);
+        tex.pixels[1] = Color32::TRANSPARENT;
+        let mut target = vec![0xffffff; 64 * 4];
+        let clip = Rect::from_min_max(pos2(2., 0.), pos2(62., 4.));
+        let mut render = |shade: bool| {
+            let p = |x: f32, y: f32| Vertex {
+                pos: pos2(x * 64., y * 4.),
+                uv: if shade { Pos2::ZERO } else { pos2(x, y) },
+                color: if shade {
+                    Color32::from_black_alpha((y * 200.) as u8)
+                } else {
+                    Color32::WHITE
+                },
+            };
+            for vs in [
+                [p(0., 0.), p(1., 0.), p(1., 1.)],
+                [p(1., 1.), p(0., 1.), p(0., 0.)],
+            ] {
+                triangle(&mut target, 64, &tex, clip, vs);
+            }
+        };
+        render(false);
+        render(true);
+        for (y, row) in target.chunks_exact(64).enumerate() {
+            let opacity = 25 + y as u32 * 50;
+            for (x, &v) in row.iter().enumerate() {
+                let base = if (2..32).contains(&x) {
+                    0xff0000
+                } else {
+                    0xffffff
+                };
+                assert_eq!(
+                    v,
+                    if (2..62).contains(&x) {
+                        blend(base, [0, 0, 0, opacity])
+                    } else {
+                        base
+                    }
+                );
             }
         }
     }
