@@ -31,6 +31,8 @@ impl Repeat {
 }
 pub enum Command {
     Start(Vec<(Id, PathBuf)>, usize),
+    Jump(usize),
+    Reorder(Id, Vec<(Id, PathBuf)>),
     Toggle,
     Next,
     Prev,
@@ -150,6 +152,15 @@ impl Player {
                 self.queue = q;
                 self.start(i);
             }
+            Jump(i) => self.start(i),
+            Reorder(id, q) => {
+                if self.status.id == Some(id) {
+                    if let Some(index) = q.iter().position(|x| x.0 == id) {
+                        self.queue = q;
+                        self.index = index;
+                    }
+                }
+            }
             Toggle => {
                 if let Some(s) = &self.sink {
                     if s.is_paused() {
@@ -189,7 +200,7 @@ impl Player {
         loop {
             let mut changed = true;
             if self.status.playing {
-                match rx.recv_timeout(Duration::from_millis(220)) {
+                match rx.recv_timeout(Duration::from_millis(40)) {
                     Ok(c) => self.command(c),
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(_) => {

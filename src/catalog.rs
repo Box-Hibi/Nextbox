@@ -1,0 +1,419 @@
+// Metadata only. Playback stays in YouTube Music's own site.
+use super::*;
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+};
+const BASE: &str = "https://music.youtube.com";
+const HOME: &str = "https://music.youtube.com/?hl=es&gl=EC";
+const UA:&str="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+#[derive(Default, Clone, PartialEq)]
+pub enum Feed {
+    #[default]
+    Home,
+    Charts,
+    Search(String),
+    Radio(String, String),
+}
+impl Feed {
+    pub fn title(&self) -> String {
+        match self {
+            Self::Home => "Descubre".into(),
+            Self::Charts => "Top Ecuador".into(),
+            Self::Search(q) => format!("Resultados para «{q}»"),
+            Self::Radio(_, s) => format!("Radio de {s}"),
+        }
+    }
+    pub fn url(&self) -> String {
+        match self {
+            Self::Search(q) => format!(
+                "{BASE}/search?q={}",
+                url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>()
+            ),
+            Self::Charts => format!("{BASE}/charts"),
+            Self::Radio(id, _) if valid_id(id) => format!("{BASE}/watch?v={id}&list=RDAMVM{id}"),
+            _ => HOME.into(),
+        }
+    }
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Song {
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub art: String,
+}
+impl Song {
+    pub fn url(&self) -> String {
+        format!("{BASE}/watch?v={}", self.id)
+    }
+}
+fn valid_id(s: &str) -> bool {
+    s.len() == 11
+        && s.bytes()
+            .all(|x| x.is_ascii_alphanumeric() || b"_-".contains(&x))
+}
+fn label(v: &Value) -> &str {
+    v["runs"][0]["text"]
+        .as_str()
+        .or_else(|| v["simpleText"].as_str())
+        .unwrap_or("")
+        .trim()
+}
+fn parse_song(v: &Value) -> Option<Song> {
+    let col = |n: usize| &v["flexColumns"][n]["musicResponsiveListItemFlexColumnRenderer"]["text"];
+    let t = if col(0).is_null() {
+        &v["title"]
+    } else {
+        col(0)
+    };
+    let id = [
+        &v["playlistItemData"]["videoId"],
+        &v["videoId"],
+        &v["navigationEndpoint"]["watchEndpoint"]["videoId"],
+        &t["runs"][0]["navigationEndpoint"]["watchEndpoint"]["videoId"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .find(|s| valid_id(s))?;
+    let name = label(t);
+    if name.is_empty() {
+        return None;
+    }
+    let artist = [
+        col(1),
+        &v["longBylineText"],
+        &v["shortBylineText"],
+        &v["subtitle"],
+    ]
+    .into_iter()
+    .find_map(|x| {
+        let r = x["runs"].as_array()?;
+        r.iter()
+            .find(|a| {
+                a["navigationEndpoint"]["browseEndpoint"]["browseId"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("UC"))
+            })
+            .and_then(|a| a["text"].as_str())
+            .or_else(|| r.first()?["text"].as_str())
+    })
+    .unwrap_or("YouTube Music");
+    let art = [
+        "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails",
+        "/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails",
+        "/thumbnail/thumbnails",
+    ]
+    .iter()
+    .find_map(|p| v.pointer(p)?.as_array()?.last()?["url"].as_str())
+    .map(str::to_owned)
+    .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
+    Some(Song {
+        id: id.into(),
+        name: name.chars().take(128).collect(),
+        artist: artist.chars().take(96).collect(),
+        art,
+    })
+}
+fn collect(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Song>) {
+    if out.len() >= 32 {
+        return;
+    }
+    match v {
+        Value::Object(map) => {
+            for (k, v) in map {
+                if matches!(
+                    k.as_str(),
+                    "musicResponsiveListItemRenderer"
+                        | "musicTwoRowItemRenderer"
+                        | "playlistPanelVideoRenderer"
+                ) {
+                    if let Some(song) = parse_song(v) {
+                        if seen.insert(song.id.clone()) {
+                            out.push(song)
+                        }
+                    }
+                } else {
+                    collect(v, seen, out)
+                }
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                collect(v, seen, out)
+            }
+        }
+        _ => {}
+    }
+}
+fn agent() -> Fallible<ureq::Agent> {
+    let tls = native_tls::TlsConnector::new()?;
+    Ok(ureq::AgentBuilder::new()
+        .user_agent(UA)
+        .tls_connector(Arc::new(tls))
+        .timeout(Duration::from_secs(10))
+        .build())
+}
+fn read(r: ureq::Response, limit: u64) -> Fallible<Vec<u8>> {
+    let mut bytes = vec![];
+    r.into_reader().take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err("Respuesta grande".into());
+    }
+    Ok(bytes)
+}
+fn playlist(v: &Value) -> Option<&str> {
+    let id = v
+        .pointer("/musicTwoRowItemRenderer/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str);
+    if let Some(id) = id.filter(|s| s.starts_with("VLPL") && s.len() < 96) {
+        return Some(id);
+    }
+    match v {
+        Value::Array(a) => a.iter().find_map(playlist),
+        Value::Object(m) => m.values().find_map(playlist),
+        _ => None,
+    }
+}
+fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<Vec<Song>> {
+    if version.is_empty() {
+        let html = String::from_utf8(read(a.get(HOME).call()?, 4_000_000)?)?;
+        *version = html
+            .split_once("\"INNERTUBE_CLIENT_VERSION\":\"")
+            .and_then(|(_, v)| v.split('"').next())
+            .filter(|s| s.len() < 64 && s.chars().all(|c| c.is_ascii_digit() || c == '.'))
+            .ok_or("Falta versión")?
+            .into();
+    }
+    let (endpoint, mut body) = match feed {
+        Feed::Home => ("browse", json!({"browseId":"FEmusic_home"})),
+        Feed::Charts => (
+            "browse",
+            json!({"browseId":"FEmusic_charts","formData":{"selectedValues":["EC"]}}),
+        ),
+        Feed::Search(q) => ("search", json!({"query":q})),
+        Feed::Radio(id, _) => (
+            "next",
+            json!({"videoId":id,"playlistId":format!("RDAMVM{id}"),"isAudioOnly":true,"enablePersistentPlaylistPanel":true}),
+        ),
+    };
+    body["context"] = json!({"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC","utcOffsetMinutes":-300}});
+    let response = a
+        .post(&format!(
+            "{BASE}/youtubei/v1/{endpoint}?alt=json&prettyPrint=false"
+        ))
+        .set("Origin", BASE)
+        .set("Accept-Language", "es-EC,es;q=0.9")
+        .send_json(&body)?;
+    let mut root: Value = serde_json::from_slice(&read(response, 12_000_000)?)?;
+    if matches!(feed, Feed::Charts) {
+        if let Some(id) = playlist(&root["contents"]) {
+            let req = json!({"context":body["context"],"browseId":id});
+            let r = a
+                .post(&format!(
+                    "{BASE}/youtubei/v1/browse?alt=json&prettyPrint=false"
+                ))
+                .set("Origin", BASE)
+                .send_json(req)?;
+            root = serde_json::from_slice(&read(r, 12_000_000)?)?;
+        }
+    }
+    let mut result = vec![];
+    let mut seen = HashSet::new();
+    if let Feed::Radio(id, _) = feed {
+        seen.insert(id.clone());
+    }
+    collect(&root["contents"], &mut seen, &mut result);
+    if result.is_empty() {
+        return Err("No hay pistas".into());
+    }
+    Ok(result)
+}
+fn cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
+    let u = url::Url::parse(url).ok()?;
+    if u.scheme() != "https"
+        || !matches!(
+            u.host_str()?,
+            "lh3.googleusercontent.com"
+                | "yt3.googleusercontent.com"
+                | "i.ytimg.com"
+                | "i1.ytimg.com"
+                | "i9.ytimg.com"
+                | "yt3.ggpht.com"
+        )
+    {
+        return None;
+    }
+    let data = read(a.get(url).call().ok()?, 2_000_000).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(16 << 20);
+    reader.limits(limits);
+    let img = reader
+        .decode()
+        .ok()?
+        .resize_to_fill(192, 192, image::imageops::FilterType::Triangle)
+        .into_rgb8();
+    Some(ColorImage::from_rgb([192, 192], img.as_raw()))
+}
+enum Answer {
+    Songs(Vec<Song>),
+    Photo(String, ColorImage),
+    Failed,
+}
+pub struct Online {
+    pub feed: Feed,
+    pub songs: Vec<Song>,
+    pub pics: HashMap<String, TextureHandle>,
+    pub input: String,
+    pub loading: bool,
+    pub failed: bool,
+    pub web: Option<String>,
+    pub started: bool,
+    tx: mpsc::Sender<(usize, Feed)>,
+    rx: Receiver<(usize, Answer)>,
+    seq: Arc<AtomicUsize>,
+}
+impl Online {
+    pub fn new(ctx: &Context) -> Self {
+        let (tx, requests) = mpsc::channel::<(usize, Feed)>();
+        let (output, rx) = mpsc::sync_channel(12);
+        let seq = Arc::new(AtomicUsize::new(0));
+        let active = seq.clone();
+        let wake = ctx.clone();
+        thread::spawn(move || {
+            let mut ver = String::new();
+            while let Ok((n, feed)) = requests.recv() {
+                if n != active.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let result =
+                    agent().and_then(|a| load(&a, &feed, &mut ver).map(|songs| (a, songs)));
+                if n != active.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let Ok((a, songs)) = result else {
+                    ver.clear();
+                    let _ = output.send((n, Answer::Failed));
+                    wake.request_repaint();
+                    continue;
+                };
+                if output.send((n, Answer::Songs(songs.clone()))).is_err() {
+                    break;
+                }
+                wake.request_repaint();
+                for lane in 0..3 {
+                    let (a, wake, active, out) =
+                        (a.clone(), wake.clone(), active.clone(), output.clone());
+                    let group: Vec<_> = songs.iter().skip(lane).step_by(3).cloned().collect();
+                    thread::spawn(move || {
+                        for song in group {
+                            if active.load(Ordering::Relaxed) != n {
+                                break;
+                            }
+                            if let Some(pic) = cover(&a, &song.art) {
+                                if out.send((n, Answer::Photo(song.id, pic))).is_err() {
+                                    break;
+                                }
+                                wake.request_repaint();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        Self {
+            feed: Feed::Home,
+            songs: vec![],
+            pics: HashMap::new(),
+            loading: false,
+            failed: false,
+            web: None,
+            input: String::new(),
+            started: false,
+            tx,
+            rx,
+            seq,
+        }
+    }
+    pub fn request(&mut self, feed: Feed) {
+        let n = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.started = true;
+        self.failed = false;
+        self.loading = true;
+        if self.feed != feed {
+            self.pics.clear();
+            self.songs.clear()
+        }
+        self.feed = feed;
+        let _ = self.tx.send((n, self.feed.clone()));
+    }
+    pub fn poll(&mut self, ctx: &Context) {
+        for (n, result) in self.rx.try_iter() {
+            if n != self.seq.load(Ordering::Relaxed) {
+                continue;
+            }
+            match result {
+                Answer::Failed => {
+                    self.failed = true;
+                    self.loading = false
+                }
+                Answer::Songs(items) => {
+                    self.songs = items;
+                    self.loading = false;
+                    self.pics
+                        .retain(|id, _| self.songs.iter().any(|s| s.id == *id));
+                }
+                Answer::Photo(id, img) => {
+                    self.pics.insert(
+                        id,
+                        ctx.load_texture("Carátula", img, TextureOptions::LINEAR),
+                    );
+                }
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn check_collection() {
+        let fixture = json!({"musicResponsiveListItemRenderer":{"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Noche"}]}}}],"playlistItemData":{"videoId":"abcdefghijk"}}});
+        let mut out = vec![];
+        collect(&json!([fixture, fixture]), &mut HashSet::new(), &mut out);
+        assert_eq!(out.len(), 1);
+        assert!(!valid_id("../?not-safe"));
+    }
+    #[test]
+    #[ignore = "Acceso a metadatos públicos"]
+    fn live_metadata() {
+        let a = agent().unwrap();
+        let mut ver = String::new();
+        let songs = load(&a, &Feed::Home, &mut ver).unwrap();
+        println!(
+            "Inicio {} / miniatura {}",
+            songs.len(),
+            cover(&a, &songs[0].art).is_some()
+        );
+        for f in [
+            Feed::Charts,
+            Feed::Search("Música electrónica".into()),
+            Feed::Radio(songs[0].id.clone(), songs[0].name.clone()),
+        ] {
+            let rows = load(&a, &f, &mut ver);
+            println!("{} {:?}", f.title(), rows.as_ref().map(|v| v.len()));
+            assert!(rows.is_ok());
+        }
+    }
+}

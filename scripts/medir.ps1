@@ -8,11 +8,21 @@ $samples = for ($i=0; $i -lt $Segundos; $i++) {
     Start-Sleep -Seconds 1
     $player.Refresh()
     if ($player.HasExited) {break}
+    $ids = @([int]$player.Id)
+    $web = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" -Property ProcessId,ParentProcessId)
+    do {
+        $last = $ids.Count
+        foreach ($child in $web) {
+            if ($ids -contains [int]$child.ParentProcessId -and $ids -notcontains [int]$child.ProcessId) { $ids += [int]$child.ProcessId }
+        }
+    } while ($ids.Count -gt $last)
+    $group = @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
+    if (!$group.Count) {break}
     $gpu = $null
     if ($gpuCounter) {
         try {
-            $engines = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter "Name LIKE 'pid_$($player.Id)_%'" |
-                Where-Object { $_.Name.StartsWith("pid_$($player.Id)_") })
+            $engines = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
+                Where-Object { $_.Name -match '^pid_(\d+)_' -and $ids -contains [int]$Matches[1] })
             if ($engines.Count) {
                 $gpu = ($engines | Measure-Object UtilizationPercentage -Maximum).Maximum
             }
@@ -20,8 +30,9 @@ $samples = for ($i=0; $i -lt $Segundos; $i++) {
     }
     [pscustomobject]@{
         Hora = Get-Date -Format 'HH:mm:ss'
-        RAM_MiB = [math]::Round($player.WorkingSet64/1MB,2)
-        Privada_MiB = [math]::Round($player.PrivateMemorySize64/1MB,2)
+        Procesos = $group.Count
+        RAM_MiB = [math]::Round(($group | Measure-Object WorkingSet64 -Sum).Sum/1MB,2)
+        Privada_MiB = [math]::Round(($group | Measure-Object PrivateMemorySize64 -Sum).Sum/1MB,2)
         GPU_porcentaje = $gpu
     }
 }

@@ -24,6 +24,30 @@ pub fn configure(ctx: &Context) {
         names.insert(0, "semibold".into());
     }
     fonts.families.insert(face, names);
+    for (name, win, fallback) in [
+        (
+            "display",
+            "georgiab.ttf",
+            "/usr/share/fonts/truetype/artifacts/bodoni-moda/BodoniModa_700Bold.ttf",
+        ),
+        (
+            "strong",
+            "segoeuib.ttf",
+            "/usr/share/fonts/truetype/artifacts/dm-sans/DMSans_700Bold.ttf",
+        ),
+    ] {
+        let mut names = fonts.families[&FontFamily::Proportional].clone();
+        let path = std::env::var_os("WINDIR")
+            .map(|p| PathBuf::from(p).join("Fonts").join(win))
+            .unwrap_or_else(|| PathBuf::from(fallback));
+        if let Ok(data) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert(name.into(), Arc::new(FontData::from_owned(data)));
+            names.insert(0, name.into());
+        }
+        fonts.families.insert(FontFamily::Name(name.into()), names);
+    }
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
     let mut style = Style {
@@ -180,7 +204,11 @@ impl App {
                 let w = r.width();
                 let y = r.height() - 96.;
                 self.sidebar(ui, y);
-                self.content(ui, w, y);
+                if self.page == Page::Online {
+                    self.discover(ui, w, y)
+                } else {
+                    self.content(ui, w, y);
+                }
                 self.transport(ui, w, y);
                 let notice = if self.path.is_none() {
                     Some(
@@ -215,6 +243,7 @@ impl App {
         Image::new(&self.logo).paint_at(ui, rect(20., 22., 38., 38.));
         title(ui, 66., 41., "Nextbox", 23., WHITE, 125.);
         for (i, (page, icon, label)) in [
+            (Page::Online, ic::COMPASS, "Descubre"),
             (Page::Library, ic::MUSIC_NOTES, "Mi música"),
             (Page::Likes, ic::HEART, "Favoritas"),
             (Page::History, ic::CLOCK_COUNTER_CLOCKWISE, "Recientes"),
@@ -223,7 +252,7 @@ impl App {
         .iter()
         .enumerate()
         {
-            let r = rect(12., 84. + i as f32 * 44., 180., 40.);
+            let r = rect(12., 70. + i as f32 * 39., 180., 37.);
             let res = hit(ui, r, Sense::click());
             let active = self.page == *page;
             let col = if active { LILAC } else { DIM };
@@ -424,6 +453,7 @@ impl App {
             return;
         }
         let label = match self.page {
+            Page::Online => "Descubre",
             Page::Library => "Mi música",
             Page::Likes => "Favoritas",
             Page::Queue => "A continuación",
@@ -604,6 +634,13 @@ impl App {
         block(ui, rect(0., y, w, 96.), 0, SIDE);
         block(ui, rect(0., y, w, 1.), 0, LINE);
         let cover = rect(20., y + 18., 60., 60.);
+        if self.now.id.is_some()
+            && hit(ui, rect(16., y + 10., 225., 76.), Sense::click())
+                .on_hover_text("Abrir reproductor · F11")
+                .clicked()
+        {
+            self.gallery.open = true;
+        }
         if let Some(img) = &self.art {
             Image::new(img).corner_radius(10).paint_at(ui, cover);
         } else {
@@ -833,6 +870,237 @@ impl App {
         if close || res.should_close() {
             self.new_list = None;
             self.adding = None;
+        }
+    }
+}
+
+impl App {
+    fn open_music(&mut self, url: String) {
+        if self.now.playing {
+            self.engine.send(Command::Toggle);
+        }
+        self.online.web = Some(url)
+    }
+    pub fn web_header(&mut self, ctx: &Context) {
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(SIDE))
+            .show(ctx, |ui| {
+                if pill(
+                    ui,
+                    rect(12., 10., 143., 40.),
+                    ic::ARROW_LEFT,
+                    "Nextbox",
+                    false,
+                ) {
+                    self.online.web = None;
+                }
+                title(ui, 177., 30., "YouTube Music", 18., WHITE, 190.);
+                #[cfg(windows)]
+                if pill(
+                    ui,
+                    rect(ui.max_rect().width() - 223., 10., 211., 40.),
+                    ic::ARROW_SQUARE_OUT,
+                    "Abrir en navegador",
+                    false,
+                ) {
+                    if let Some(url) = self.online.web.take() {
+                        crate::desktop::external(&url)
+                    }
+                }
+            });
+    }
+    fn discover(&mut self, ui: &mut Ui, w: f32, bottom: f32) {
+        use catalog::Feed;
+        if !self.online.started {
+            self.online.request(Feed::Home)
+        }
+        let x = 232.;
+        let span = w - x - 24.;
+        let search = rect(x, 22., span - 148., 44.);
+        block(ui, search, 22, TILE);
+        center(
+            ui,
+            search.left_center() + vec2(23., 0.),
+            ic::MAGNIFYING_GLASS,
+            22.,
+            DIM,
+        );
+        let input = ui.put(
+            search.shrink2(vec2(43., 9.)),
+            TextEdit::singleline(&mut self.online.input)
+                .char_limit(140)
+                .hint_text("Buscar canciones o artistas en línea")
+                .font(FontId::proportional(16.))
+                .frame(false),
+        );
+        if !self.online.input.is_empty()
+            && button(
+                ui,
+                rect(search.right() - 37., 26., 34., 34.),
+                ic::X,
+                "Limpiar",
+                DIM,
+            )
+        {
+            self.online.input.clear();
+            self.online.request(Feed::Home)
+        }
+        if pill(
+            ui,
+            rect(w - 158., 23., 132., 42.),
+            ic::MAGNIFYING_GLASS,
+            "Buscar",
+            true,
+        ) || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+        {
+            let q = self.online.input.trim().to_string();
+            self.online.request(if q.is_empty() {
+                Feed::Home
+            } else {
+                Feed::Search(q)
+            })
+        }
+        title(
+            ui,
+            x,
+            116.,
+            &self.online.feed.title(),
+            30.,
+            WHITE,
+            span - 315.,
+        );
+        if pill(
+            ui,
+            rect(w - 332., 96., 145., 39.),
+            ic::COMPASS,
+            "Descubre",
+            self.online.feed == Feed::Home,
+        ) {
+            self.online.input.clear();
+            self.online.request(Feed::Home)
+        }
+        if pill(
+            ui,
+            rect(w - 178., 96., 154., 39.),
+            ic::GLOBE,
+            "Top Ecuador",
+            self.online.feed == Feed::Charts,
+        ) {
+            self.online.input.clear();
+            self.online.request(Feed::Charts)
+        }
+        let label = if self.online.failed {
+            "Sin resultados. Reintenta o abre el catálogo."
+        } else if self.online.loading {
+            "Buscando música…"
+        } else {
+            "YouTube Music   ·   Pulsa la radio para ver canciones similares"
+        };
+        text(ui, x, 161., label, 14., DIM);
+        if button(
+            ui,
+            rect(w - 101., 144., 34., 34.),
+            ic::ARROW_SQUARE_OUT,
+            "Ver en YouTube Music",
+            DIM,
+        ) {
+            self.open_music(self.online.feed.url())
+        }
+        if button(
+            ui,
+            rect(w - 61., 144., 34., 34.),
+            ic::ARROW_CLOCKWISE,
+            "Actualizar",
+            LILAC,
+        ) {
+            self.online.request(self.online.feed.clone())
+        }
+        if self.online.songs.is_empty() && self.online.failed {
+            if pill(
+                ui,
+                rect(x, 213., 228., 45.),
+                ic::PLAY,
+                "Abrir YouTube Music",
+                true,
+            ) {
+                self.open_music(self.online.feed.url())
+            }
+            return;
+        }
+        let cols = ((span / 170.) as usize).clamp(3, 7);
+        let cell = (span - 12.) / cols as f32;
+        let side = cell - 16.;
+        let mut grid = ui.new_child(UiBuilder::new().max_rect(rect(x, 192., span, bottom - 198.)));
+        let count = if self.online.songs.is_empty() {
+            cols * 2
+        } else {
+            self.online.songs.len()
+        };
+        let mut selected = None;
+        let mut radio = None;
+        ScrollArea::vertical()
+            .drag_to_scroll(false)
+            .id_salt(("online", self.online.feed.title()))
+            .show_rows(&mut grid, side + 84., count.div_ceil(cols), |ui, range| {
+                for row in range {
+                    let (r, _) =
+                        ui.allocate_exact_size(vec2(span - 14., side + 84.), Sense::hover());
+                    for col in 0..cols {
+                        let idx = row * cols + col;
+                        if idx >= count {
+                            break;
+                        }
+                        let pos = r.min + vec2(col as f32 * cell, 0.);
+                        let art = Rect::from_min_size(pos, vec2(side, side));
+                        let y = art.bottom();
+                        block(ui, art, 14, TILE);
+                        let Some(track) = self.online.songs.get(idx) else {
+                            block(ui, rect(pos.x, y + 14., side * 0.76, 11.), 5, TILE);
+                            block(ui, rect(pos.x, y + 35., side * 0.46, 9.), 4, TILE);
+                            continue;
+                        };
+                        let res = ui
+                            .interact(
+                                art,
+                                ui.make_persistent_id(("cover", &track.id)),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        if let Some(img) = self.online.pics.get(&track.id) {
+                            Image::new(img).corner_radius(14).paint_at(ui, art);
+                        } else {
+                            center(ui, art.center(), ic::MUSIC_NOTES, 36., LILAC);
+                        }
+                        if res.hovered() {
+                            block(ui, art, 14, Color32::from_black_alpha(85));
+                            ui.painter().circle_filled(art.center(), 24., WHITE);
+                            center(ui, art.center(), ic::PLAY, 22., BG);
+                        }
+                        if res
+                            .on_hover_text(format!("{} · Escuchar en YouTube Music", track.name))
+                            .clicked()
+                        {
+                            selected = Some(track.url())
+                        }
+                        title(ui, pos.x, y + 21., &track.name, 16., WHITE, side - 34.);
+                        title(ui, pos.x, y + 44., &track.artist, 13., DIM, side - 32.);
+                        if button(
+                            ui,
+                            rect(art.right() - 33., y + 9., 35., 37.),
+                            ic::RADIO,
+                            "Recomendar canciones similares",
+                            LILAC,
+                        ) {
+                            radio = Some(Feed::Radio(track.id.clone(), track.name.clone()));
+                        }
+                    }
+                }
+            });
+        if let Some(feed) = radio {
+            self.online.request(feed)
+        }
+        if let Some(url) = selected {
+            self.open_music(url)
         }
     }
 }

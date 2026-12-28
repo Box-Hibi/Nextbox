@@ -126,7 +126,7 @@ fn small_window_controls_and_large_library() {
     );
     click(&ctx, &mut app, pos2(753., 255.));
     assert!(app.db.likes.contains(&0));
-    click(&ctx, &mut app, pos2(55., 149.));
+    click(&ctx, &mut app, pos2(55., 165.));
     assert_eq!(app.visible, [0]);
     click(&ctx, &mut app, pos2(75., 413.));
     assert!(app.db.game);
@@ -195,4 +195,90 @@ fn desktop_paints_and_sleeps_without_opengl() {
         assert_eq!(buffer[0], 0x15151b);
         assert!(buffer.contains(&0xc8adff));
     }
+}
+#[test]
+fn timed_lyrics_and_offset() {
+    let w =
+        media::lyrics("\u{feff}[ar:X]\n[00:04.00][00:01,50]Dos veces\n[00:03]Centro\n[offset:500]");
+    assert!(w.timed);
+    assert_eq!(
+        w.lines.iter().map(|l| l.at).collect::<Vec<_>>(),
+        [1., 2.5, 3.5]
+    );
+    assert_eq!(w.lines[1].words, "Centro");
+    assert!(!media::lyrics("Verso sin reloj").timed);
+}
+#[test]
+fn mp4_with_silent_audio() {
+    let f = fs::File::open("fixtures/silence.mp4").unwrap();
+    let samples = rodio::Decoder::try_from(f).unwrap().count();
+    assert!(samples >= 8000);
+}
+#[test]
+fn switch_tabs_preserves_local_song_and_clock() {
+    use gallery::Mode;
+    let ctx = Context::default();
+    let dir = Temp::new();
+    let mut app = sample(&ctx, &dir, 10);
+    app.queue = (0..10).collect();
+    app.now = Status {
+        id: Some(5),
+        pos: 24.2,
+        duration: 198.,
+        playing: true,
+        ..Default::default()
+    };
+    app.gallery.transition(&app.queue, None, 5, 0.);
+    assert_eq!(app.gallery.neighbors, [5, 6, 4, 7, 3, 8, 2]);
+    for (x, mode) in [
+        (758., Mode::Video),
+        (1005., Mode::Lyrics),
+        (563., Mode::Normal),
+    ] {
+        let pos = pos2(x * 0.6, 33.);
+        for click in [None, Some(true), Some(false)] {
+            let mut events = vec![Event::PointerMoved(pos)];
+            if let Some(pressed) = click {
+                events.push(Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: PointerButton::Primary,
+                    modifiers: Modifiers::NONE,
+                })
+            }
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 600.))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |c| app.player(c));
+        }
+        assert_eq!(app.db.mode, mode);
+        assert_eq!(app.now.id, Some(5));
+        assert_eq!(app.now.pos, 24.2);
+        assert!(app.now.playing);
+        assert_eq!(app.queue, (0..10).collect::<Vec<_>>());
+    }
+}
+#[test]
+fn online_cover_opens_provider() {
+    let dir = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &dir, 0);
+    app.go(Page::Online);
+    app.online.started = true;
+    app.online.songs.push(catalog::Song {
+        id: "abcdefghijk".into(),
+        name: "Ejemplo".into(),
+        artist: "Prueba".into(),
+        art: String::new(),
+    });
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(300., 260.));
+    assert_eq!(
+        app.online.web.as_deref(),
+        Some("https://music.youtube.com/watch?v=abcdefghijk")
+    );
 }

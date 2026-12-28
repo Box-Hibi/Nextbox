@@ -17,7 +17,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-pub const TYPES: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac", "aiff"];
+pub const TYPES: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac", "aiff", "mp4"];
 pub type Id = usize;
 #[derive(Serialize, Deserialize)]
 pub struct Track {
@@ -41,6 +41,8 @@ pub struct Library {
     pub history: Vec<Id>,
     pub volumes: [f32; 2],
     pub game: bool,
+    pub extras: std::collections::HashMap<Id, crate::media::Extras>,
+    pub mode: crate::gallery::Mode,
 }
 impl Default for Library {
     fn default() -> Self {
@@ -51,6 +53,8 @@ impl Default for Library {
             history: vec![],
             volumes: [0.65, 0.25],
             game: false,
+            extras: Default::default(),
+            mode: Default::default(),
         }
     }
 }
@@ -189,8 +193,24 @@ pub fn scan(ctx: Context, roots: Vec<PathBuf>, mut seen: HashSet<PathBuf>) -> Re
     });
     rx
 }
-// Decode only the active track's embedded picture. Reject oversized images before allocating pixels.
+// Decode one bounded image at a time in the cache worker.
 pub fn cover(path: &Path) -> Option<ColorImage> {
+    for p in [
+        path.with_extension("jpg"),
+        path.with_extension("png"),
+        path.with_file_name("cover.jpg"),
+        path.with_file_name("folder.jpg"),
+    ] {
+        if let Ok(f) = fs::File::open(p) {
+            let mut bytes = vec![];
+            use std::io::Read;
+            if f.take(6 * 1024 * 1024 + 1).read_to_end(&mut bytes).is_ok() {
+                if let Some(image) = decode(&bytes) {
+                    return Some(image);
+                }
+            }
+        }
+    }
     let file = Probe::open(path)
         .ok()?
         .options(ParseOptions::new().read_properties(false))
@@ -202,6 +222,9 @@ pub fn cover(path: &Path) -> Option<ColorImage> {
         .pictures()
         .first()?
         .data();
+    decode(data)
+}
+fn decode(data: &[u8]) -> Option<ColorImage> {
     if data.len() > 6 * 1024 * 1024 {
         return None;
     }
@@ -216,7 +239,7 @@ pub fn cover(path: &Path) -> Option<ColorImage> {
     let img = reader
         .decode()
         .ok()?
-        .resize_to_fill(320, 320, image::imageops::FilterType::Triangle)
+        .resize_to_fill(512, 512, image::imageops::FilterType::Triangle)
         .into_rgba8();
-    Some(ColorImage::from_rgba_unmultiplied([320, 320], img.as_raw()))
+    Some(ColorImage::from_rgba_unmultiplied([512, 512], img.as_raw()))
 }

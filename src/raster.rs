@@ -90,6 +90,7 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         && a.color == b.color
         && b.color == c.color
         && a.color.a() == 255;
+    let white = a.color == Color32::WHITE && a.color == b.color && a.color == c.color;
     let intersect = |u: Pos2, v: Pos2, y: f32| u.x + (v.x - u.x) * (y - u.y) / (v.y - u.y);
     let pixel = |v: f32| (v - 0.5).ceil() as usize;
     for y in pixel(a.pos.y.max(clip.top()))..pixel(c.pos.y.min(clip.bottom())) {
@@ -118,6 +119,10 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
             let tx = ((uv.x * tex.width() as f32) as usize).min(tex.width() - 1);
             let ty = ((uv.y * tex.height() as f32) as usize).min(tex.height() - 1);
             let sample = tex.pixels[ty * tex.width() + tx];
+            if white && sample.a() == 255 {
+                *dest = packed(sample);
+                continue;
+            }
             let rgba = [0, 1, 2, 3].map(|i| {
                 let tint = a.color[i] as f32 * (1. - u - v)
                     + b.color[i] as f32 * u

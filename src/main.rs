@@ -1,8 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod catalog;
 mod engine;
+mod gallery;
 mod library;
+mod media;
 #[cfg(test)]
 mod tests;
+mod video;
 mod view;
 
 use egui::*;
@@ -17,6 +21,7 @@ use std::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Page {
+    Online,
     Library,
     Likes,
     History,
@@ -37,8 +42,9 @@ struct App {
     dirty: Option<Instant>,
     loading: Option<Receiver<Vec<Track>>>,
     added: usize,
-    art_rx: Receiver<(u64, Option<ColorImage>)>,
-    art_tx: mpsc::Sender<(u64, PathBuf)>,
+    online: catalog::Online,
+    cache: media::Cache,
+    gallery: gallery::Gallery,
     art: Option<TextureHandle>,
     logo: TextureHandle,
     new_list: Option<String>,
@@ -81,20 +87,6 @@ impl App {
                 path = None;
                 Library::default()
             });
-        let (art_tx, requests) = mpsc::channel::<(u64, PathBuf)>();
-        let (results, art_rx) = mpsc::sync_channel(1);
-        let wake = ctx.clone();
-        thread::spawn(move || {
-            while let Ok(mut req) = requests.recv() {
-                for next in requests.try_iter() {
-                    req = next;
-                }
-                if results.send((req.0, library::cover(&req.1))).is_err() {
-                    break;
-                }
-                wake.request_repaint();
-            }
-        });
         let engine = Engine::new(ctx.clone(), db.volume());
         let mut app = Self {
             db,
@@ -103,14 +95,19 @@ impl App {
             now: Status::default(),
             repeat: Repeat::Off,
             queue: vec![],
-            page: Page::Library,
+            page: if cfg!(test) {
+                Page::Library
+            } else {
+                Page::Online
+            },
             query: String::new(),
             visible: vec![],
             dirty: None,
             loading: None,
             added: 0,
-            art_tx,
-            art_rx,
+            online: catalog::Online::new(ctx),
+            cache: media::Cache::new(ctx),
+            gallery: Default::default(),
             art: None,
             logo,
             new_list: None,
@@ -182,6 +179,7 @@ impl App {
     fn filter(&mut self) {
         let db = &self.db;
         self.visible = match self.page {
+            Page::Online => vec![],
             Page::Library => (0..db.tracks.len()).collect(),
             Page::Likes => (0..db.tracks.len())
                 .filter(|i| db.likes.contains(i))
@@ -205,6 +203,7 @@ impl App {
             return;
         }
         self.queue = self.visible.clone();
+        self.gallery.open = true;
         if shuffle {
             fastrand::shuffle(&mut self.queue);
         }
@@ -246,27 +245,28 @@ impl App {
         self.changed();
     }
     fn poll(&mut self, ctx: &Context) {
+        self.online.poll(ctx);
         let next = self.engine.status();
         if next.generation != self.now.generation {
-            self.art = None;
-            if let Some(i) = next.id.filter(|_| next.playing) {
-                let _ = self
-                    .art_tx
-                    .send((next.generation, self.db.tracks[i].path.clone()));
-                self.db.visit(i);
-                self.changed();
-                if self.page == Page::History {
-                    self.filter()
+            if let Some(i) = next.id {
+                if next.error.is_none() {
+                    self.db.visit(i);
+                    self.changed();
+                    if self.page == Page::History {
+                        self.filter()
+                    }
                 }
+                self.gallery
+                    .transition(&self.queue, self.now.id, i, ctx.input(|x| x.time));
+                self.cache.plan(&self.db, &self.gallery.neighbors);
             }
         }
         self.now = next;
-        while let Ok((n, img)) = self.art_rx.try_recv() {
-            if n == self.now.generation {
-                self.art =
-                    img.map(|image| ctx.load_texture("Portada", image, TextureOptions::LINEAR));
-            }
-        }
+        self.cache.drain(ctx);
+        self.art = self
+            .now
+            .id
+            .and_then(|i| self.cache.items.get(&i)?.texture.clone());
         if let Some(rx) = &self.loading {
             let prev = self.added;
             let mut done = false;
@@ -320,7 +320,24 @@ impl App {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
+        if self.online.web.is_some() {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.online.web = None;
+            } else {
+                self.web_header(ctx);
+                return;
+            }
+        }
         self.import(ctx, drops);
+        if self.gallery.open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.gallery.open = false;
+        }
+        if self.now.id.is_some()
+            && !ctx.wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(Key::F11))
+        {
+            self.gallery.open = !self.gallery.open;
+        }
         if !ctx.wants_keyboard_input() && self.adding.is_none() && self.new_list.is_none() {
             if ctx.input(|i| i.key_pressed(Key::Space)) {
                 self.toggle()
@@ -332,6 +349,11 @@ impl App {
                 self.engine.send(Command::Prev)
             }
         }
-        self.window(ctx);
+        if self.gallery.open && self.now.id.is_some() {
+            self.player(ctx)
+        } else {
+            self.gallery.hide();
+            self.window(ctx);
+        }
     }
 }
