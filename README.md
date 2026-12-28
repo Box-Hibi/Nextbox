@@ -1,6 +1,6 @@
 # Nextbox para Windows
 
-Versión 0.7.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.8.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Probar la versión portable
 
@@ -8,21 +8,21 @@ En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-W
 
 ## Reproductor
 
-Pulsa la portada de la barra inferior o **F11** para ampliar el reproductor. La flecha de la esquina superior izquierda y **Esc** vuelven a la biblioteca. Los tres iconos centrales alternan entre portada, video y letras. El engranaje abre **Ajustes**. En las vistas previas puedes elegir el diseño que prefieras.
+Pulsa la portada de la barra inferior o **F11** para ampliar el reproductor. La flecha de la esquina superior izquierda y **Esc** vuelven a la biblioteca. Los tres iconos centrales alternan entre portada, video y letras. Los tres puntos abren la cola, las playlists y los controles de letra, video y ajustes según el modo. El corazón está junto al título. En las vistas previas puedes elegir el diseño que prefieras.
 
 - **Carrusel** coloca la canción activa en el centro, con hasta cuatro portadas por lado según la cola y el espacio disponible. Las portadas laterales permiten cambiar de canción.
 - **Hikiwi** centra la portada, la desplaza a la izquierda al mostrar letras y aprovecha la ventana completa para el video.
-- El fondo toma sus tonos de la carátula. Puedes detener el fondo, reducir el movimiento, ocultar la letra sobre el video y compactar la biblioteca. El temporizador pausa la música en la sesión actual.
+- El fondo toma sus tonos de la carátula. Puedes detener el fondo, reducir el movimiento, ocultar la letra sobre el video y compactar la biblioteca. El temporizador pausa la música en la sesión actual. Pulsa un intervalo o escribe entre 1 y 1440 minutos y pulsa **Personalizado**. La X junto al contador lo cancela.
 
-Arrastra un **MP4 H.264** o un archivo de letras **LRC o TXT** sobre el reproductor ampliado para asociarlo a la canción actual, incluso si es del catálogo en línea. El videoclip y las letras se obtienen de archivos propios. Para pistas locales puedes dejar `Tema.mp3`, `Tema.jpg`, `Tema.lrc` y `Tema.mp4` juntos. Se admiten también carátulas integradas y `cover.jpg`. Windows necesita Media Foundation para el video. El audio sigue a cargo de la canción.
+Arrastra un **MP4 H.264** o un archivo de letras **LRC, TXT, SRT o VTT** sobre el reproductor ampliado para asociarlo a la canción actual, incluso si es del catálogo en línea. Los archivos propios tienen prioridad. En una canción en línea, al abrir Video se consulta el catálogo para localizar el clip asociado y se intenta abrir un MP4 progresivo compatible con Media Foundation. Puede faltar el clip, estar restringido o tener una edición diferente a la pista de audio. Al abrir Letras o activar los subtítulos en Video, si faltan letras locales se consulta [LRCLIB](https://lrclib.net/docs) y después [lyrics.ovh](https://github.com/NTag/lyrics.ovh) con el título y el artista. La primera opción prioriza versiones sincronizadas. Estos servicios externos pueden no responder o carecer de la canción. Para pistas locales puedes dejar `Tema.mp3`, `Tema.jpg`, `Tema.lrc` y `Tema.mp4` juntos. Se admiten también carátulas integradas y `cover.jpg`. Windows necesita Media Foundation para el video. El audio sigue a cargo de la canción.
 
 Arrastra la letra para moverla. Haz doble clic sobre ella para ajustar su tamaño. Un clic en una línea sincronizada del LRC salta a ese momento. Haz doble clic sobre el video para encajar la imagen, llenar la pantalla, cambiar el zoom o restablecer el encuadre. Arrastra el video para desplazarlo.
 
-## Inicio y perfil
+## Inicio y cola
 
-La portada junto al vinilo es la canción destacada. Usa las flechas de la franja para cambiarla o pulsa el artista para ver su ficha. El buscador está en la barra lateral. **Ver todo** abre las recomendaciones en forma de lista. Los accesos a **Cola** están en el reproductor inferior y en el ampliado.
+El gato vuelve al inicio. Busca en la barra superior con **Ctrl + K** o **/**. Los puntos de la franja del vinilo alternan entre canciones destacadas. Las portadas se adaptan al ancho de la ventana. Los tres puntos de una canción permiten guardarla, ponerla a continuación, añadirla al final, consultar el artista o iniciar una radio en línea.
 
-Pulsa el avatar de la esquina superior izquierda para consultar la versión, el historial y la música local. Allí puedes escribir tu nombre y arrastrar una foto PNG o JPG de hasta 6 MB y 4096 píxeles por lado. Nextbox guarda una miniatura cuadrada local. No hay que mantener el archivo original.
+Pulsa **Cola** en la barra inferior, en el panel lateral o en el menú del reproductor ampliado. Arrastra el asa de una canción o usa las flechas. Pulsa una fila para escucharla y la X para quitar una pista de la cola. Esc vuelve a la vista anterior. El historial y la música local están en Ajustes. No se necesita perfil.
 
 ## Favoritas y playlists
 
@@ -42,9 +42,9 @@ Usa **Espacio** para reproducir o pausar y **Ctrl + izquierda o derecha** para c
 
 Al abrir aparece **Inicio**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o la lupa. En **Top Ecuador** puedes explorar las listas del país. Haz clic derecho sobre una canción en línea y elige **Ir a la radio de la canción** para ver recomendaciones similares. No necesitas importar archivos para usar estas funciones.
 
-Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio adapta la selección de audio de Catalog.java de NyxBox con NewPipeExtractor v0.27.1. El adaptador se ejecuta solo al solicitar una pista en línea. Rust y Rodio reciben audio M4A/AAC progresivo en bloques y gestionan la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
+Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio adapta la selección de audio de Catalog.java de NyxBox con NewPipeExtractor v0.27.1. Durante la reproducción también se puede preparar en memoria el enlace de la siguiente pista. Se descarta al cambiar la cola o si caduca. Rust y Rodio reciben audio M4A/AAC progresivo en bloques y gestionan la reproducción. El primer bloque solicitado es de 48 KiB. Hay reintentos limitados ante lecturas interrumpidas y un intento de reconexión para retomar la posición si se corta la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
 
-Usa contenido al que tengas acceso autorizado. El catálogo se consulta sin cuenta. Las búsquedas y los identificadores se envían al proveedor. Las carátulas provienen de sus servidores de imágenes. El programa no inserta publicidad ni abre páginas externas. La disponibilidad depende del proveedor. No guarda los enlaces temporales ni copias del audio en disco. Las fichas de las canciones en cola se guardan localmente para poder usarlas en favoritas, historial y playlists. La biblioteca de Android todavía no se sincroniza.
+Usa contenido al que tengas acceso autorizado. El catálogo se consulta sin cuenta. Las búsquedas y los identificadores se envían al proveedor. Las carátulas provienen de sus servidores de imágenes. Las miniaturas de artistas se reutilizan durante 14 días con un límite de 512 archivos en la carpeta local portraits. Los datos biográficos proceden del catálogo de YouTube Music y pueden incluir extractos de Wikipedia, disponibles con [atribución y licencia CC BY-SA](https://es.wikipedia.org/wiki/Wikipedia:Derechos_de_autor). El programa no inserta publicidad ni abre páginas externas. La disponibilidad depende del proveedor. No guarda los enlaces temporales ni copias del audio en disco. Las fichas de las canciones en cola se guardan localmente para poder usarlas en favoritas, historial y playlists. La biblioteca de Android todavía no se sincroniza.
 
 ## Consumo
 

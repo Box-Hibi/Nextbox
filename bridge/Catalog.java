@@ -49,11 +49,24 @@ public final class Catalog extends Downloader {
     }
 
     // The PC decoder supports progressive AAC in MP4. Do not select WebM/Opus.
-    static List<String> audio(String id, boolean low) throws Exception {
+    static List<String> streams(String id, String mode) throws Exception {
         if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IOException();
         String link = "https://www.youtube.com/watch?v=" + id;
         var extractor = NewPipe.getServiceByUrl(link).getStreamExtractor(link);
         extractor.fetchPage();
+        boolean low=mode.equals("eco");
+        if (mode.equals("video")) {
+            // Independent of the audio clock. Media Foundation selects only video.
+            var clips = new ArrayList<VideoStream>();
+            clips.addAll(extractor.getVideoStreams());
+            clips.addAll(extractor.getVideoOnlyStreams());
+            return clips.stream().filter(v -> v.isUrl()
+                && v.getDeliveryMethod()==DeliveryMethod.PROGRESSIVE_HTTP
+                && v.getFormat()==MediaFormat.MPEG_4 && v.getContent().startsWith("https://")
+                && v.getHeight()<=720)
+                .sorted(Comparator.comparingInt(v -> Math.abs(480-v.getHeight())))
+                .map(VideoStream::getContent).distinct().limit(2).toList();
+        }
         var choices = new ArrayList<AudioStream>();
         for (var a : extractor.getAudioStreams()) {
             if (a.isUrl() && a.getDeliveryMethod()==DeliveryMethod.PROGRESSIVE_HTTP
@@ -77,9 +90,10 @@ public final class Catalog extends Downloader {
                 return;
             }
             if (args.length!=2) throw new IOException();
-            var urls = audio(args[0], args[1].equals("eco"));
+            var urls = streams(args[0],args[1]);
             if (urls.isEmpty()) System.exit(3);
             for (String url:urls) System.out.println(url);
+        } catch (IOException e) { System.exit(4);
         } catch (Exception | LinkageError e) {
             System.exit(2);
         }

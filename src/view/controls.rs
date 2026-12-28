@@ -81,119 +81,6 @@ fn heading(ui: &mut Ui, label: &str) -> bool {
     btn(ui, r.right() - 15., r.center().y, ic::X, "Cerrar", DIM)
 }
 impl App {
-    pub(crate) fn load_avatar(&mut self, ctx: &Context) {
-        let d = library::AVATAR;
-        self.desk.avatar = (self.db.avatar.len() == d * d * 4).then(|| {
-            ctx.load_texture(
-                "Foto de perfil",
-                ColorImage::from_rgba_premultiplied([d, d], &self.db.avatar),
-                TextureOptions::LINEAR,
-            )
-        });
-    }
-    pub(super) fn avatar(&self, ui: &Ui, r: Rect) {
-        if let Some(pic) = &self.desk.avatar {
-            Image::new(pic)
-                .corner_radius((r.width() / 2.) as u8)
-                .paint_at(ui, r);
-        } else {
-            ui.painter()
-                .circle_filled(r.center(), r.width() * 0.5, Color32::from_rgb(65, 55, 100));
-            if let Some(initial) = self.db.nickname.trim().chars().next() {
-                center(
-                    ui,
-                    r.center(),
-                    &initial.to_uppercase().to_string(),
-                    r.width() * 0.5,
-                    WHITE,
-                )
-            } else {
-                glyph(
-                    ui,
-                    r.center(),
-                    ic::USER,
-                    r.width() * 0.58,
-                    Color32::from_rgb(214, 205, 255),
-                );
-            }
-        }
-        ui.painter().circle_stroke(
-            r.center(),
-            r.width() * 0.5,
-            Stroke::new(1_f32, glass::white(55)),
-        );
-    }
-    pub(super) fn account_dialog(&mut self, ctx: &Context) {
-        if !self.desk.account {
-            return;
-        }
-        let mut close = false;
-        let result = Modal::new("profile-local".into())
-            .frame(dialog_frame(ctx))
-            .show(ctx, |ui| {
-                ui.set_width(362.);
-                ui.spacing_mut().item_spacing.y = 10.;
-                close = heading(ui, "Mi perfil");
-                let r = band(ui, 86.);
-                self.avatar(ui, rect(r.left(), r.top() + 5., 76., 76.));
-                let x = r.left() + 92.;
-                let name = panel(ui, r).put(
-                    rect(x, r.top() + 6., 256., 33.),
-                    TextEdit::singleline(&mut self.db.nickname)
-                        .char_limit(30)
-                        .hint_text("Tu nombre"),
-                );
-                if name.changed() {
-                    self.changed()
-                }
-                text(
-                    ui,
-                    x,
-                    r.top() + 58.,
-                    "Arrastra aquí tu foto JPG o PNG",
-                    13.,
-                    DIM,
-                );
-                if self.desk.avatar_error {
-                    ui.colored_label(PINK, "Usa un JPG o PNG de hasta 6 MB y 4096 px por lado.");
-                }
-                if self.desk.avatar.is_some() && ui.link("Quitar foto").clicked() {
-                    self.db.avatar.clear();
-                    self.load_avatar(ctx);
-                    self.changed()
-                }
-                for (page, icon, label) in [
-                    (Page::History, ic::CLOCK_COUNTER_CLOCKWISE, "Historial"),
-                    (Page::Library, ic::MUSIC_NOTES, "Música local"),
-                ] {
-                    let row = band(ui, 41.);
-                    if button(ui, row, icon, label, false) {
-                        self.go(page);
-                        close = true;
-                    }
-                }
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(concat!(
-                            "Nextbox para Windows  ·  ",
-                            env!("CARGO_PKG_VERSION")
-                        ))
-                        .size(12.)
-                        .color(DIM),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let row = ui.allocate_exact_size(vec2(94., 36.), Sense::hover()).0;
-                        if button(ui, row, "", "Listo", true) {
-                            close = true;
-                        }
-                    });
-                });
-            });
-        if close || result.should_close() {
-            self.desk.account = false;
-            self.save_db();
-        }
-    }
     pub(super) fn saved(&self, i: usize) -> bool {
         self.online.songs.get(i).is_some_and(|s| {
             self.db
@@ -215,6 +102,10 @@ impl App {
         }
     }
     pub(crate) fn dialog(&mut self, ctx: &Context) {
+        if self.desk.queue_open {
+            self.queue_dialog(ctx);
+            return;
+        }
         if self.new_list.is_none() && self.adding.is_none() {
             return;
         }
@@ -425,4 +316,185 @@ impl App {
             ctx.request_repaint();
         }
     }
+}
+
+impl App {
+    pub(crate) fn show_queue(&mut self) {
+        self.desk.queue_open = true;
+        self.desk.reveal = true;
+        self.desk.dragging = None;
+    }
+    fn move_song(&mut self, id: Id, to: usize) {
+        if let (Some(current), Some(from)) = (self.now.id, self.queue.iter().position(|i| *i == id))
+        {
+            if from != to && to < self.queue.len() {
+                self.queue.remove(from);
+                self.queue.insert(to, id);
+                self.sync_queue(current);
+            }
+        }
+    }
+    fn queue_dialog(&mut self, ctx: &Context) {
+        let mut close = false;
+        let mut moved = None;
+        let mut remove = None;
+        let n = self.queue.len();
+        let height = ((ctx.screen_rect().height() * 0.63 / 56.).floor() * 56.).min(560.);
+        let mut scroll = ScrollArea::vertical()
+            .id_salt("up-next")
+            .max_height(height)
+            .drag_to_scroll(false)
+            .auto_shrink([false, true]);
+        if std::mem::take(&mut self.desk.reveal) {
+            let pos = self
+                .queue
+                .iter()
+                .position(|i| Some(*i) == self.now.id)
+                .unwrap_or(0);
+            scroll = scroll.vertical_scroll_offset(pos.saturating_sub(1) as f32 * 56.);
+        }
+        let modal = Modal::new("queue_view".into())
+            .frame(dialog_frame(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(530.);
+                close = heading(ui, "Cola de reproducción");
+                let subtitle = band(ui, 27.);
+                text(
+                    ui,
+                    subtitle.left(),
+                    subtitle.center().y,
+                    &quantity(n),
+                    13.,
+                    GREEN,
+                );
+                if n == 0 {
+                    ui.label("Pon una canción para empezar.");
+                    return;
+                }
+                text(
+                    ui,
+                    subtitle.left() + 135.,
+                    subtitle.center().y,
+                    "Arrastra para cambiar el orden",
+                    13.,
+                    DIM,
+                );
+                ui.spacing_mut().item_spacing.y = 2.;
+                scroll.show_rows(ui, 54., n, |ui, range| {
+                    for i in range {
+                        let id = self.queue[i];
+                        let r = band(ui, 54.);
+                        let x = r.left();
+                        let right = r.right();
+                        let y = r.center().y;
+                        let active = Some(id) == self.now.id;
+                        let drag = ui
+                            .interact(
+                                rect(x, y - 24., 35., 48.),
+                                ui.make_persistent_id(("move", id)),
+                                Sense::drag(),
+                            )
+                            .on_hover_cursor(CursorIcon::Grab);
+                        if drag.drag_started() {
+                            self.desk.dragging = Some(id)
+                        }
+                        if let Some(source) = self.desk.dragging {
+                            if ui.input(|inp| {
+                                inp.pointer.interact_pos().is_some_and(|p| {
+                                    r.expand(1.).contains(p) && ui.clip_rect().contains(p)
+                                })
+                            }) {
+                                block(ui, r, 10, glass::white(28));
+                                if ui.input(|inp| inp.pointer.any_released()) {
+                                    moved = Some((source, i))
+                                }
+                            }
+                        }
+                        let row = hit(
+                            ui,
+                            rect(x + 37., y - 24., right - x - 148., 48.),
+                            Sense::click(),
+                        );
+                        if active || row.hovered() {
+                            block(
+                                ui,
+                                r,
+                                11,
+                                if active {
+                                    Color32::from_rgba_unmultiplied(74, 220, 199, 27)
+                                } else {
+                                    glass::white(12)
+                                },
+                            )
+                        }
+                        center(ui, pos2(x + 17., y), ic::DOTS_SIX_VERTICAL, 19., DIM);
+                        self.cover(ui, rect(x + 38., y - 20., 40., 40.), id);
+                        let track = &self.db.tracks[id];
+                        title(
+                            ui,
+                            x + 90.,
+                            y - 9.,
+                            &track.title,
+                            15.,
+                            if active { GREEN } else { WHITE },
+                            316.,
+                        );
+                        title(ui, x + 90., y + 10., &track.artist, 13., DIM, 316.);
+                        if row.clicked() {
+                            if active {
+                                self.toggle()
+                            } else {
+                                self.engine.send(Command::Jump(i))
+                            }
+                        }
+                        if i > 0 && btn(ui, right - 92., y, ic::CARET_UP, "Subir", DIM) {
+                            moved = Some((id, i - 1))
+                        }
+                        if i + 1 < n && btn(ui, right - 55., y, ic::CARET_DOWN, "Bajar", DIM) {
+                            moved = Some((id, i + 1))
+                        }
+                        if !active && btn(ui, right - 18., y, ic::X, "Quitar de la cola", DIM) {
+                            remove = Some(id)
+                        }
+                        if active {
+                            glyph(ui, pos2(right - 18., y), ic::SPEAKER_HIGH, 17., GREEN);
+                        }
+                    }
+                });
+            });
+        if ctx.input(|i| !i.pointer.any_down()) {
+            self.desk.dragging = None
+        }
+        if let Some((id, to)) = moved {
+            self.move_song(id, to)
+        }
+        if let Some(id) = remove {
+            self.edit_queue(id, Action::Remove)
+        }
+        if close || modal.should_close() {
+            self.desk.queue_open = false;
+        }
+    }
+}
+#[test]
+fn queue_move_preserves_song_and_clock() {
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, None, vec![]);
+    for i in 0..4 {
+        app.db.tracks.push(Track {
+            title: i.to_string(),
+            artist: String::new(),
+            path: PathBuf::new(),
+            album: String::new(),
+            seconds: 0,
+        })
+    }
+    app.queue = vec![0, 1, 2, 3];
+    app.now.id = Some(1);
+    app.now.pos = 34.;
+    app.show_queue();
+    app.move_song(3, 1);
+    assert_eq!(app.queue, [0, 3, 1, 2]);
+    assert_eq!(app.now.id, Some(1));
+    assert_eq!(app.now.pos, 34.);
 }

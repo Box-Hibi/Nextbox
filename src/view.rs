@@ -302,6 +302,116 @@ enum Action {
     Artist,
     Remove,
 }
+pub(super) fn flyout<T>(
+    ui: &mut Ui,
+    p: Pos2,
+    size: f32,
+    items: &[(&str, &str, T)],
+    active: bool,
+) -> Option<T>
+where
+    T: Copy,
+{
+    let trigger = hit(
+        ui,
+        Rect::from_center_size(p, Vec2::splat(size)),
+        Sense::click(),
+    );
+    let key = trigger.id.with("more");
+    if trigger.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(key));
+    }
+    let open = ui.memory(|m| m.is_popup_open(key));
+    if open || trigger.hovered() {
+        block(ui, trigger.rect, 18, glass::white(22));
+    }
+    center(
+        ui,
+        p,
+        ic::DOTS_THREE,
+        24.,
+        if active { PINK } else { WHITE },
+    );
+    if !open {
+        return None;
+    }
+    let h = items.len() as f32 * 36. + 18.;
+    let above = trigger.rect.bottom() + h > ui.ctx().screen_rect().bottom() - 8.;
+    let origin = if above {
+        trigger.rect.right_top() - vec2(0., 5.)
+    } else {
+        trigger.rect.right_bottom() + vec2(0., 5.)
+    };
+    let mut result = None;
+    let area = Area::new(key)
+        .order(Order::Foreground)
+        .fixed_pos(origin)
+        .pivot(if above {
+            Align2::RIGHT_BOTTOM
+        } else {
+            Align2::RIGHT_TOP
+        })
+        .show(ui.ctx(), |ui| {
+            Frame::popup(ui.style())
+                .inner_margin(8)
+                .fill(Color32::from_rgba_unmultiplied(27, 32, 42, 237))
+                .stroke(Stroke::new(1_f32, glass::white(58)))
+                .corner_radius(18)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    for &(icon, label, value) in items {
+                        let (r, hit) = ui.allocate_exact_size(vec2(220., 36.), Sense::click());
+                        if hit.hovered() {
+                            block(ui, r, 10, glass::white(23));
+                        }
+                        center(
+                            ui,
+                            r.left_center() + vec2(19., 0.),
+                            icon,
+                            19.,
+                            if icon == ic::HEART && active {
+                                PINK
+                            } else {
+                                GREEN
+                            },
+                        );
+                        title(ui, r.left() + 40., r.center().y, label, 14., WHITE, 178.);
+                        if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            result = Some(value);
+                        }
+                    }
+                });
+        });
+    if result.is_some()
+        || (trigger.clicked_elsewhere() && area.response.clicked_elsewhere())
+        || ui.input(|i| i.key_pressed(Key::Escape))
+    {
+        ui.memory_mut(|m| m.close_popup());
+    }
+    result
+}
+fn dots(ui: &mut Ui, p: Pos2, radio: bool, saved: bool) -> Option<Action> {
+    let mut items = vec![
+        (ic::PLAY, "Reproducir", Action::Play),
+        (ic::QUEUE, "Reproducir después", Action::Next),
+        (ic::PLUS, "Añadir a la cola", Action::Enqueue),
+        (
+            ic::HEART,
+            if saved {
+                "Quitar de Favoritas"
+            } else {
+                "Guardar en Favoritas"
+            },
+            Action::Save,
+        ),
+        (ic::LIST_PLUS, "Añadir a playlist", Action::Playlist),
+        (ic::USERS, "Ver artista", Action::Artist),
+    ];
+    if radio {
+        items.push((ic::BROADCAST, "Radio de la canción", Action::Radio))
+    }
+    flyout(ui, p, 32., &items, saved)
+}
 fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<Action> {
     let mut action = res.clicked().then_some(Action::Play);
     res.context_menu(|ui| {
@@ -345,11 +455,11 @@ pub(super) struct Desktop {
     playlists: bool,
     minutes: u64,
     filter: String,
-    find: bool,
-    thumbs: Vec<Id>,
-    pub(super) account: bool,
-    pub(super) avatar_error: bool,
-    avatar: Option<TextureHandle>,
+    custom: u64,
+    pub(super) thumbs: Vec<Id>,
+    pub(super) queue_open: bool,
+    dragging: Option<Id>,
+    reveal: bool,
     rename: Option<usize>,
     featured: usize,
 }
@@ -483,11 +593,6 @@ impl App {
                     self.details(ui, rect(w - right, 64., right - 8., y - 64.))
                 }
                 self.transport(ui, w, y);
-                self.desk.thumbs.sort_unstable();
-                self.desk.thumbs.dedup();
-                if self.desk.thumbs != self.thumbnails.planned {
-                    self.thumbnails.plan(&self.db, &self.desk.thumbs);
-                }
                 let notice = if self.path.is_none() {
                     Some(
                         "Biblioteca inaccesible. Los cambios de esta sesión no se guardarán."
@@ -522,48 +627,44 @@ impl App {
                     );
                 }
             });
-        self.account_dialog(ctx);
+
         self.dialog(ctx);
         self.options(ctx);
     }
 }
 
-fn toggle_row(ui: &mut Ui, label: &str, tip: &str, on: &mut bool) -> bool {
-    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 43.), Sense::click());
-    let res = response.on_hover_cursor(CursorIcon::PointingHand);
+fn toggle_row(
+    ui: &mut Ui,
+    r: Rect,
+    icon: &str,
+    label: &str,
+    tip: &str,
+    on: &mut bool,
+    reduce: bool,
+) -> bool {
+    let res = hit(ui, r, Sense::click()).on_hover_text(tip);
     if res.clicked() {
         *on = !*on
     }
-    title(
-        ui,
-        r.left(),
-        r.center().y - 7.,
-        label,
-        14.,
-        WHITE,
-        r.width() - 68.,
-    );
-    title(
-        ui,
-        r.left(),
-        r.center().y + 10.,
-        tip,
-        12.,
-        DIM,
-        r.width() - 68.,
-    );
-    let shell = rect(r.right() - 44., r.center().y - 11., 42., 22.);
-    block(
-        ui,
-        shell,
-        12,
-        if *on { ACCENT } else { Color32::from_gray(71) },
-    );
-    ui.painter().circle_filled(
-        pos2(shell.left() + if *on { 31. } else { 11. }, shell.center().y),
-        8.,
-        if *on { BG } else { WHITE },
-    );
+    block(ui, r, 13, glass::white(if res.hovered() { 24 } else { 11 }));
+    let c = r.left_center() + vec2(23., 0.);
+    center(ui, c, icon, 21., if *on { GREEN } else { DIM });
+    title(ui, c.x + 19., c.y, label, 13., WHITE, r.width() - 95.);
+    let v = glass::spring(
+        ui.ctx(),
+        res.id.with("switch"),
+        if *on { 1. } else { 0. },
+        reduce,
+    )
+    .clamp(0., 1.);
+    let shell = rect(r.right() - 47., c.y - 10., 37., 20.);
+    block(ui, shell, 11, if *on { GREEN } else { glass::white(49) });
+    let dot = shell.left_center() + vec2(10. + v * 17., 0.);
+    ui.painter()
+        .circle_filled(dot, 7.7, if *on { BG } else { WHITE });
+    if *on {
+        ui.painter().circle_filled(dot, 2.5, GREEN);
+    }
     res.clicked()
 }
 fn sample(
@@ -701,85 +802,155 @@ impl App {
                         changed = true
                     }
                 }
+                let reduce = self.db.reduce_motion;
                 let mut motion = !self.db.player.still;
-                if toggle_row(
-                    ui,
-                    "Fondo en movimiento",
-                    "Usa los colores de la portada.",
-                    &mut motion,
-                ) {
-                    self.db.player.still = !motion;
-                    changed = true;
+                ui.spacing_mut().item_spacing.y = 8.;
+                let switches = ui.allocate_exact_size(vec2(472., 94.), Sense::hover()).0;
+                for (k, (icon, name, tip, on)) in [
+                    (
+                        ic::WAVES,
+                        "Fondo animado",
+                        "Usa los colores de la portada",
+                        &mut motion,
+                    ),
+                    (
+                        ic::SUBTITLES,
+                        "Letra en video",
+                        "Arrastra la letra o haz doble clic para ajustarla",
+                        &mut self.db.player.subtitles,
+                    ),
+                    (
+                        ic::FEATHER,
+                        "Menos movimiento",
+                        "Pausa el fondo y evita transiciones",
+                        &mut self.db.reduce_motion,
+                    ),
+                    (
+                        ic::SIDEBAR_SIMPLE,
+                        "Barra compacta",
+                        "Solo iconos en la biblioteca",
+                        &mut self.db.compact,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let r = rect(
+                        switches.left() + (k % 2) as f32 * 240.,
+                        switches.top() + (k / 2) as f32 * 51.,
+                        232.,
+                        43.,
+                    );
+                    changed |= toggle_row(ui, r, icon, name, tip, on, reduce);
                 }
-                changed |= toggle_row(
-                    ui,
-                    "Letra en video",
-                    "Arrastra para moverla. Doble clic para ajustar.",
-                    &mut self.db.player.subtitles,
-                );
-                changed |= toggle_row(
-                    ui,
-                    "Reducir movimiento",
-                    "Pausa el fondo y omite las transiciones.",
-                    &mut self.db.reduce_motion,
-                );
-                changed |= toggle_row(
-                    ui,
-                    "Biblioteca compacta",
-                    "Muestra solo los iconos laterales.",
-                    &mut self.db.compact,
-                );
+                self.db.player.still = !motion;
                 let remaining = self
                     .desk
                     .sleep
                     .and_then(|t| t.checked_duration_since(Instant::now()));
-                let (row, _) = ui.allocate_exact_size(vec2(472., 28.), Sense::hover());
-                title(
+                let row = ui.allocate_exact_size(vec2(472., 83.), Sense::hover()).0;
+                block(ui, row, 14, Color32::from_rgb(37, 40, 55));
+                let x = row.left() + 13.;
+                let y = row.top() + 22.;
+                center(
                     ui,
-                    row.left(),
-                    row.center().y,
-                    "Temporizador",
-                    15.,
-                    WHITE,
-                    250.,
+                    pos2(x + 9., y),
+                    ic::MOON_STARS,
+                    20.,
+                    Color32::from_rgb(179, 175, 255),
                 );
+                title(ui, x + 28., y, "Temporizador", 15., WHITE, 150.);
+                let mut action = None;
                 if let Some(d) = remaining {
-                    text(
+                    title(
                         ui,
-                        row.right() - 129.,
-                        row.center().y,
-                        &format!("Pausa en {} min", d.as_secs().div_ceil(60)),
+                        row.right() - 173.,
+                        y,
+                        &format!("Pausa en {}", clock(d.as_secs())),
                         13.,
-                        ACCENT,
+                        GREEN,
+                        130.,
                     );
+                    if btn(
+                        ui,
+                        row.right() - 24.,
+                        y,
+                        ic::X,
+                        "Cancelar temporizador",
+                        WHITE,
+                    ) {
+                        action = Some(0)
+                    }
                     ctx.request_repaint_after(Duration::from_secs(1));
+                } else {
+                    title(ui, row.right() - 102., y, "Desactivado", 13., DIM, 99.);
                 }
-                let (buttons, _) = ui.allocate_exact_size(vec2(472., 32.), Sense::hover());
-                for (i, n) in [0u64, 15, 30, 45, 60].iter().copied().enumerate() {
-                    let message = if n == 0 {
-                        "Apagado".to_string()
-                    } else {
-                        format!("{n} min")
-                    };
+                for (i, n) in [15, 30, 45, 60].into_iter().enumerate() {
                     if chip(
                         ui,
-                        rect(buttons.left() + i as f32 * 96., buttons.top(), 88., 32.),
-                        &message,
-                        if n == 0 {
-                            remaining.is_none()
-                        } else {
-                            remaining.is_some() && self.desk.minutes == n
-                        },
+                        rect(x + i as f32 * 62., y + 19., 56., 31.),
+                        &format!("{n} m"),
+                        remaining.is_some() && self.desk.minutes == n,
                     ) {
-                        self.desk.minutes = n;
-                        self.desk.sleep =
-                            (n != 0).then_some(Instant::now() + Duration::from_secs(n * 60));
-                        self.engine.send(Command::Sleep(self.desk.sleep));
+                        action = Some(n);
                     }
                 }
+                if self.desk.custom == 0 {
+                    self.desk.custom = 20
+                }
+                ui.new_child(UiBuilder::new().max_rect(row))
+                    .put(
+                        rect(x + 253., y + 19., 69., 31.),
+                        DragValue::new(&mut self.desk.custom)
+                            .range(1..=1440)
+                            .suffix(" min"),
+                    )
+                    .on_hover_text("Minutos personalizados · 1 a 1440");
+                if button(
+                    ui,
+                    rect(x + 328., y + 19., 118., 31.),
+                    "",
+                    "Personalizado",
+                    true,
+                ) {
+                    action = Some(self.desk.custom);
+                }
+                if let Some(n) = action {
+                    self.desk.minutes = n;
+                    self.desk.sleep =
+                        (n != 0).then(|| Instant::now() + Duration::from_secs(n * 60));
+                    self.engine.send(Command::Sleep(self.desk.sleep));
+                }
+                let foot = ui.allocate_exact_size(vec2(472., 32.), Sense::hover()).0;
+                for (i, (name, page)) in [
+                    ("Historial", Page::History),
+                    ("Música local", Page::Library),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if chip(
+                        ui,
+                        rect(foot.left() + i as f32 * 123., foot.top(), 116., 31.),
+                        name,
+                        false,
+                    ) {
+                        self.gallery.open = false;
+                        self.go(page);
+                        close = true;
+                    }
+                }
+                text(
+                    ui,
+                    foot.right() - 113.,
+                    foot.center().y,
+                    concat!("Nextbox  ·  ", env!("CARGO_PKG_VERSION")),
+                    13.,
+                    DIM,
+                );
             });
         if close || result.should_close() {
-            self.scene.settings = false
+            self.scene.settings = false;
         }
         if changed {
             self.changed();
@@ -790,15 +961,7 @@ impl App {
 
 impl App {
     fn header(&mut self, ui: &mut Ui, w: f32) {
-        self.avatar(ui, rect(18., 12., 36., 36.));
-        if hit(ui, rect(14., 8., 44., 44.), Sense::click())
-            .on_hover_text("Mi perfil · Historial")
-            .clicked()
-        {
-            self.desk.account = true;
-            self.desk.avatar_error = false;
-        }
-        let mid = 136.;
+        let mid = 78.;
         Image::new(&self.logo).paint_at(ui, rect(mid - 17., 13., 34., 34.));
         if hit(ui, rect(mid - 20., 10., 40., 40.), Sense::click())
             .on_hover_text("Nextbox · Inicio")
@@ -838,36 +1001,67 @@ impl App {
                 self.step(forward)
             }
         }
-        let caption = self
-            .now
-            .id
-            .map(|i| self.db.tracks[i].title.clone())
-            .unwrap_or_else(|| "Nextbox".into());
-        let g = ui.painter().layout_no_wrap(
-            caption.clone(),
-            FontId::new(14., FontFamily::Name("strong".into())),
-            DIM,
-        );
-        let width = g.size().x.min(w - 410.);
-        title(ui, (w - width) / 2., 30., &caption, 14., DIM, width + 1.);
-        if self.now.id.is_some()
-            && hit(ui, rect((w - width) / 2., 12., width, 36.), Sense::click()).clicked()
+        let shortcut = !self.scene.settings
+            && !self.desk.queue_open
+            && self.new_list.is_none()
+            && self.adding.is_none()
+            && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::K));
+        let width = (w * 0.39).clamp(312., 528.);
+        let x = (w - width) * 0.5;
+        let right = x + width;
+        let y = 0.;
         {
-            self.gallery.open = true;
-        }
-        if btn(
-            ui,
-            w - 84.,
-            30.,
-            ic::USER_SOUND,
-            "Artistas",
-            if self.page == Page::Artists {
-                WHITE
+            let area = rect(x, y + 11., width, 38.);
+            block(ui, area, 19, glass::white(10));
+            ui.painter().rect_stroke(
+                area,
+                19,
+                Stroke::new(1_f32, glass::white(26)),
+                StrokeKind::Inside,
+            );
+            let input = field(
+                ui,
+                rect(x + 35., y + 18., width - 72., 26.),
+                &mut self.online.input,
+                if width < 370. {
+                    "Buscar música y artistas"
+                } else {
+                    "Buscar canciones, artistas y álbumes"
+                },
+                "music-search",
+            );
+            if shortcut {
+                input.request_focus();
+            }
+            if btn(
+                ui,
+                x + 17.,
+                y + 30.,
+                ic::MAGNIFYING_GLASS,
+                "Buscar · Ctrl + K",
+                DIM,
+            ) || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+            {
+                let q = self.online.input.trim().to_string();
+                if q.is_empty() {
+                    input.request_focus()
+                } else {
+                    self.feed(Feed::Search(q))
+                }
+            }
+            if !self.online.input.is_empty() {
+                if btn(ui, right - 17., y + 30., ic::X, "Borrar búsqueda", DIM) {
+                    self.feed(Feed::Home)
+                }
             } else {
-                DIM
-            },
-        ) {
-            self.go(Page::Artists)
+                center(ui, pos2(right - 18., y + 30.), "/", 14., DIM);
+            }
+            if !self.scene.settings
+                && !ui.ctx().wants_keyboard_input()
+                && ui.input(|i| i.key_pressed(Key::Slash))
+            {
+                input.request_focus()
+            }
         }
         if btn(ui, w - 38., 30., ic::GEAR_SIX, "Ajustes", WHITE) {
             self.scene.settings = true
@@ -893,69 +1087,7 @@ impl App {
         if !small {
             title(ui, x + 46., y + 17., "Biblioteca", 17., WHITE, w - 55.);
         }
-        let shortcut = !self.scene.settings
-            && !self.desk.account
-            && self.new_list.is_none()
-            && self.adding.is_none()
-            && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::K));
-        if small {
-            if btn(ui, x + 20., y + 65., ic::MAGNIFYING_GLASS, "Buscar", DIM) || shortcut {
-                self.db.compact = false;
-                self.desk.find = true;
-                self.changed();
-                ui.ctx().request_repaint();
-            }
-        } else {
-            let area = rect(x, y + 44., w, 38.);
-            block(ui, area, 8, glass::white(10));
-            ui.painter().rect_stroke(
-                area,
-                8,
-                Stroke::new(1_f32, glass::white(26)),
-                StrokeKind::Inside,
-            );
-            let input = field(
-                ui,
-                rect(x + 35., y + 51., w - 72., 26.),
-                &mut self.online.input,
-                "Buscar",
-                "music-search",
-            );
-            if self.desk.find || shortcut {
-                input.request_focus();
-                self.desk.find = false;
-            }
-            if btn(
-                ui,
-                x + 17.,
-                y + 63.,
-                ic::MAGNIFYING_GLASS,
-                "Buscar · Ctrl + K",
-                DIM,
-            ) || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
-            {
-                let q = self.online.input.trim().to_string();
-                if q.is_empty() {
-                    input.request_focus()
-                } else {
-                    self.feed(Feed::Search(q))
-                }
-            }
-            if !self.online.input.is_empty() {
-                if btn(ui, right - 17., y + 63., ic::X, "Borrar búsqueda", DIM) {
-                    self.feed(Feed::Home)
-                }
-            } else {
-                center(ui, pos2(right - 18., y + 63.), "/", 14., DIM);
-            }
-            if !self.scene.settings
-                && !ui.ctx().wants_keyboard_input()
-                && ui.input(|i| i.key_pressed(Key::Slash))
-            {
-                input.request_focus()
-            }
-        }
-        let mut scroll = panel(ui, r.with_min_y(y + 94.));
+        let mut scroll = panel(ui, r.with_min_y(y + 46.));
         ScrollArea::vertical()
             .auto_shrink([false, true])
             .id_salt("library-links")
@@ -1009,6 +1141,7 @@ impl App {
                     }
                     top += pitch;
                 }
+                block(ui, rect(x + 6., top + 3., w - 12., 1.), 0, glass::white(27));
                 top += if r.height() < 470. { 6. } else { 20. };
                 if !small {
                     title(ui, x + 10., top + 17., "Playlists", 17., WHITE, w - 84.);
@@ -1089,7 +1222,7 @@ impl App {
             }
             Page::Library => (Color32::from_rgb(0, 97, 74), ic::MUSIC_NOTES),
             Page::History => (Color32::from_rgb(57, 48, 96), ic::CLOCK_COUNTER_CLOCKWISE),
-            Page::Queue => (TILE, ic::QUEUE),
+
             Page::List(i) => {
                 let ids: Vec<_> = self.db.lists[i].ids.iter().copied().take(4).collect();
                 if let Some(&id) = ids.first() {
@@ -1132,11 +1265,11 @@ impl App {
             id,
             self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
         ));
-        self.gallery.transition(&self.queue, None, id, 0.);
+        // Updating neighbors must not restart a playing video or reset lyrics.
+        let mut preview = gallery::Gallery::default();
+        preview.transition(&self.queue, None, id, 0.);
+        self.gallery.neighbors = preview.neighbors;
         self.cache.plan(&self.db, &self.gallery.neighbors);
-        if self.page == Page::Queue {
-            self.filter()
-        }
     }
     fn edit_queue(&mut self, id: Id, action: Action) {
         let Some(current) = self.now.id else {
@@ -1273,15 +1406,7 @@ impl App {
             ui,
             tx,
             top + d - 11.,
-            &format!(
-                "{}  •  {}",
-                if self.db.nickname.trim().is_empty() {
-                    "Nextbox"
-                } else {
-                    self.db.nickname.trim()
-                },
-                quantity(self.visible.len())
-            ),
+            &format!("{}  •  {}", "Nextbox", quantity(self.visible.len())),
             14.,
             WHITE,
         );
@@ -1353,7 +1478,7 @@ impl App {
         }
         let mut list = panel(ui, rect(x, y + 74., w, (r.bottom() - y - 74.).max(1.)));
         let mut select = None;
-        let mut fav = None;
+
         ScrollArea::vertical()
             .auto_shrink([false, true])
             .drag_to_scroll(false)
@@ -1408,33 +1533,18 @@ impl App {
                         DIM,
                     );
                     let saved = self.db.likes.contains(&id);
-                    if let Some(action) = track_menu(
-                        &res,
-                        self.db.remote.contains_key(&id),
-                        self.page == Page::Queue && !current,
-                        saved,
-                    ) {
+                    if let Some(action) =
+                        track_menu(&res, self.db.remote.contains_key(&id), false, saved)
+                    {
                         select = Some((i, action));
                     }
-                    if btn(
+                    if let Some(a) = dots(
                         ui,
-                        end - 112.,
-                        cy,
-                        ic::HEART,
-                        "Favoritas",
-                        if saved { PINK } else { DIM },
+                        pos2(end - 22., cy),
+                        self.db.remote.contains_key(&id),
+                        saved,
                     ) {
-                        fav = Some(id)
-                    }
-                    if btn(
-                        ui,
-                        end - 22.,
-                        cy,
-                        ic::LIST_PLUS,
-                        "Añadir o quitar de playlists",
-                        DIM,
-                    ) {
-                        self.adding = Some(id)
+                        select = Some((i, a));
                     }
                 }
             });
@@ -1444,9 +1554,6 @@ impl App {
             } else {
                 self.perform(self.visible[i], act)
             }
-        }
-        if let Some(id) = fav {
-            self.like(id)
         }
     }
     fn details(&mut self, ui: &mut Ui, r: Rect) {
@@ -1565,7 +1672,7 @@ impl App {
                 "Abrir la cola completa",
                 DIM,
             ) {
-                self.go(Page::Queue)
+                self.show_queue()
             }
         } else {
             for (dx, delta, icon) in [(52., -1, ic::CARET_LEFT), (21., 1, ic::CARET_RIGHT)] {
@@ -1847,9 +1954,9 @@ impl App {
             cy,
             ic::QUEUE,
             "Cola de reproducción",
-            if self.page == Page::Queue { GREEN } else { DIM },
+            if self.desk.queue_open { GREEN } else { DIM },
         ) {
-            self.go(Page::Queue)
+            self.show_queue()
         }
         let volume = if self.muted { 0. } else { self.db.volume() };
         if btn(
@@ -2037,7 +2144,6 @@ impl App {
                     let height = galley.size().y;
                     ui.painter().galley(pos2(x, y), galley, DIM);
                     y += height + 17.;
-                    text(ui, x, y, "Fuente · YouTube Music", 12., DIM);
                 }
                 ui.allocate_space(vec2(w, y - top + 42.));
             });
@@ -2052,6 +2158,47 @@ impl App {
 #[cfg(test)]
 mod checks {
     use super::*;
+    #[test]
+    fn custom_timer_and_cancel_in_small_window() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None, vec![]);
+        app.desk.custom = 37;
+        app.scene.settings = true;
+        let input = |app: &mut App, p: Pos2, press: Option<bool>| {
+            let mut i = RawInput {
+                screen_rect: Some(rect(0., 0., 850., 545.)),
+                ..Default::default()
+            };
+            i.events.push(Event::PointerMoved(p));
+            if let Some(pressed) = press {
+                i.events.push(Event::PointerButton {
+                    pos: p,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(i, |ctx| app.options(ctx));
+        };
+        for (n, p) in [pos2(597., 436.), pos2(637., 399.)].into_iter().enumerate() {
+            for down in [None, None, None, Some(true), Some(false)] {
+                input(&mut app, p, down);
+            }
+            if n == 0 {
+                assert_eq!(app.desk.minutes, 37);
+                assert!(
+                    app.desk
+                        .sleep
+                        .unwrap()
+                        .duration_since(Instant::now())
+                        .as_secs()
+                        > 2210
+                );
+            } else {
+                assert!(app.desk.sleep.is_none())
+            }
+        }
+    }
     #[test]
     fn reorder_keeps_song_and_position() {
         let ctx = Context::default();
@@ -2072,13 +2219,13 @@ mod checks {
             ..Default::default()
         };
         app.queue = vec![0, 1, 2, 3];
-        app.go(Page::Queue);
+        app.show_queue();
         app.edit_queue(3, Action::Next);
-        assert_eq!(app.visible, [0, 1, 3, 2]);
+        assert_eq!(app.queue, [0, 1, 3, 2]);
         app.edit_queue(4, Action::Enqueue);
         app.edit_queue(2, Action::Remove);
         app.edit_queue(1, Action::Remove);
-        assert_eq!(app.visible, [0, 1, 3, 4]);
+        assert_eq!(app.queue, [0, 1, 3, 4]);
         assert_eq!(app.now.id, Some(1));
         assert_eq!(app.now.pos, 33.);
         assert!(app.now.playing);
@@ -2097,7 +2244,7 @@ mod checks {
         app.step(true);
         assert!(app.page == Page::Likes);
         app.step(false);
-        app.go(Page::Queue);
-        assert!(app.desk.forward.is_empty());
+        app.show_queue();
+        assert!(!app.desk.forward.is_empty() && app.desk.queue_open && app.page == Page::Online);
     }
 }

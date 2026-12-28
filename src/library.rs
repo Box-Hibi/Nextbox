@@ -282,7 +282,7 @@ pub fn cover(path: &Path, side: u32) -> Option<ColorImage> {
         .data();
     decode(data, side)
 }
-fn decode(data: &[u8], side: u32) -> Option<ColorImage> {
+pub(crate) fn decode(data: &[u8], side: u32) -> Option<ColorImage> {
     if data.len() > 6 * 1024 * 1024 {
         return None;
     }
@@ -306,10 +306,3 @@ fn decode(data: &[u8], side: u32) -> Option<ColorImage> {
 }
 
 pub const AVATAR: usize = 128;
-pub fn profile_image(path: &Path) -> Option<Vec<u8>> {
-    if fs::metadata(path).ok()?.len() > 6 * 1024 * 1024 {
-        return None;
-    }
-    let img = decode(&fs::read(path).ok()?, AVATAR as u32)?;
-    Some(img.pixels.iter().flat_map(|p| p.to_array()).collect())
-}

@@ -15,6 +15,7 @@ pub struct Gallery {
     pub open: bool,
     pub neighbors: Vec<Id>,
     pub video: video::Video,
+    search: media::LyricSearch,
     pub past: Option<Id>,
     pub since: f64,
     pub edit: Option<Edit>,
@@ -26,6 +27,7 @@ impl Gallery {
         self.past = old.filter(|&o| o != id);
         self.since = now;
         self.scroll = 0;
+        self.search = Default::default();
         self.pending_seek = None;
         self.edit = None;
         self.video = Default::default();
@@ -491,7 +493,11 @@ impl App {
                 if self.cache.items.get(&id).is_some_and(|a| a.clip.is_some()) {
                     "Cargando video…"
                 } else {
-                    "Sin videoclip asociado"
+                    if self.db.remote.contains_key(&id) {
+                        "Buscando videoclip…"
+                    } else {
+                        "Sin videoclip asociado"
+                    }
                 }
             });
             let y = if self.db.player.minimal { 572. } else { 495. };
@@ -552,7 +558,16 @@ impl App {
             .filter(|w| !w.lines.is_empty())
         else {
             if !video {
-                l.text_at(center, "Letra no disponible", 27., glass::white(176));
+                l.text_at(
+                    center,
+                    if self.gallery.search.querying() {
+                        "Buscando letra…"
+                    } else {
+                        "Letra no disponible"
+                    },
+                    27.,
+                    glass::white(176),
+                );
             }
             return;
         };
@@ -664,16 +679,16 @@ impl App {
         let bottom = if minimal && video {
             795.
         } else if minimal {
-            650.
+            718.
         } else {
-            788.
+            812.
         };
         let title_y = if minimal && video {
             690.
         } else if minimal {
-            564.
+            615.
         } else {
-            600.
+            620.
         };
         let artist_y = title_y + 39.;
         let track = &self.db.tracks[id];
@@ -695,8 +710,36 @@ impl App {
             false,
         );
         if l.hit(ui, "nombre", label).on_hover_text(name).clicked() {
-            self.go(Page::Queue);
-            self.gallery.open = false
+            self.show_queue();
+        }
+        let p = label.right_center() + vec2(30. * l.s, 0.);
+        let like = l.hit(
+            ui,
+            "Favoritas",
+            Rect::from_center_size(p, Vec2::splat(38. * l.s)),
+        );
+        if self.db.likes.contains(&id) {
+            view::glyph(
+                ui,
+                p,
+                ic::HEART,
+                23. * l.s,
+                Color32::from_rgb(255, 114, 156),
+            )
+        } else {
+            l.text_at(
+                p,
+                ic::HEART,
+                23.,
+                if like.hovered() {
+                    WHITE
+                } else {
+                    glass::white(201)
+                },
+            );
+        }
+        if like.on_hover_text("Favoritas").clicked() {
+            self.like(id);
         }
         let artist_box = l.label(
             x,
@@ -895,46 +938,46 @@ impl App {
         if icon(39. * s, "Volver · Esc", ic::CARET_DOWN, false) {
             self.gallery.open = false
         }
-        if icon(right, "Ajustes", ic::GEAR_SIX, false) {
-            self.scene.settings = true
+        #[derive(Clone, Copy)]
+        enum Tool {
+            Queue,
+            List,
+            Settings,
+            Captions,
+            Video,
+            Text,
         }
-        if icon(right - 48. * s, "Cola", ic::QUEUE, false) {
-            self.go(Page::Queue);
-            self.gallery.open = false
-        }
-        if icon(
-            right - 96. * s,
-            "Favoritas",
-            ic::HEART,
-            self.db.likes.contains(&id),
-        ) {
-            self.like(id)
-        }
-        if icon(
-            right - 144. * s,
-            "Añadir a playlist",
-            ic::LIST_PLUS,
-            self.db.lists.iter().any(|l| l.ids.contains(&id)),
-        ) {
-            self.adding = Some(id);
-        }
-        if mode == Mode::Video
-            && icon(
-                right - 192. * s,
-                "Letra sobre el video",
+        let mut actions = vec![
+            (ic::LIST_PLUS, "Añadir a playlist", Tool::List),
+            (ic::QUEUE, "Cola de reproducción", Tool::Queue),
+        ];
+        if mode == Mode::Video {
+            actions.push((ic::FADERS_HORIZONTAL, "Ajustar video", Tool::Video));
+            actions.push((
                 ic::SUBTITLES,
-                self.db.player.subtitles,
-            )
-        {
-            self.db.player.subtitles = !self.db.player.subtitles;
-            self.changed();
+                if self.db.player.subtitles {
+                    "Ocultar letra"
+                } else {
+                    "Mostrar letra"
+                },
+                Tool::Captions,
+            ));
         }
-        if mode != Mode::Normal && icon(87. * s, "Ajustar tamaño", ic::FADERS_HORIZONTAL, false) {
-            self.gallery.edit = Some(if mode == Mode::Video {
-                Edit::Video
-            } else {
-                Edit::Text
-            })
+        if mode == Mode::Lyrics || mode == Mode::Video && self.db.player.subtitles {
+            actions.push((ic::TEXT_T, "Ajustar letra", Tool::Text));
+        }
+        actions.push((ic::GEAR_SIX, "Ajustes", Tool::Settings));
+        match view::flyout(ui, pos2(right, y), 39. * s, &actions, false) {
+            Some(Tool::Queue) => self.show_queue(),
+            Some(Tool::List) => self.adding = Some(id),
+            Some(Tool::Settings) => self.scene.settings = true,
+            Some(Tool::Captions) => {
+                self.db.player.subtitles = !self.db.player.subtitles;
+                self.changed()
+            }
+            Some(Tool::Video) => self.gallery.edit = Some(Edit::Video),
+            Some(Tool::Text) => self.gallery.edit = Some(Edit::Text),
+            None => {}
         }
     }
     fn editor(&mut self, ctx: &Context) {
@@ -1020,12 +1063,32 @@ impl App {
     pub fn player(&mut self, ctx: &Context) {
         let Some(id) = self.now.id else { return };
         let mode = self.db.mode;
+        if mode == Mode::Lyrics || (mode == Mode::Video && self.db.player.subtitles) {
+            self.gallery.search.update(
+                ctx,
+                id,
+                self.db.remote.get(&id),
+                self.now.duration,
+                self.cache.items.get_mut(&id),
+            );
+        }
         let clip = if mode == Mode::Video {
-            self.cache.items.get(&id).and_then(|a| a.clip.as_ref())
+            self.cache
+                .items
+                .get(&id)
+                .and_then(|a| a.clip.clone())
+                .map(video::Source::File)
+                .or_else(|| {
+                    self.db
+                        .remote
+                        .get(&id)
+                        .filter(|_| self.db.extras.get(&id).is_none_or(|e| e.clip.is_none()))
+                        .map(|s| video::Source::Catalog(s.id.clone()))
+                })
         } else {
             None
         };
-        self.gallery.video.update(ctx, clip, self.now.pos);
+        self.gallery.video.update(ctx, clip.as_ref(), self.now.pos);
         let palette = self
             .cache
             .items

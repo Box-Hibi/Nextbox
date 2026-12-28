@@ -1,27 +1,59 @@
 // The song is the master clock. The video worker never opens an audio output.
 use super::*;
 type FrameResult = Result<ColorImage, String>;
+#[derive(Clone, PartialEq)]
+pub enum Source {
+    File(PathBuf),
+    Catalog(String),
+}
+type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
 pub struct Video {
-    path: Option<PathBuf>,
+    path: Option<Source>,
+    stop: Stop,
     worker: Option<(mpsc::Sender<f32>, Receiver<FrameResult>)>,
     pub frame: Option<TextureHandle>,
     pub error: Option<String>,
     last: Option<f32>,
 }
+impl Drop for Video {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed)
+    }
+}
+fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::error::Error>> {
+    match file {
+        Source::File(path) => Ok(native::Reader::open(path)?),
+        Source::Catalog(key) => {
+            let clip = catalog::video_id(key).ok_or("Sin videoclip")?;
+            if !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                for url in stream::resolve(&clip, "video", stop)? {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Ok(r) = native::Reader::open(std::path::Path::new(&url)) {
+                        return Ok(r);
+                    }
+                }
+            }
+            Err("Sin video compatible".into())
+        }
+    }
+}
 impl Video {
-    pub fn update(&mut self, ctx: &Context, path: Option<&PathBuf>, position: f32) {
+    pub fn update(&mut self, ctx: &Context, path: Option<&Source>, position: f32) {
         if self.path.as_ref() != path {
             *self = Self::default();
             if let Some(source) = path {
                 let file = source.clone();
+                let stop = self.stop.clone();
                 self.path = Some(file.clone());
                 let (ask, requests) = mpsc::channel::<f32>();
                 let (results, receive) = mpsc::sync_channel(1);
                 let wake = ctx.clone();
                 thread::spawn(move || {
                     let run = || -> Result<(), Box<dyn std::error::Error>> {
-                        let mut reader = native::Reader::open(&file)?;
+                        let mut reader = reader(&file, &stop)?;
                         while let Ok(mut at) = requests.recv() {
                             for latest in requests.try_iter() {
                                 at = latest
@@ -35,11 +67,12 @@ impl Video {
                         }
                         Ok(())
                     };
-                    if let Err(e) = run() {
-                        eprintln!("Video: {e}");
-                        let _ = results.send(Err(
-                            "No se pudo leer el video. Prueba un MP4 con H.264.".into(),
-                        ));
+                    if run().is_err() {
+                        let _ = results.send(Err(match file {
+                            Source::Catalog(_) => "Sin video compatible. El audio continúa.",
+                            _ => "No se pudo leer el video. Prueba un MP4 con H.264.",
+                        }
+                        .into()));
                         wake.request_repaint();
                     }
                 });
@@ -122,7 +155,8 @@ mod native {
     }
     impl Reader {
         pub fn open(path: &std::path::Path) -> Res<Self> {
-            if !path.is_file() {
+            let remote = path.to_str().is_some_and(crate::stream::permitted);
+            if !remote && !path.is_file() {
                 return Err("Video inexistente".into());
             }
             // Load from System32 on demand. Windows N without the media pack can still run Nextbox.
@@ -148,7 +182,11 @@ mod native {
                 let attr = attr.ok_or("Atributos")?;
                 attr.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
                 let mut reader = None;
-                let absolute = std::path::absolute(path)?;
+                let absolute = if remote {
+                    path.to_owned()
+                } else {
+                    std::path::absolute(path)?
+                };
                 let mut local = absolute.as_os_str();
                 if let Some(s) = absolute.to_str().and_then(|v| v.strip_prefix(r"\\?\")) {
                     if s.as_bytes().get(1) == Some(&b':') {

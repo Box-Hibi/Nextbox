@@ -18,6 +18,31 @@ fn stamp(s: &str) -> Option<f32> {
     (n < 1440. && (0.0..60.).contains(&t)).then_some(n * 60. + t)
 }
 pub fn lyrics(s: &str) -> Words {
+    if s.lines().take(16).any(|l| l.contains(" --> ")) {
+        let mut lines = Vec::new();
+        let normal = s.replace("\r\n", "\n");
+        for block in normal.split("\n\n").take(4096) {
+            let mut parts = block.lines();
+            let Some(start) = parts.find_map(|l| l.split_once(" --> ").map(|v| v.0.trim())) else {
+                continue;
+            };
+            let (h, t) = if start.matches(':').count() == 2 {
+                let (a, b) = start.split_once(':').unwrap();
+                (a.parse::<u8>().unwrap_or(0), b)
+            } else {
+                (0, start)
+            };
+            let words = parts.collect::<Vec<_>>().join(" ");
+            if let Some(at) = stamp(t).filter(|_| !words.is_empty()) {
+                lines.push(Line {
+                    at: at + h as f32 * 3600.,
+                    words: words.chars().take(512).collect(),
+                })
+            }
+        }
+        lines.sort_by(|a, b| a.at.total_cmp(&b.at));
+        return Words { timed: true, lines };
+    }
     let mut plain = vec![];
     let mut lines = vec![];
     let mut shift = 0.;
@@ -194,6 +219,8 @@ impl Cache {
                             .as_deref()
                             .and_then(load_words)
                             .or_else(|| load_words(&path.with_extension("lrc")))
+                            .or_else(|| load_words(&path.with_extension("srt")))
+                            .or_else(|| load_words(&path.with_extension("vtt")))
                             .or_else(|| load_words(&path.with_extension("txt")))
                             .unwrap_or_default();
                         let clip = extra.clip.or_else(|| {
@@ -265,4 +292,125 @@ impl Cache {
             );
         }
     }
+}
+
+// Shared by both layouts. Local files always win, even on a late response.
+fn choose(rows: &serde_json::Value, name: &str, artist: &str, duration: f32) -> Option<Words> {
+    let key = |s: &str| {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+    };
+    let (name, artist) = (key(name), key(artist));
+    rows.as_array()?
+        .iter()
+        .take(32)
+        .filter_map(|row| {
+            if key(row["trackName"].as_str()?) != name
+                || !key(row["artistName"].as_str()?).contains(&artist)
+            {
+                return None;
+            }
+            let delta = (row["duration"].as_f64().unwrap_or_default() as f32 - duration).abs();
+            if duration > 0. && delta > 9. {
+                return None;
+            }
+            let w = ["syncedLyrics", "plainLyrics"].iter().find_map(|f| {
+                row[*f]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(lyrics)
+            })?;
+            Some(((!w.timed, delta as u32), w))
+        })
+        .min_by_key(|r| r.0)
+        .map(|r| r.1)
+}
+fn lookup(s: &catalog::Song, duration: f32) -> Option<Words> {
+    let a = catalog::agent().ok()?;
+    let get = |url: &str| -> Option<serde_json::Value> {
+        let r = a
+            .get(url)
+            .timeout(Duration::from_secs(5))
+            .set(
+                "User-Agent",
+                concat!(
+                    "Nextbox v",
+                    env!("CARGO_PKG_VERSION"),
+                    " (https://github.com/Box-Hibi/Nextbox)"
+                ),
+            )
+            .call()
+            .ok()?;
+        serde_json::from_reader(r.into_reader().take(1_500_000)).ok()
+    };
+    let mut url = url::Url::parse("https://lrclib.net/api/search").ok()?;
+    url.query_pairs_mut()
+        .append_pair("track_name", &s.name)
+        .append_pair("artist_name", &s.artist);
+    if let Some(w) = get(url.as_str()).and_then(|v| choose(&v, &s.name, &s.artist, duration)) {
+        return Some(w);
+    }
+    let mut url = url::Url::parse("https://api.lyrics.ovh/v1").ok()?;
+    url.path_segments_mut().ok()?.push(&s.artist).push(&s.name);
+    let w = lyrics(get(url.as_str())?["lyrics"].as_str()?);
+    (!w.lines.is_empty()).then_some(w)
+}
+#[derive(Default)]
+pub struct LyricSearch {
+    current: Option<Id>,
+    pending: Option<Receiver<Option<Words>>>,
+}
+impl LyricSearch {
+    pub fn querying(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub fn update(
+        &mut self,
+        ctx: &Context,
+        id: Id,
+        song: Option<&catalog::Song>,
+        duration: f32,
+        art: Option<&mut Art>,
+    ) {
+        let (Some(s), Some(item)) = (song, art) else {
+            return;
+        };
+        if !item.words.lines.is_empty() {
+            self.pending = None;
+            return;
+        }
+        if self.current != Some(id) {
+            self.current = Some(id);
+            let (tx, rx) = mpsc::channel();
+            self.pending = Some(rx);
+            let wake = ctx.clone();
+            let song = s.clone();
+            thread::spawn(move || {
+                let _ = tx.send(lookup(&song, duration));
+                wake.request_repaint();
+            });
+        }
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(result) => {
+                    item.words = result.unwrap_or_default();
+                    self.pending = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
+                _ => {}
+            }
+        }
+    }
+}
+#[test]
+fn timed_sources_match_recording() {
+    let s = lyrics("WEBVTT\n\n00:00:03.200 --> 00:00:07.600\nPrueba");
+    assert_eq!(s.lines[0].at, 3.2);
+    let rows = serde_json::json!([{"artistName":"A","trackName":"Sol","duration":80,"plainLyrics":"Prueba"},
+        {"artistName":"A","trackName":"Sol","duration":81,"syncedLyrics":"[00:03]Prueba"}]);
+    assert!(choose(&rows, "Sol", "A", 80.).unwrap().timed);
+    assert!(choose(&rows, "Sol", "B", 80.).is_none());
+    assert!(choose(&rows, "Sol", "A", 200.).is_none());
 }

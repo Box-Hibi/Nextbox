@@ -231,6 +231,17 @@ fn links(v: &Value, info: &mut Profile) {
         _ => {}
     }
 }
+fn biography(text: &str) -> String {
+    let mut end = text.len();
+    for marker in ["Fuente:", "Source:", "Fuente ·", "Fuente :", "Fuente："] {
+        if let Some(pos) = text.rfind(marker) {
+            if pos == 0 || text[..pos].ends_with(char::is_whitespace) {
+                end = end.min(pos);
+            }
+        }
+    }
+    text[..end].trim_end().chars().take(2600).collect()
+}
 pub fn artist_profile(root: &Value, channel: &str, name: &str) -> Profile {
     let header = &root["header"];
     let h = find(header, "musicImmersiveHeaderRenderer")
@@ -253,7 +264,7 @@ pub fn artist_profile(root: &Value, channel: &str, name: &str) -> Profile {
             .as_str()
             .unwrap_or(name)
             .into(),
-        bio: label(desc).chars().take(2600).collect(),
+        bio: biography(label(desc)),
         subs: find(header, "subscriberCountText")
             .map(label)
             .unwrap_or_default()
@@ -302,7 +313,7 @@ fn album_songs(root: &Value) -> Vec<Song> {
     tracks
 }
 
-fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData> {
+fn version_for(a: &ureq::Agent, version: &mut String) -> Fallible<()> {
     if version.is_empty() {
         let html = String::from_utf8(read(a.get(HOME).call()?, 4_000_000)?)?;
         *version = html
@@ -312,6 +323,114 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
             .ok_or("Falta versión")?
             .into();
     }
+    Ok(())
+}
+
+fn paired(item: &Value, id: &str) -> Option<String> {
+    if let Some(v) = item.get("playlistPanelVideoWrapperRenderer") {
+        let main = &v["primaryRenderer"]["playlistPanelVideoRenderer"];
+        if main["videoId"] == id {
+            if find(main, "musicVideoType").and_then(Value::as_str) == Some("MUSIC_VIDEO_TYPE_OMV")
+            {
+                return Some(id.into());
+            }
+            let alt = &v["counterpart"][0]["counterpartRenderer"]["playlistPanelVideoRenderer"];
+            return alt["videoId"]
+                .as_str()
+                .filter(|key| valid_id(key))
+                .map(str::to_owned);
+        }
+    }
+    match item {
+        Value::Array(a) => a.iter().find_map(|v| paired(v, id)),
+        Value::Object(m) => m.values().find_map(|v| paired(v, id)),
+        _ => None,
+    }
+}
+
+fn matching_clip(v: &Value, original: &Song) -> Option<String> {
+    if let Some(item) = v
+        .get("musicResponsiveListItemRenderer")
+        .or_else(|| v.get("musicTwoRowItemRenderer"))
+    {
+        let other = parse_song(item)?;
+        let kind = find(item, "musicVideoType")?.as_str()?;
+        if kind != "MUSIC_VIDEO_TYPE_OMV"
+            && (kind != "MUSIC_VIDEO_TYPE_UGC" || original.channel.is_empty())
+        {
+            return None;
+        }
+        let normalize = |s: &str| {
+            s.to_lowercase()
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+        };
+        let artist = normalize(&original.artist);
+        if artist.is_empty()
+            || (!original.channel.is_empty()
+                && !other.channel.is_empty()
+                && original.channel != other.channel)
+            || normalize(&other.artist) != artist
+        {
+            return None;
+        }
+        let name = normalize(&original.name);
+        let target = normalize(&other.name);
+        for suffix in [
+            "",
+            "videooficial",
+            "officialvideo",
+            "officialmusicvideo",
+            "videoclipoficial",
+        ] {
+            if target == format!("{name}{suffix}") || target == format!("{artist}{name}{suffix}") {
+                return Some(other.id);
+            }
+        }
+        return None;
+    }
+    match v {
+        Value::Object(map) => map.values().find_map(|x| matching_clip(x, original)),
+        Value::Array(list) => list.iter().find_map(|x| matching_clip(x, original)),
+        _ => None,
+    }
+}
+pub fn video_id(id: &str) -> Option<String> {
+    let a = agent().ok()?;
+    let mut version = String::new();
+    version_for(&a, &mut version).ok()?;
+    let data = json!({"videoId":id,"isAudioOnly":false,"context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
+    let reply = a
+        .post(&format!("{BASE}/youtubei/v1/next?prettyPrint=false"))
+        .set("Origin", BASE)
+        .send_json(data)
+        .ok()?;
+    let root = serde_json::from_slice(&read(reply, 6_000_000).ok()?).ok()?;
+    if let Some(other) = paired(&root, id) {
+        return Some(other);
+    }
+    let main = find(&root, "playlistPanelVideoRenderer")?;
+    let song = parse_song(main)?;
+    if song.id != id {
+        return None;
+    }
+    let kind = find(main, "musicVideoType")?.as_str()?;
+    if matches!(kind, "MUSIC_VIDEO_TYPE_OMV" | "MUSIC_VIDEO_TYPE_UGC") {
+        return Some(id.into());
+    }
+    let query = json!({"query":format!("{} {} video oficial",song.artist,song.name),
+        "context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
+    let response = a
+        .post(&format!("{BASE}/youtubei/v1/search?prettyPrint=false"))
+        .set("Origin", BASE)
+        .send_json(query)
+        .ok()?;
+    let rows = serde_json::from_slice(&read(response, 6_000_000).ok()?).ok()?;
+    matching_clip(&rows, &song)
+}
+fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData> {
+    version_for(a, version)?;
     let (endpoint, mut body) = match feed {
         Feed::Home => ("browse", json!({"browseId":"FEmusic_home"})),
         Feed::Charts => (
@@ -443,6 +562,61 @@ enum Answer {
     Photo(String, ColorImage),
     Failed,
 }
+fn thumbnail(pic: ColorImage, limit: usize) -> ColorImage {
+    if pic.width() <= limit {
+        return pic;
+    }
+    let mut out = ColorImage::new([limit, limit], Color32::BLACK);
+    for y in 0..limit {
+        for x in 0..limit {
+            out[(x, y)] = pic[(x * pic.width() / limit, y * pic.height() / limit)];
+        }
+    }
+    out
+}
+
+fn portrait(a: &ureq::Agent, id: &str, ver: &mut String) -> Option<ColorImage> {
+    // Only validated channel IDs can name a cache entry.
+    let path = library::location().map(|p| p.with_file_name("portraits").join(format!("{id}.jpg")));
+    if let Some(p) = &path {
+        if p.metadata().is_ok_and(|m| {
+            m.len() < 150_000
+                && m.modified()
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age < Duration::from_secs(14 * 86400))
+        }) {
+            if let Ok(bytes) = std::fs::read(p) {
+                if let Some(pic) = library::decode(&bytes, 160) {
+                    return Some(pic);
+                }
+            }
+        }
+    }
+    let (_, profile) = load(a, &Feed::Artist(id.into(), String::new()), ver).ok()?;
+    let photo = thumbnail(cover(a, &profile?.image)?, 160);
+    if let Some(p) = path {
+        let rgb: Vec<u8> = photo
+            .pixels
+            .iter()
+            .flat_map(|v| [v.r(), v.g(), v.b()])
+            .collect();
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            if std::fs::read_dir(parent).is_ok_and(|dir| dir.take(512).count() < 512) {
+                let _ = image::save_buffer(
+                    &p,
+                    &rgb,
+                    photo.width() as u32,
+                    photo.height() as u32,
+                    image::ColorType::Rgb8,
+                );
+            }
+        }
+    }
+    Some(photo)
+}
+type Face = (String, Option<ColorImage>);
 pub struct Online {
     pub feed: Feed,
     pub songs: Vec<Song>,
@@ -450,6 +624,10 @@ pub struct Online {
     pub colors: HashMap<String, [Color32; 2]>,
     pub profile: Option<Profile>,
     pub portraits: HashMap<String, TextureHandle>,
+    faces: mpsc::SyncSender<String>,
+    done: Receiver<Face>,
+    recent: std::collections::VecDeque<String>,
+    attempts: HashMap<String, Instant>,
     pub input: String,
     pub loading: bool,
     pub failed: bool,
@@ -460,6 +638,28 @@ pub struct Online {
 }
 impl Online {
     pub fn new(ctx: &Context) -> Self {
+        let (faces, jobs) = mpsc::sync_channel::<String>(24);
+        let jobs = Arc::new(std::sync::Mutex::new(jobs));
+        let (result, done) = mpsc::sync_channel::<Face>(6);
+        for _ in 0..3 {
+            let (work, send, wake) = (jobs.clone(), result.clone(), ctx.clone());
+            thread::spawn(move || {
+                let mut version = String::new();
+                let mut client = None;
+                loop {
+                    let next = work.lock().unwrap().recv();
+                    let Ok(id) = next else { break };
+                    if client.is_none() {
+                        client = agent().ok()
+                    }
+                    let pic = client.as_ref().and_then(|a| portrait(a, &id, &mut version));
+                    if send.send((id, pic)).is_err() {
+                        return;
+                    }
+                    wake.request_repaint();
+                }
+            });
+        }
         let (tx, requests) = mpsc::channel::<(usize, Feed)>();
         let (output, rx) = mpsc::sync_channel(12);
         let seq = Arc::new(AtomicUsize::new(0));
@@ -503,7 +703,7 @@ impl Online {
                     break;
                 }
                 wake.request_repaint();
-                if feed == Feed::Home && songs.len() < 48 && !songs.is_empty() {
+                if feed == Feed::Home && songs.len() < 120 && !songs.is_empty() {
                     let (out, a, active, wake, mut version) = (
                         output.clone(),
                         a.clone(),
@@ -511,32 +711,42 @@ impl Online {
                         wake.clone(),
                         ver.clone(),
                     );
-                    let seed = songs[0].id.clone();
+                    let seeds: Vec<_> = songs.iter().take(4).map(|s| s.id.clone()).collect();
                     let mut seen: HashSet<_> = songs.iter().map(|s| s.id.clone()).collect();
                     thread::spawn(move || {
-                        let Ok((rows, _)) =
-                            load(&a, &Feed::Radio(seed, String::new()), &mut version)
-                        else {
-                            return;
-                        };
-                        let count = 48 - seen.len();
-                        let more: Vec<_> = rows
-                            .into_iter()
-                            .filter(|s| seen.insert(s.id.clone()))
-                            .take(count)
-                            .collect();
-                        if active.load(Ordering::Relaxed) != n
-                            || out.send((n, Answer::More(more.clone()))).is_err()
-                        {
-                            return;
+                        let mut more = vec![];
+                        for seed in seeds {
+                            if active.load(Ordering::Relaxed) != n || seen.len() >= 120 {
+                                break;
+                            }
+                            let Ok((rows, _)) =
+                                load(&a, &Feed::Radio(seed, String::new()), &mut version)
+                            else {
+                                continue;
+                            };
+                            let count = 120 - seen.len();
+                            let extra: Vec<_> = rows
+                                .into_iter()
+                                .filter(|s| seen.insert(s.id.clone()))
+                                .take(count)
+                                .collect();
+                            if active.load(Ordering::Relaxed) != n
+                                || out.send((n, Answer::More(extra.clone()))).is_err()
+                            {
+                                return;
+                            }
+                            wake.request_repaint();
+                            more.extend(extra);
                         }
-                        wake.request_repaint();
                         for song in more {
                             if active.load(Ordering::Relaxed) != n {
                                 break;
                             }
                             if let Some(pic) = cover(&a, &song.art) {
-                                if out.send((n, Answer::Photo(song.id, pic))).is_err() {
+                                if out
+                                    .send((n, Answer::Photo(song.id, thumbnail(pic, 178))))
+                                    .is_err()
+                                {
                                     break;
                                 }
                                 wake.request_repaint();
@@ -571,6 +781,10 @@ impl Online {
             colors: HashMap::new(),
             profile: None,
             portraits: HashMap::new(),
+            faces,
+            done,
+            recent: Default::default(),
+            attempts: HashMap::new(),
             loading: false,
             failed: false,
             input: String::new(),
@@ -594,7 +808,46 @@ impl Online {
         self.feed = feed;
         let _ = self.tx.send((n, self.feed.clone()));
     }
+    pub fn request_face(&mut self, id: &str) {
+        if self.portraits.contains_key(id) {
+            if self.recent.back().is_none_or(|k| k != id) {
+                self.recent.retain(|k| k != id);
+                self.recent.push_back(id.into());
+            }
+            return;
+        }
+        if !id.starts_with("UC")
+            || id.len() != 24
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+        {
+            return;
+        }
+        if self
+            .attempts
+            .get(id)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(90))
+        {
+            return;
+        }
+        if self.faces.try_send(id.to_owned()).is_ok() {
+            self.attempts.insert(id.into(), Instant::now());
+        }
+    }
     pub fn poll(&mut self, ctx: &Context) {
+        for (key, img) in self.done.try_iter() {
+            if let Some(pic) = img {
+                self.attempts.remove(&key);
+                self.recent.retain(|k| k != &key);
+                self.recent.push_back(key.clone());
+                self.portraits
+                    .entry(key)
+                    .or_insert_with(|| ctx.load_texture("Artista", pic, TextureOptions::LINEAR));
+            } else {
+                ctx.request_repaint_after(Duration::from_secs(91));
+            }
+        }
         for (n, result) in self.rx.try_iter() {
             if n != self.seq.load(Ordering::Relaxed) {
                 continue;
@@ -626,9 +879,8 @@ impl Online {
                         } else {
                             id.clone()
                         };
-                        if self.portraits.len() >= 24 {
-                            self.portraits.clear();
-                        }
+                        self.recent.retain(|k| k != &key);
+                        self.recent.push_back(key.clone());
                         self.portraits.insert(key, tex.clone());
                     }
                     if matches!(self.feed, Feed::Album(..)) {
@@ -645,11 +897,42 @@ impl Online {
                 }
             }
         }
+        while self.recent.len() > 80 {
+            if let Some(old) = self.recent.pop_front() {
+                self.portraits.remove(&old);
+            }
+        }
+        self.attempts
+            .retain(|_, t| t.elapsed() < Duration::from_secs(90));
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn match_video_by_artist_and_name() {
+        let source = Song {
+            id: "abcdefghijk".into(),
+            artist: "Cielo".into(),
+            name: "Azul".into(),
+            channel: "UCuno".into(),
+            art: String::new(),
+        };
+        let make = |name: &str, artist: &str| {
+            json!({"musicResponsiveListItemRenderer":{
+            "videoId":"11223344556","title":{"runs":[{"text":name}]},"subtitle":{"runs":[{"text":artist}]},"musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}})
+        };
+        assert!(matching_clip(&make("Cielo - Azul (Video Oficial)", "Cielo"), &source).is_some());
+        assert!(matching_clip(&make("Azul (remix)", "Cielo"), &source).is_none());
+        assert!(matching_clip(&make("Azul", "Otro"), &source).is_none());
+    }
+    #[test]
+    fn cleans_credit_and_finds_only_matching_video() {
+        assert_eq!(biography("Texto.\n\nFuente: Wikipedia ("), "Texto.");
+        let v = json!({"playlistPanelVideoWrapperRenderer":{"primaryRenderer":{"playlistPanelVideoRenderer":{"videoId":"abcdefghijk"}},"counterpart":[{"counterpartRenderer":{"playlistPanelVideoRenderer":{"videoId":"12345678901"}}}]}});
+        assert_eq!(paired(&v, "abcdefghijk").as_deref(), Some("12345678901"));
+        assert!(paired(&v, "ABCDEFGHIJK").is_none());
+    }
     #[test]
     fn album_uses_its_cover_and_excludes_suggestions() {
         let item = json!({"musicResponsiveListItemRenderer":{"title":{"runs":[{"text":"Luz"}]},"playlistItemData":{"videoId":"abcdefghijk"}}});

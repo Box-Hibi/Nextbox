@@ -124,9 +124,14 @@ fn small_window_controls_and_large_library() {
         output.shapes.len() < 500,
         "Only visible rows should be drawn"
     );
-    click(&ctx, &mut app, pos2(710., 313.));
+    click(&ctx, &mut app, pos2(800., 313.));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    let y = if app.page == Page::Likes { 160. } else { 195. };
+    click(&ctx, &mut app, pos2(690., y));
     assert!(app.db.likes.contains(&0));
-    click(&ctx, &mut app, pos2(55., 242.));
+    click(&ctx, &mut app, pos2(55., 194.));
     assert_eq!(app.visible, [0]);
     click(&ctx, &mut app, pos2(36., 80.));
     assert!(app.db.compact);
@@ -151,6 +156,10 @@ fn volume_repeat_and_playlist_controls() {
     click(&ctx, &mut app, pos2(517., 488.));
     assert_eq!(app.repeat, Repeat::All);
     click(&ctx, &mut app, pos2(800., 313.));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(694., 230.));
     assert_eq!(app.adding, Some(0));
     app.new_list = Some("Prueba".to_owned());
     for _ in 0..3 {
@@ -173,7 +182,7 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(100., 338.));
+    click(&ctx, &mut app, pos2(100., 290.));
     assert_eq!(app.visible, [0]);
 }
 #[test]
@@ -529,12 +538,17 @@ fn favorite_and_playlist_survive_restart_without_playing() {
     for _ in 0..2 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(55., 242.));
+    click(&ctx, &mut app, pos2(55., 194.));
     assert!(app.page == Page::Likes);
     for _ in 0..2 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(710., 313.));
+    click(&ctx, &mut app, pos2(800., 313.));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    let y = if app.page == Page::Likes { 160. } else { 195. };
+    click(&ctx, &mut app, pos2(690., y));
     assert!(app.visible.is_empty() && app.db.likes.is_empty());
     assert_eq!(app.db.lists[0].ids, [0]);
 }
@@ -546,38 +560,17 @@ fn artwork_is_matched_to_artist_releases() {
     assert_eq!(info.artwork, vec![("MPRE1".to_owned(), "large".to_owned())]);
 }
 #[test]
-fn personal_image_is_saved_even_when_original_is_moved() {
-    let ctx = Context::default();
+fn search_is_centered_in_compact_layout() {
     let dir = Temp::new();
+    let ctx = Context::default();
     let mut app = sample(&ctx, &dir, 0);
-    for _ in 0..3 {
-        frame(&ctx, &mut app, 850., 545., vec![]);
-    }
-    click(&ctx, &mut app, pos2(36., 30.));
-    assert!(app.desk.account);
-    let pic = dir.0.join("perfil.png");
-    fs::write(&pic, include_bytes!("../assets/nextbox.png")).unwrap();
-    let input = RawInput {
-        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(850., 545.))),
-        dropped_files: vec![DroppedFile {
-            path: Some(pic.clone()),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    let _ = ctx.run(input, |c| app.draw(c));
-    app.save_db();
-    fs::remove_file(pic).unwrap();
-    assert_eq!(
-        Library::read(app.path.as_ref().unwrap())
-            .unwrap()
-            .avatar
-            .len(),
-        library::AVATAR.pow(2) * 4
-    );
-    assert!(app.loading.is_none());
+    app.db.compact = true;
+    frame(&ctx, &mut app, 850., 545., vec![]);
+    click(&ctx, &mut app, pos2(425., 30.));
+    frame(&ctx, &mut app, 850., 545., vec![Event::Text("Sol".into())]);
+    assert_eq!(app.online.input, "Sol");
+    assert!(app.db.compact);
 }
-
 #[test]
 fn expanded_add_and_like_controls_work_in_both_layouts() {
     for minimal in [false, true] {
@@ -588,18 +581,17 @@ fn expanded_add_and_like_controls_work_in_both_layouts() {
         app.queue = vec![0, 1];
         app.now.id = Some(1);
         app.gallery.open = true;
-        for (i, (x, pressed)) in [
-            (1172., None),
-            (1172., Some(true)),
-            (1172., Some(false)),
-            (1134., None),
-            (1134., Some(true)),
-            (1134., Some(false)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            player_pointer(&ctx, &mut app, pos2(x, 33.), pressed, 0.1 * i as f64);
+        app.db.tracks[1].title = "Sol".into();
+        let mut t = 0.;
+        for p in [
+            pos2(681., if minimal { 492. } else { 496. }),
+            pos2(1248., 33.),
+            pos2(1140., 80.),
+        ] {
+            for pressed in [None, None, None, Some(true), Some(false)] {
+                t += 0.08;
+                player_pointer(&ctx, &mut app, p, pressed, t);
+            }
         }
         assert!(app.db.likes.contains(&1));
         assert_eq!(app.adding, Some(1));

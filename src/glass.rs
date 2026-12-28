@@ -102,7 +102,7 @@ impl Scene {
         }
         if animate && !reduced {
             self.phase += self.last.map_or(0., |t| (now - t).clamp(0., 0.25) as f32);
-            ui.ctx().request_repaint_after(Duration::from_millis(88));
+            ui.ctx().request_repaint_after(Duration::from_millis(59));
         }
         self.last = Some(now);
         if self.from != self.to && !reduced && now - self.since < 0.85 {
@@ -120,11 +120,20 @@ impl Scene {
 pub fn field(ui: &Ui, r: Rect, [a, b]: [Color32; 2], phase: f32, banner: bool) {
     let mut m = Mesh::default();
     let (cols, rows) = (44, if banner { 12 } else { 28 });
-    let t = phase * 0.28;
+    let t = phase * if banner { 0.28 } else { 0.61 };
     for j in 0..=rows {
         for i in 0..=cols {
             let x = i as f32 / cols as f32;
             let y = j as f32 / rows as f32;
+            let vertex = pos2(r.left() + r.width() * x, r.top() + r.height() * y);
+            let (x, y) = if banner {
+                (x, y)
+            } else {
+                (
+                    x + 0.12 * (y * 6.1 + t * 1.4).sin() + 0.06 * (t * 1.6 - x * 7.).cos(),
+                    y + 0.115 * (x * 5.8 + t).cos() + 0.051 * (t * 2.1 + y * 5.).sin(),
+                )
+            };
             let spot = |u: f32, v: f32| (-u * u - v * v).exp();
             let main = spot(
                 (x - 0.6 - 0.19 * t.sin()) * 2.75,
@@ -145,20 +154,17 @@ pub fn field(ui: &Ui, r: Rect, [a, b]: [Color32; 2], phase: f32, banner: bool) {
             let end = if banner {
                 (1. - y).powf(1.5)
             } else {
-                1. - 0.78 * y * y
+                1. - 0.78 * (j as f32 / rows as f32).powi(2)
             };
             let c = |k: usize| {
                 let base = if banner { 23. } else { 6. };
                 (base
                     + end
-                        * ((main * 0.77 + low * 0.55 + edge * 0.28) * a[k] as f32
+                        * ((main * 0.82 + low * 0.7 + edge * 0.37) * a[k] as f32
                             + (high * 0.58 + edge * 0.36) * b[k] as f32))
                     .min(204.) as u8
             };
-            m.colored_vertex(
-                pos2(r.left() + r.width() * x, r.top() + r.height() * y),
-                Color32::from_rgb(c(0), c(1), c(2)),
-            );
+            m.colored_vertex(vertex, Color32::from_rgb(c(0), c(1), c(2)));
             if i > 0 && j > 0 {
                 let p = j * (cols + 1) + i;
                 m.add_triangle(p, p - 1, p - cols - 2);

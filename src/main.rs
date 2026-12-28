@@ -28,7 +28,6 @@ enum Page {
     Artists,
     Likes,
     History,
-    Queue,
     List(usize),
 }
 
@@ -124,7 +123,7 @@ impl App {
             message: None,
             muted: false,
         };
-        app.load_avatar(ctx);
+
         app.filter();
         app.import(ctx, files);
         app
@@ -180,7 +179,7 @@ impl App {
                 .filter(|i| db.likes.contains(i))
                 .collect(),
             Page::History => db.history.clone(),
-            Page::Queue => self.queue.clone(),
+
             Page::List(i) => db.lists[i].ids.clone(),
         };
         let q = self.query.trim().to_lowercase();
@@ -222,9 +221,6 @@ impl App {
             self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
             index,
         ));
-        if self.page == Page::Queue {
-            self.filter();
-        }
     }
     fn toggle(&mut self) {
         if self.page == Page::Online && self.now.id.is_none() {
@@ -348,27 +344,14 @@ impl App {
         });
         let mut audio = vec![];
         for file in drops {
-            if self.desk.account {
-                if let Some(bytes) = library::profile_image(&file) {
-                    self.db.avatar = bytes;
-                    self.load_avatar(ctx);
-                    self.desk.avatar_error = false;
-                    self.changed();
-                } else {
-                    self.desk.avatar_error = true;
-                }
-                continue;
-            }
             let ext = file
                 .extension()
                 .and_then(|p| p.to_str())
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            if let Some(id) = self
-                .now
-                .id
-                .filter(|_| self.gallery.open && matches!(ext.as_str(), "lrc" | "txt" | "mp4"))
-            {
+            if let Some(id) = self.now.id.filter(|_| {
+                self.gallery.open && matches!(ext.as_str(), "lrc" | "txt" | "mp4" | "srt" | "vtt")
+            }) {
                 let extra = self.db.extras.entry(id).or_default();
                 if ext == "mp4" {
                     extra.clip = Some(file)
@@ -387,6 +370,8 @@ impl App {
             && self.adding.is_none()
             && self.new_list.is_none()
             && !self.scene.settings
+            && !self.desk.queue_open
+            && !ctx.memory(|m| m.any_popup_open())
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
             if self.gallery.edit.is_some() {
@@ -397,7 +382,7 @@ impl App {
         }
         if self.now.id.is_some()
             && !self.scene.settings
-            && !self.desk.account
+            && !self.desk.queue_open
             && self.adding.is_none()
             && self.new_list.is_none()
             && self.gallery.edit.is_none()
@@ -409,7 +394,7 @@ impl App {
         if !self.scene.settings
             && self.gallery.edit.is_none()
             && !ctx.wants_keyboard_input()
-            && !self.desk.account
+            && !self.desk.queue_open
             && self.adding.is_none()
             && self.new_list.is_none()
         {
@@ -434,11 +419,17 @@ impl App {
                 self.engine.send(Command::Prev)
             }
         }
+        self.desk.thumbs.clear();
         if self.gallery.open && self.now.id.is_some() {
             self.player(ctx)
         } else {
             self.gallery.hide();
             self.window(ctx);
+        }
+        self.desk.thumbs.sort_unstable();
+        self.desk.thumbs.dedup();
+        if self.desk.thumbs != self.thumbnails.planned {
+            self.thumbnails.plan(&self.db, &self.desk.thumbs);
         }
     }
 }

@@ -85,6 +85,10 @@ struct Player {
     sleep: Option<std::time::Instant>,
     sink: Option<Sink>,
     pending: Option<crate::stream::Pending>,
+    warm: Option<crate::stream::Warm>,
+    warmed: Option<Id>,
+    resume: Option<f32>,
+    retried: bool,
     failed: Option<Arc<std::sync::atomic::AtomicBool>>,
 
     stream: Option<OutputStream>,
@@ -132,6 +136,9 @@ impl Player {
         self.failed.take();
         self.sink.take();
         self.index = index;
+        self.warmed = None;
+        self.resume = None;
+        self.retried = false;
         self.status = Status {
             id: Some(id),
             generation: self.status.generation + 1,
@@ -139,6 +146,7 @@ impl Player {
         };
         match &self.queue[index].1 {
             Input::Local(path) => {
+                self.warm.take();
                 let result = File::open(path)
                     .map_err(|_| "Archivo inaccesible. Comprueba su ubicación.".to_string())
                     .and_then(|file| {
@@ -153,7 +161,11 @@ impl Player {
             }
             Input::Online(id, eco) => {
                 self.status.loading = true;
-                self.pending = Some(crate::stream::Pending::start(id.clone(), *eco));
+                self.pending = Some(crate::stream::Pending::start(
+                    id.clone(),
+                    *eco,
+                    self.warm.take(),
+                ));
             }
         }
     }
@@ -165,12 +177,37 @@ impl Player {
         self.status.loading = false;
         let outcome = result.map_err(str::to_owned).and_then(|audio| {
             self.failed = Some(audio.failed.clone());
-            self.play(audio)
+            self.play(audio)?;
+            if let Some(pos) = self.resume.take() {
+                self.command(Command::Seek(pos));
+            }
+            Ok(())
         });
         if let Err(msg) = outcome {
             self.status.error = Some(msg);
             self.stream.take();
         }
+        true
+    }
+    fn preflight(&mut self) {
+        if self.status.pos < 3. || self.warmed.is_some() || !self.status.playing {
+            return;
+        }
+        if let Some((id, Input::Online(key, eco))) =
+            advance(self.index, self.queue.len(), self.repeat, true).and_then(|n| self.queue.get(n))
+        {
+            self.warmed = Some(*id);
+            self.warm = Some(crate::stream::Warm::new(key.clone(), *eco));
+        }
+    }
+    fn reconnect(&mut self) -> bool {
+        if self.retried || self.status.pos < 0.2 {
+            return false;
+        }
+        let pos = self.status.pos;
+        self.start(self.index);
+        self.retried = true;
+        self.resume = Some(pos);
         true
     }
     fn step(&mut self, auto: bool) {
@@ -196,6 +233,8 @@ impl Player {
                     if let Some(index) = q.iter().position(|x| x.0 == id) {
                         self.queue = q;
                         self.index = index;
+                        self.warmed = None;
+                        self.warm.take();
                     }
                 }
             }
@@ -255,17 +294,20 @@ impl Player {
                                 .as_ref()
                                 .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                             {
-                                self.status.error = Some(
+                                if !self.reconnect() {
+                                    self.status.error = Some(
                                     "Se interrumpió el audio. Pulsa reproducir para reintentar."
                                         .into(),
                                 );
-                                self.status.playing = false;
-                                self.sink.take();
-                                self.stream.take();
+                                    self.status.playing = false;
+                                    self.sink.take();
+                                    self.stream.take();
+                                }
                             } else {
                                 self.step(true)
                             }
                         } else {
+                            self.preflight();
                             changed = false
                         }
                     }

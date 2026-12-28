@@ -14,21 +14,67 @@ use std::{
     time::{Duration, Instant},
 };
 const UNAVAILABLE: &str = "Audio no disponible. Prueba otra canción.";
-const OFFLINE: &str = "No se pudo conectar al audio. Pulsa reproducir para reintentar.";
+const OFFLINE: &str = "Se agotaron los reintentos de conexión. Revisa tu red.";
+const DENIED: &str = "El proveedor rechazó el acceso a esta pista.";
+const FORMAT: &str = "No se encontró audio compatible para esta versión.";
 const MISSING: &str = "Falta el motor de Nextbox. Extrae la carpeta completa del ZIP.";
 type Result<T> = std::result::Result<T, &'static str>;
 type Cancel = Arc<AtomicBool>;
+// Warm only the next link, never PCM or media bytes. No URLs on disk.
+pub struct Warm {
+    key: String,
+    eco: bool,
+    since: Instant,
+    stop: Cancel,
+    rx: Receiver<Result<Vec<String>>>,
+}
+impl Drop for Warm {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+impl Warm {
+    pub fn matches(&self, id: &str, eco: bool) -> bool {
+        self.key == id && self.eco == eco && self.since.elapsed() < Duration::from_secs(240)
+    }
+    pub fn new(key: String, eco: bool) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel = stop.clone();
+        let (tx, rx) = mpsc::channel();
+        let id = key.clone();
+        thread::spawn(move || {
+            let _ = tx.send(resolve(&id, if eco { "eco" } else { "normal" }, &cancel));
+        });
+        Self {
+            key,
+            eco,
+            since: Instant::now(),
+            rx,
+            stop,
+        }
+    }
+}
 pub struct Pending {
     stop: Cancel,
     rx: Receiver<Result<Playback>>,
 }
 impl Pending {
-    pub fn start(id: String, eco: bool) -> Self {
+    pub fn start(id: String, eco: bool, warm: Option<Warm>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let work = stop.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let result = prepare(&id, eco, work);
+            let links = warm.filter(|w| w.matches(&id, eco)).and_then(|w| loop {
+                if work.load(Ordering::Relaxed) {
+                    break None;
+                }
+                match w.rx.recv_timeout(Duration::from_millis(60)) {
+                    Ok(x) => break x.ok(),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+                    _ => {}
+                }
+            });
+            let result = prepare(&id, eco, work, links);
             let _ = tx.send(result);
         });
         Self { rx, stop }
@@ -47,7 +93,7 @@ impl Drop for Pending {
     }
 }
 
-fn permitted(link: &str) -> bool {
+pub fn permitted(link: &str) -> bool {
     url::Url::parse(link).is_ok_and(|u| {
         u.scheme() == "https"
             && u.port().is_none()
@@ -57,7 +103,7 @@ fn permitted(link: &str) -> bool {
                 .is_some_and(|s| s.ends_with(".googlevideo.com"))
     })
 }
-fn resolve(id: &str, eco: bool, stop: &Cancel) -> Result<Vec<String>> {
+pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<String>> {
     if !catalog::valid_id(id) {
         return Err(UNAVAILABLE);
     }
@@ -83,7 +129,7 @@ fn resolve(id: &str, eco: bool, stop: &Cancel) -> Result<Vec<String>> {
             "classes;lib/*",
             "Catalog",
             id,
-            if eco { "eco" } else { "normal" },
+            mode,
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -99,7 +145,11 @@ fn resolve(id: &str, eco: bool, stop: &Cancel) -> Result<Vec<String>> {
         match process.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    return Err(UNAVAILABLE);
+                    return Err(match status.code() {
+                        Some(3) => FORMAT,
+                        Some(4) => OFFLINE,
+                        _ => UNAVAILABLE,
+                    });
                 }
                 break;
             }
@@ -128,7 +178,8 @@ fn resolve(id: &str, eco: bool, stop: &Cancel) -> Result<Vec<String>> {
     Ok(list)
 }
 
-const BLOCK: u64 = 512 * 1024;
+const BLOCK: u64 = 256 * 1024;
+const FIRST: u64 = 48 * 1024;
 struct Network {
     agent: ureq::Agent,
     url: String,
@@ -136,6 +187,7 @@ struct Network {
     len: u64,
     base: u64,
     data: Vec<u8>,
+    tail: Option<Box<dyn Read + Send + Sync>>,
     aborted: Cancel,
     failed: Cancel,
 }
@@ -147,18 +199,56 @@ fn range(s: &str) -> Option<(u64, u64, u64)> {
 }
 impl Network {
     fn fill(&mut self) -> io::Result<()> {
-        let error = || io::Error::other(OFFLINE);
-        if self.aborted.load(Ordering::Relaxed) {
-            return Err(error());
+        for attempt in 0..=2 {
+            match self.fetch() {
+                Ok(()) => return Ok(()),
+                Err(e)
+                    if self.aborted.load(Ordering::Relaxed)
+                        || attempt == 2
+                        || matches!(
+                            e.kind(),
+                            io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData
+                        ) =>
+                {
+                    return Err(e)
+                }
+                Err(_) => {
+                    self.tail = None;
+                    thread::sleep(Duration::from_millis(110 << attempt));
+                }
+            }
         }
-        let end = (self.pos + BLOCK - 1).min(self.len - 1);
+        unreachable!()
+    }
+    fn fetch(&mut self) -> io::Result<()> {
+        let error = || io::Error::new(io::ErrorKind::InvalidData, FORMAT);
+        if self.aborted.load(Ordering::Relaxed) {
+            return Err(io::Error::other(OFFLINE));
+        }
+        let count = if self.pos == 0 { FIRST } else { BLOCK };
+        let end = (self.pos + count - 1).min(self.len - 1);
+        if let Some(mut reader) = self.tail.take() {
+            if self.pos == self.base + self.data.len() as u64 {
+                self.data.resize((end - self.pos + 1) as usize, 0);
+                reader.read_exact(&mut self.data)?;
+                self.base = self.pos;
+                self.tail = Some(reader);
+                return Ok(());
+            }
+        }
         let resp = self
             .agent
             .get(&self.url)
             .set("Range", &format!("bytes={}-{}", self.pos, end))
             .set("Accept-Encoding", "identity")
             .call()
-            .map_err(|_| error())?;
+            .map_err(|e| match e {
+                ureq::Error::Status(401 | 403, _) => {
+                    io::Error::new(io::ErrorKind::PermissionDenied, DENIED)
+                }
+                ureq::Error::Status(400..=499, _) => error(),
+                _ => io::Error::other(OFFLINE),
+            })?;
         #[cfg(test)]
         let fixture = self.url.starts_with("http://127.0.0.1:") && resp.get_url() == self.url;
         #[cfg(not(test))]
@@ -172,7 +262,7 @@ impl Network {
                 .and_then(range)
                 .ok_or_else(error)?;
             if lo != self.pos
-                || hi > end
+                || hi - lo >= 2 * 1024 * 1024
                 || total > 8_000_000_000
                 || (self.len != u64::MAX && self.len != total)
             {
@@ -180,16 +270,32 @@ impl Network {
             }
             self.len = total;
             hi - lo + 1
-        } else if resp.status() == 200 && self.pos == 0 {
+        } else if resp.status() == 200 {
             let total = resp
                 .header("Content-Length")
                 .and_then(|n| n.parse::<u64>().ok())
                 .ok_or_else(error)?;
-            if total == 0 || total > BLOCK {
+            if total <= self.pos
+                || total > 8_000_000_000
+                || (self.len != u64::MAX && self.len != total)
+                || self.pos > 32 * 1024 * 1024
+            {
                 return Err(error());
             }
             self.len = total;
-            total
+            // Some CDNs ignore Range. Keep the reader and consume one bounded
+            // block at a time, including after a seek on a short song.
+            let mut reader = resp.into_reader();
+            if self.pos > 0
+                && io::copy(&mut reader.by_ref().take(self.pos), &mut io::sink())? != self.pos
+            {
+                return Err(error());
+            }
+            self.data.resize((total - self.pos).min(count) as usize, 0);
+            reader.read_exact(&mut self.data)?;
+            self.base = self.pos;
+            self.tail = Some(reader);
+            return Ok(());
         } else {
             return Err(error());
         };
@@ -227,11 +333,26 @@ impl Seek for Network {
         Ok(at)
     }
 }
-fn prepare(id: &str, eco: bool, stop: Cancel) -> Result<Playback> {
-    let urls = resolve(id, eco, &stop)?;
-    connect(urls, stop, catalog::agent().map_err(|_| OFFLINE)?)
+fn prepare(id: &str, eco: bool, stop: Cancel, links: Option<Vec<String>>) -> Result<Playback> {
+    let agent = catalog::agent().map_err(|_| OFFLINE)?;
+    let mode = if eco { "eco" } else { "normal" };
+    if stop.load(Ordering::Relaxed) {
+        return Err(OFFLINE);
+    }
+    let first = links
+        .map(Ok)
+        .unwrap_or_else(|| resolve(id, mode, &stop))
+        .and_then(|v| connect(v, stop.clone(), agent.clone()));
+    match first {
+        Err(OFFLINE | DENIED) if !stop.load(Ordering::Relaxed) => {
+            let fresh = resolve(id, mode, &stop)?;
+            connect(fresh, stop, agent)
+        }
+        other => other,
+    }
 }
 fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent) -> Result<Playback> {
+    let mut reason = UNAVAILABLE;
     for url in urls {
         if stop.load(Ordering::Relaxed) {
             return Err(OFFLINE);
@@ -245,12 +366,19 @@ fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent) -> Result<Playba
             len: u64::MAX,
             base: 0,
             data: vec![],
+            tail: None,
             aborted: aborted.clone(),
             failed: failed.clone(),
         };
-        if network.fill().is_err() {
+        if let Err(e) = network.fill() {
+            reason = match e.kind() {
+                io::ErrorKind::PermissionDenied => DENIED,
+                io::ErrorKind::InvalidData => FORMAT,
+                _ => OFFLINE,
+            };
             continue;
         }
+        reason = FORMAT;
         let len = network.len;
         if stop.load(Ordering::Relaxed) {
             return Err(OFFLINE);
@@ -267,7 +395,7 @@ fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent) -> Result<Playba
             }
         }
     }
-    Err(OFFLINE)
+    Err(reason)
 }
 
 // A bounded queue keeps about a second of decoded PCM. Generation numbers
@@ -426,6 +554,47 @@ mod tests {
         server.join().unwrap();
     }
     #[test]
+    fn full_response_over_half_megabyte_after_drop() {
+        use std::io::{BufRead, BufReader, Write};
+        let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/data", sock.local_addr().unwrap());
+        let size = 600_007usize;
+        let server = thread::spawn(move || {
+            for count in [21, size] {
+                let (mut c, _) = sock.accept().unwrap();
+                let mut lines = BufReader::new(&c).lines();
+                while !lines.next().unwrap().unwrap().is_empty() {}
+                write!(
+                    c,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                c.write_all(&vec![42u8; count]).unwrap();
+            }
+        });
+        let mut f = Network {
+            agent: ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .timeout(Duration::from_secs(3))
+                .build(),
+            url,
+            pos: 0,
+            len: u64::MAX,
+            base: 0,
+            data: vec![],
+            tail: None,
+            aborted: Arc::new(AtomicBool::new(false)),
+            failed: Arc::new(AtomicBool::new(false)),
+        };
+        let mut actual = vec![];
+        f.read_to_end(&mut actual).unwrap();
+        assert_eq!(actual.len(), size);
+        assert!(actual.iter().all(|v| *v == 42));
+        assert!(f.data.capacity() <= 2 * BLOCK as usize);
+        assert!(!f.failed.load(Ordering::Relaxed));
+        server.join().unwrap();
+    }
+    #[test]
     fn progressive_decode_without_network() {
         let bytes = include_bytes!("../fixtures/silence.mp4").to_vec();
         let len = bytes.len() as u64;
@@ -437,6 +606,7 @@ mod tests {
             len,
             base: 0,
             data: bytes,
+            tail: None,
             aborted: flag(),
             failed: flag(),
         };

@@ -95,7 +95,7 @@ impl App {
         let x = row.left();
         let end = row.right();
         let y = row.center().y;
-        let res = hit(ui, row.with_max_x(end - 120.), Sense::click());
+        let res = hit(ui, row.with_max_x(end - 44.), Sense::click());
         let current = self
             .now
             .id
@@ -115,7 +115,7 @@ impl App {
             self.online.pics.get(&s.id),
             6,
         );
-        let width = row.width() - 221.;
+        let width = row.width() - 146.;
         title(
             ui,
             x + 92.,
@@ -126,11 +126,9 @@ impl App {
             width,
         );
         title(ui, x + 92., y + 11., &s.artist, 13., DIM, width);
-        let mut a = self.menu(&res, i);
-        if btn(ui, end - 100., y, ic::BROADCAST, "Mix de la canción", DIM) {
-            a = Some((i, Action::Radio))
-        }
-        self.song_buttons(ui, pos2(end - 22., y), i).or(a)
+        dots(ui, pos2(end - 22., y), true, self.saved(i))
+            .map(|a| (i, a))
+            .or_else(|| self.menu(&res, i))
     }
     fn tile(&self, ui: &mut Ui, r: Rect, i: usize) -> Choice {
         let song = &self.online.songs[i];
@@ -189,29 +187,17 @@ impl App {
         {
             action = Some((i, Action::Artist))
         }
-        for (n, icon, tip, act) in [
-            (0, ic::HEART, "Favoritas", Action::Save),
-            (1, ic::LIST_PLUS, "Añadir a playlist", Action::Playlist),
-        ] {
-            let p = pos2(r.right() - 12., art.bottom() + 17. + n as f32 * 25.);
-            let h = hit(
-                ui,
-                Rect::from_center_size(p, vec2(28., 24.)),
-                Sense::click(),
-            );
-            if n == 0 && self.saved(i) {
-                glyph(ui, p, icon, 18., PINK)
-            } else {
-                center(ui, p, icon, 18., if h.hovered() { WHITE } else { DIM })
-            }
-            if h.on_hover_text(tip).clicked() {
-                action = Some((i, act))
-            }
-        }
-        action
+        dots(
+            ui,
+            pos2(r.right() - 13., art.bottom() + 23.),
+            true,
+            self.saved(i),
+        )
+        .map(|a| (i, a))
+        .or(action)
     }
     fn feature(&mut self, ui: &mut Ui, r: Rect) -> Choice {
-        let count = self.online.songs.len().min(6);
+        let count = self.online.songs.len().min(3);
         self.desk.featured %= count;
         let i = self.desk.featured;
         let s = &self.online.songs[i];
@@ -232,8 +218,6 @@ impl App {
         disc(&paint, cover, self.online.pics.get(&s.id), palette[0]);
         let mut action = self.menu(&hit(ui, cover, Sense::click()), i);
         let room = cover.left() - x - 20.;
-        glyph(ui, pos2(x + 8., y + 30.), ic::SPARKLE, 17., GREEN);
-        title(ui, x + 25., y + 30., "DESTACADA", 12., WHITE, room - 25.);
         let size = (room / (s.name.chars().count() as f32 * 0.61 + 0.5))
             .min(h * 0.212)
             .clamp(23., 52.);
@@ -266,35 +250,32 @@ impl App {
         ) {
             action = Some((i, Action::Play))
         }
-        for (dx, icon, step) in [(0., ic::CARET_LEFT, -1), (39., ic::CARET_RIGHT, 1)] {
-            if count > 1
-                && room > 327.
-                && btn(
+        if count > 1 {
+            for k in 0..count {
+                let p = pos2(
+                    r.center().x + (k as f32 - (count - 1) as f32 / 2.) * 21.,
+                    r.bottom() - 13.,
+                );
+                let resp = hit(
                     ui,
-                    cover.left() - 89. + dx,
-                    row,
-                    icon,
-                    "Cambiar destacada",
-                    WHITE,
-                )
-            {
-                self.desk.featured = (i as isize + step).rem_euclid(count as isize) as usize;
-                ui.ctx().request_repaint();
+                    Rect::from_center_size(p, vec2(20., 20.)),
+                    Sense::click(),
+                );
+                block(
+                    ui,
+                    Rect::from_center_size(p, vec2(if i == k { 17. } else { 6. }, 6.)),
+                    3,
+                    if i == k || resp.hovered() {
+                        WHITE
+                    } else {
+                        glass::white(101)
+                    },
+                );
+                if resp.on_hover_text(&self.online.songs[k].name).clicked() {
+                    self.desk.featured = k;
+                    ui.ctx().request_repaint();
+                }
             }
-        }
-        if room <= 327.
-            && count > 1
-            && btn(
-                ui,
-                x + 254.,
-                row,
-                ic::CARET_RIGHT,
-                "Siguiente destacada",
-                WHITE,
-            )
-        {
-            self.desk.featured = (i + 1) % count;
-            ui.ctx().request_repaint();
         }
         if self.now.id.is_none() && i != self.desk.featured {
             self.scene.focus = self.desk.featured;
@@ -383,40 +364,62 @@ impl App {
                 let first = ui.cursor().top();
                 let mut top = first;
                 let mut order: Vec<_> = (0..count).collect();
-                let mut offset = 0;
                 if home {
-                    let h = (r.height() * 0.365).clamp(183., 258.);
+                    let h = (r.height() * 0.33).clamp(183., 252.);
                     let area = rect(r.left(), top, r.width(), h);
                     if ui.is_rect_visible(area) {
                         action = self.feature(ui, area)
                     }
-                    top += h + 25.;
-                    title(ui, x, top, "Para ti", 23., WHITE, w - 150.);
-                    let more = rect(x + w - 102., top - 16., 102., 32.);
-                    if chip(ui, more, "Ver todo", false) {
-                        self.desk.back.push(self.location());
-                        self.desk.forward.clear();
-                        self.desk.all = true;
-                    }
-                    top += 30.;
-                    let cols = ((w + 19.) / 169.).round().clamp(3., 9.) as usize;
-                    let pitch = (w + 19.) / cols as f32;
-                    let size = pitch - 19.;
+                    top += h + 26.;
                     if self.desk.featured < count {
                         order.remove(self.desk.featured);
                     }
-                    offset = cols.min(order.len());
-                    for (k, &i) in order.iter().take(offset).enumerate() {
-                        let tile = rect(x + k as f32 * pitch, top, size, size + 58.);
-                        if ui.is_rect_visible(tile) {
-                            action = action.or_else(|| self.tile(ui, tile, i))
+                } else {
+                    top += 12.;
+                }
+                if home || self.desk.all {
+                    let cols = ((w + 18.) / 166.).round().clamp(3., 11.) as usize;
+                    let pitch = (w + 18.) / cols as f32;
+                    let size = pitch - 18.;
+                    for (k, &i) in order.iter().enumerate() {
+                        if home && (k == 0 || k == cols) {
+                            title(
+                                ui,
+                                x,
+                                top,
+                                if k == 0 {
+                                    "Para ti"
+                                } else {
+                                    "Sigue explorando"
+                                },
+                                22.,
+                                WHITE,
+                                w - 150.,
+                            );
+                            if k == 0
+                                && chip(
+                                    ui,
+                                    rect(x + w - 111., top - 16., 111., 32.),
+                                    &format!("Ver todo · {count}"),
+                                    false,
+                                )
+                            {
+                                self.desk.back.push(self.location());
+                                self.desk.forward.clear();
+                                self.desk.all = true;
+                            }
+                            top += 29.;
+                        }
+                        let area = rect(x + (k % cols) as f32 * pitch, top, size, size + 57.);
+                        if ui.is_rect_visible(area) {
+                            action = action.or_else(|| self.tile(ui, area, i))
+                        }
+                        if k % cols == cols - 1 || k + 1 == order.len() {
+                            top += size + 73.;
                         }
                     }
-                    top += size + 89.;
-                    if offset < order.len() {
-                        title(ui, x, top, "Sigue explorando", 22., WHITE, w);
-                        top += 23.;
-                    }
+                    ui.allocate_space(vec2(w, top - first + 12.));
+                    return;
                 }
                 if let Feed::Album(..) = &self.online.feed {
                     let s = &self.online.songs[0];
@@ -435,22 +438,13 @@ impl App {
                     }
                     top += 144.;
                 }
-                let cols = if w > 830. && home { 2 } else { 1 };
-                let pitch = (w + 28.) / cols as f32;
-                let mut k = 0usize;
-                for &i in order.iter().skip(offset) {
-                    let row = rect(
-                        x + (k % cols) as f32 * pitch,
-                        top + (k / cols) as f32 * 56.,
-                        pitch - 28.,
-                        54.,
-                    );
+                for i in order {
+                    let row = rect(x, top, w, 54.);
                     if ui.is_rect_visible(row) {
                         action = action.or_else(|| self.song_line(ui, row, i))
                     }
-                    k += 1;
+                    top += 56.;
                 }
-                top += k.div_ceil(cols) as f32 * 56.;
                 ui.allocate_space(vec2(w, top - first + 16.));
             });
         if let Some((i, act)) = action {
@@ -458,7 +452,7 @@ impl App {
         }
     }
     pub(super) fn bubbles(
-        &self,
+        &mut self,
         ui: &mut Ui,
         r: Rect,
         items: &[(String, String, bool)],
@@ -527,6 +521,7 @@ impl App {
                         continue;
                     }
                     let h = hit(ui, area.with_max_y(area.bottom() + 29.), Sense::click());
+                    self.online.request_face(key);
                     let img = self
                         .online
                         .portraits
@@ -645,6 +640,36 @@ impl App {
                 .first()
                 .and_then(|s| self.online.pics.get(&s.id))
         });
+        if let Some(tex) = pic {
+            let banner = header
+                .with_min_x(header.right() - (header.width() * 0.62).min(header.height() * 2.25));
+            let frac = banner.height() / banner.width() * 0.5;
+            let mid = 0.398f32.clamp(frac, 1. - frac);
+            // Interpolate opacity in the texture itself so the portrait
+            // blends continuously with the cover palette on the left.
+            let mut shade = Mesh::with_texture(tex.id());
+            for (i, (t, alpha)) in [(0., 0), (0.19, 15), (0.42, 108), (0.78, 230), (1., 178)]
+                .into_iter()
+                .enumerate()
+            {
+                let x = banner.left() + banner.width() * t;
+                for (y, a) in [(0., alpha), (0.51, alpha), (1., 0)] {
+                    shade.vertices.push(epaint::Vertex {
+                        pos: pos2(x, banner.top() + y * banner.height()),
+                        uv: pos2(t, mid - frac + 2. * frac * y),
+                        color: glass::white(a),
+                    });
+                }
+                if i > 0 {
+                    for n in [0, 1] {
+                        let k = i as u32 * 3 + n;
+                        shade.add_triangle(k - 3, k, k + 1);
+                        shade.add_triangle(k - 3, k + 1, k - 2);
+                    }
+                }
+            }
+            ui.painter().add(shade);
+        }
         picture(ui, p, pic, (d / 2.).ceil() as u8);
         ui.painter().circle_stroke(
             p.center(),
