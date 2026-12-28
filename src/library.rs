@@ -1,0 +1,222 @@
+use directories::ProjectDirs;
+use eframe::egui::{ColorImage, Context};
+use lofty::{
+    config::ParseOptions,
+    file::{AudioFile, TaggedFileExt},
+    probe::Probe,
+    tag::Accessor,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
+    thread,
+};
+use walkdir::WalkDir;
+
+pub const TYPES: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac", "aiff"];
+pub type Id = usize;
+#[derive(Serialize, Deserialize)]
+pub struct Track {
+    pub path: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub seconds: u64,
+}
+#[derive(Default, Serialize, Deserialize)]
+pub struct Playlist {
+    pub name: String,
+    pub ids: Vec<Id>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+pub struct Library {
+    pub tracks: Vec<Track>,
+    pub likes: HashSet<Id>,
+    pub lists: Vec<Playlist>,
+    pub history: Vec<Id>,
+    pub volumes: [f32; 2],
+    pub game: bool,
+}
+impl Default for Library {
+    fn default() -> Self {
+        Self {
+            tracks: vec![],
+            likes: HashSet::new(),
+            lists: vec![],
+            history: vec![],
+            volumes: [0.65, 0.25],
+            game: false,
+        }
+    }
+}
+pub fn location() -> Option<PathBuf> {
+    ProjectDirs::from("", "Box-Hibi", "Nextbox").map(|d| d.data_local_dir().join("library.json"))
+}
+impl Library {
+    pub fn read(path: &Path) -> io::Result<Self> {
+        let f = match fs::File::open(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            other => other?,
+        };
+        let mut db: Self = serde_json::from_reader(io::BufReader::new(f))?;
+        let n = db.tracks.len();
+        db.likes.retain(|i| *i < n);
+        db.history.retain(|i| *i < n);
+        for list in &mut db.lists {
+            list.ids.retain(|i| *i < n);
+        }
+        for v in &mut db.volumes {
+            *v = v.clamp(0., 1.);
+        }
+        Ok(db)
+    }
+    pub fn write(&self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("tmp");
+        let mut file = io::BufWriter::new(fs::File::create(&tmp)?);
+        serde_json::to_writer(&mut file, self)?;
+        file.flush()?;
+        file.get_ref().sync_all()?;
+        drop(file);
+        fs::rename(tmp, path)
+    }
+    pub fn visit(&mut self, id: Id) {
+        self.history.retain(|i| *i != id);
+        self.history.insert(0, id);
+        self.history.truncate(100);
+    }
+    pub fn volume(&self) -> f32 {
+        self.volumes[self.game as usize]
+    }
+    pub fn add_list(&mut self, name: &str) -> Option<usize> {
+        let name = name.trim();
+        if name.is_empty()
+            || self
+                .lists
+                .iter()
+                .any(|p| p.name.to_lowercase() == name.to_lowercase())
+        {
+            return None;
+        }
+        self.lists.push(Playlist {
+            name: name.to_owned(),
+            ids: vec![],
+        });
+        Some(self.lists.len() - 1)
+    }
+}
+fn metadata(path: PathBuf) -> Option<Track> {
+    let parsed = Probe::open(&path)
+        .ok()?
+        .options(ParseOptions::new().read_cover_art(false))
+        .read()
+        .ok();
+    let tag = parsed
+        .as_ref()
+        .and_then(|f| f.primary_tag().or_else(|| f.first_tag()));
+    let title = tag
+        .and_then(|t| t.title())
+        .map(|s| s.into_owned())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+    let artist = tag
+        .and_then(|t| t.artist())
+        .map(|s| s.into_owned())
+        .unwrap_or_else(|| "Artista desconocido".into());
+    let album = tag.and_then(|t| t.album()).unwrap_or_default().into_owned();
+    let seconds = parsed
+        .as_ref()
+        .map_or(0, |f| f.properties().duration().as_secs());
+    if parsed.is_none() && rodio::Decoder::try_from(fs::File::open(&path).ok()?).is_err() {
+        return None;
+    }
+    Some(Track {
+        path,
+        title,
+        artist,
+        album,
+        seconds,
+    })
+}
+pub fn scan(ctx: Context, roots: Vec<PathBuf>, mut seen: HashSet<PathBuf>) -> Receiver<Vec<Track>> {
+    let (tx, rx) = mpsc::sync_channel(3);
+    thread::spawn(move || {
+        let mut batch = vec![];
+        for entry in roots.into_iter().flat_map(WalkDir::new).flatten() {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.into_path();
+            let ext = path
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            if !TYPES.contains(&ext.as_str()) {
+                continue;
+            }
+            let path = path.canonicalize().unwrap_or(path);
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            if let Some(song) = metadata(path) {
+                batch.push(song);
+            }
+            if batch.len() >= 64 {
+                if tx.send(std::mem::take(&mut batch)).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        }
+        if !batch.is_empty() {
+            let _ = tx.send(batch);
+        }
+        drop(tx);
+        ctx.request_repaint();
+    });
+    rx
+}
+// Decode only the active track's embedded picture. Reject oversized images before allocating pixels.
+pub fn cover(path: &Path) -> Option<ColorImage> {
+    let file = Probe::open(path)
+        .ok()?
+        .options(ParseOptions::new().read_properties(false))
+        .read()
+        .ok()?;
+    let data = file
+        .primary_tag()
+        .or_else(|| file.first_tag())?
+        .pictures()
+        .first()?
+        .data();
+    if data.len() > 6 * 1024 * 1024 {
+        return None;
+    }
+    let mut reader = image::ImageReader::new(io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader
+        .decode()
+        .ok()?
+        .resize_to_fill(320, 320, image::imageops::FilterType::Triangle)
+        .into_rgba8();
+    Some(ColorImage::from_rgba_unmultiplied([320, 320], img.as_raw()))
+}
