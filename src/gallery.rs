@@ -176,17 +176,21 @@ impl Layout {
     }
     fn icon(&self, ui: &mut Ui, x: f32, y: f32, icon: &str, tip: &str, color: Color32) -> bool {
         let r = self.hit(ui, tip, self.area(x, y, 58., 58.));
-        self.text(
-            x,
-            y,
-            icon,
-            if r.is_pointer_button_down_on() {
-                29.
-            } else {
-                35.
-            },
-            color,
-        );
+        if [ic::SKIP_BACK, ic::SKIP_FORWARD].contains(&icon) {
+            view::glyph(ui, self.at(x, y), icon, 34. * self.s, color);
+        } else {
+            self.text(
+                x,
+                y,
+                icon,
+                if r.is_pointer_button_down_on() {
+                    29.
+                } else {
+                    35.
+                },
+                color,
+            );
+        }
         r.on_hover_text(tip).clicked()
     }
     fn orb(&self, x: f32, y: f32, r: f32, col: Color32) {
@@ -234,7 +238,7 @@ impl Layout {
         self.round(
             self.area(x, 886., width, 7.),
             4.,
-            Color32::from_black_alpha(40),
+            Color32::from_rgba_premultiplied(65, 65, 65, 87),
         );
         self.round(
             self.area(start + v * width / 2., 886., width * v, 7.),
@@ -315,7 +319,7 @@ fn card(
         }
     }
     let hull: Vec<_> = top.into_iter().chain(bottom.into_iter().rev()).collect();
-    for n in 1..=10 {
+    for n in [2, 5, 8, 10] {
         let d = n as f32 * l.s;
         let shift = vec2(0., 10. * l.s + d);
         let shadow = hull
@@ -324,14 +328,14 @@ fn card(
             .collect();
         l.p.add(Shape::convex_polygon(
             shadow,
-            Color32::from_black_alpha(5),
+            Color32::from_black_alpha(12),
             Stroke::NONE,
         ));
     }
     l.p.add(Shape::mesh(mesh));
     l.p.add(Shape::closed_line(
         hull,
-        Stroke::new(0.9_f32, Color32::from_white_alpha(85)),
+        Stroke::new(0.9_f32, Color32::from_rgba_premultiplied(76, 76, 76, 76)),
     ));
     if textured.is_none() {
         l.text(
@@ -445,14 +449,23 @@ impl App {
         }
     }
     fn strip(&mut self, ui: &mut Ui, l: &Layout, color: Color32, id: Id) {
-        let stroke = Stroke::new((2.2 * l.s).max(1.), Color32::from_white_alpha(235));
+        let ink = if self.db.classic { DARK } else { WHITE };
+        let contrast = if self.db.classic { WHITE } else { DARK };
+        let stroke = Stroke::new(
+            (1.4 * l.s).max(1.),
+            if self.db.classic {
+                WHITE
+            } else {
+                Color32::from_rgba_premultiplied(65, 65, 65, 65)
+            },
+        );
         l.p.rect_stroke(
             l.area(800., 886., 1388., 128.),
             (64. * l.s) as u8,
             stroke,
             StrokeKind::Inside,
         );
-        if l.icon(ui, 178., 886., ic::SHUFFLE, "Mezclar las siguientes", DARK) {
+        if l.icon(ui, 178., 886., ic::SHUFFLE, "Mezclar las siguientes", ink) {
             if let Some(k) = self.queue.iter().position(|&i| i == id) {
                 fastrand::shuffle(&mut self.queue[k + 1..]);
                 self.engine.send(Command::Reorder(
@@ -469,7 +482,7 @@ impl App {
                 }
             }
         }
-        if l.icon(ui, 255., 886., ic::SKIP_BACK, "Anterior", DARK) {
+        if l.icon(ui, 255., 886., ic::SKIP_BACK, "Anterior", ink) {
             self.engine.send(Command::Prev)
         }
         let res = l.hit(ui, "pausa", l.area(348., 886., 90., 90.));
@@ -485,19 +498,19 @@ impl App {
         );
         if self.now.playing {
             for x in [339., 357.] {
-                l.round(l.area(x, 886., 9., 32.), 2., WHITE);
+                l.round(l.area(x, 886., 9., 32.), 2., contrast);
             }
         } else {
             l.p.add(Shape::convex_polygon(
                 vec![l.at(337., 868.), l.at(366., 886.), l.at(337., 904.)],
-                WHITE,
+                contrast,
                 Stroke::NONE,
             ));
         }
         if res.clicked() {
             self.toggle()
         }
-        if l.icon(ui, 442., 886., ic::SKIP_FORWARD, "Siguiente", DARK) {
+        if l.icon(ui, 442., 886., ic::SKIP_FORWARD, "Siguiente", ink) {
             self.engine.send(Command::Next)
         }
         if l.icon(
@@ -511,7 +524,7 @@ impl App {
             },
             "Repetir",
             if self.repeat == Repeat::Off {
-                DARK
+                ink
             } else {
                 color
             },
@@ -520,15 +533,23 @@ impl App {
             self.engine.send(Command::Repeat(self.repeat));
         }
         for x in [576., 1204.] {
-            l.round(l.area(x, 886., 1.6, 48.), 0., Color32::from_black_alpha(33))
+            l.round(
+                l.area(x, 886., 1.6, 48.),
+                0.,
+                if self.db.classic {
+                    Color32::from_black_alpha(33)
+                } else {
+                    Color32::from_rgba_premultiplied(62, 62, 62, 62)
+                },
+            )
         }
         let total = if self.now.duration > 0. {
             self.now.duration
         } else {
             self.db.tracks[id].seconds as f32
         };
-        l.text(637., 886., &time(self.now.pos), 23., DARK);
-        l.text(1148., 886., &time(total), 23., DARK);
+        l.text(637., 886., &time(self.now.pos), 23., ink);
+        l.text(1148., 886., &time(total), 23., ink);
         if let Some(v) = l.scrub(
             ui,
             "seek",
@@ -551,7 +572,7 @@ impl App {
                 ic::SPEAKER_HIGH
             },
             "Silenciar",
-            DARK,
+            ink,
         ) {
             self.muted = !self.muted;
             self.adjust()
@@ -597,6 +618,12 @@ impl App {
         let Some(art) = self.cache.items.get(&id) else {
             return;
         };
+        let ink = if self.db.classic { DARK } else { WHITE };
+        let accent = if self.db.classic {
+            art.accent
+        } else {
+            self.db.tone.highlight()
+        };
         let lines = &art.words.lines;
         if lines.is_empty() {
             l.label(
@@ -605,7 +632,7 @@ impl App {
                 "Letra de la canción",
                 46.,
                 "strong",
-                DARK,
+                ink,
                 642.,
                 false,
             );
@@ -614,11 +641,21 @@ impl App {
                 417.,
                 "Usa un archivo LRC sincronizado o TXT",
                 28.,
-                Color32::from_gray(103),
+                if self.db.classic {
+                    Color32::from_gray(103)
+                } else {
+                    Color32::from_gray(198)
+                },
             );
             let r = l.area(1190., 506., 330., 76.);
-            l.round(r, 38., art.accent);
-            l.text(1190., 506., "Elegir letra", 29., WHITE);
+            l.round(r, 38., accent);
+            l.text(
+                1190.,
+                506.,
+                "Elegir letra",
+                29.,
+                if self.db.classic { WHITE } else { DARK },
+            );
             if l.hit(ui, "cargar", r).clicked() {
                 self.attach(id)
             }
@@ -633,7 +670,7 @@ impl App {
                         ui.label(
                             RichText::new(&line.words)
                                 .size(38. * l.s)
-                                .color(DARK)
+                                .color(ink)
                                 .family(FontFamily::Name("strong".into())),
                         );
                         ui.add_space(14. * l.s);
@@ -673,7 +710,7 @@ impl App {
                 .layout_no_wrap(
                     line.words.clone(),
                     FontId::new(42. * l.s, FontFamily::Name("strong".into())),
-                    DARK,
+                    ink,
                 )
                 .size()
                 .x;
@@ -686,7 +723,15 @@ impl App {
                 &line.words,
                 size,
                 "strong",
-                tint(Color32::from_gray(142), DARK, current),
+                tint(
+                    if self.db.classic {
+                        Color32::from_gray(142)
+                    } else {
+                        Color32::from_rgb(153, 173, 188)
+                    },
+                    ink,
+                    current,
+                ),
                 668.,
                 true,
             );
@@ -704,19 +749,10 @@ impl App {
                     s: l.s,
                     o: l.o,
                 }
-                .label(
-                    876.,
-                    y,
-                    &line.words,
-                    size,
-                    "strong",
-                    art.accent,
-                    668.,
-                    true,
-                );
+                .label(876., y, &line.words, size, "strong", accent, 668., true);
                 for b in 0..4 {
                     let height = 13. + 11. * (t * 6. + b as f32 * 1.8).sin().abs();
-                    row.round(l.area(835. + 7. * b as f32, y, 4.5, height), 2., art.accent);
+                    row.round(l.area(835. + 7. * b as f32, y, 4.5, height), 2., accent);
                 }
             }
             if ui
@@ -778,8 +814,13 @@ impl App {
                 Mode::Normal => 450,
             }));
         }
-        let color = self.cache.items.get(&id).map_or(RED, |a| a.accent);
-        if self.gallery.theme.as_ref().is_none_or(|t| t.0 != color) {
+        let ink = if self.db.classic { DARK } else { WHITE };
+        let color = if self.db.classic {
+            self.cache.items.get(&id).map_or(RED, |a| a.accent)
+        } else {
+            self.db.tone.highlight()
+        };
+        if self.db.classic && self.gallery.theme.as_ref().is_none_or(|t| t.0 != color) {
             self.gallery.theme = Some((
                 color,
                 ctx.load_texture("Cristal", surface(color), TextureOptions::LINEAR),
@@ -797,13 +838,13 @@ impl App {
                     s,
                 };
                 let area = l.area(800., 500., 1600., 1000.);
-                Image::new(&self.gallery.theme.as_ref().unwrap().1).paint_at(ui, area);
-                let path = [(48., 68.), (59., 41.), (77., 68.), (88., 41.)];
-                l.p.add(Shape::line(
-                    path.into_iter().map(|(x, y)| l.at(x, y)).collect(),
-                    Stroke::new(11. * s, color),
-                ));
-                l.label(104., 55., "Nextbox", 36., "strong", DARK, 195., true);
+                if self.db.classic {
+                    Image::new(&self.gallery.theme.as_ref().unwrap().1).paint_at(ui, area);
+                } else {
+                    self.scene.paint(ui, &self.db, 3);
+                }
+                Image::new(&self.logo).paint_at(ui, l.area(62., 55., 51., 51.));
+                l.label(102., 55., "Nextbox", 35., "strong", ink, 195., true);
                 if l.hit(ui, "Volver", l.area(161., 55., 272., 70.))
                     .on_hover_text("Volver a la biblioteca · Esc")
                     .clicked()
@@ -821,41 +862,44 @@ impl App {
                         self.changed();
                         ctx.request_repaint();
                     }
+                    if tab == mode {
+                        if self.db.classic {
+                            l.round(l.area(x, 83., 74., 4.), 2., color)
+                        } else {
+                            glass::bubble(ui, r, true);
+                        }
+                    }
                     l.label(
                         x,
                         54.,
                         label,
-                        28.,
+                        27.,
                         if tab == mode { "strong" } else { "heading" },
                         if tab == mode {
-                            DARK
-                        } else {
+                            if self.db.classic {
+                                ink
+                            } else {
+                                color
+                            }
+                        } else if self.db.classic {
                             Color32::from_gray(101)
+                        } else {
+                            Color32::from_gray(222)
                         },
                         w,
                         false,
                     );
-                    if tab == mode {
-                        l.round(l.area(x, 83., 74., 4.), 2., color)
-                    }
                 }
                 if mode != Mode::Normal
-                    && l.icon(ui, 1369., 55., ic::FOLDER_OPEN, "Elegir archivo", DARK)
+                    && l.icon(ui, 1369., 55., ic::FOLDER_OPEN, "Elegir archivo", ink)
                 {
                     self.attach(id)
                 }
-                if l.icon(ui, 1459., 55., ic::QUEUE, "A continuación", DARK) {
+                if l.icon(ui, 1459., 55., ic::QUEUE, "A continuación", ink) {
                     self.go(Page::Queue);
                     self.gallery.open = false;
                 }
-                if l.icon(
-                    ui,
-                    1540.,
-                    55.,
-                    ic::CARET_DOWN,
-                    "Minimizar reproductor",
-                    DARK,
-                ) {
+                if l.icon(ui, 1540., 55., ic::CARET_DOWN, "Minimizar reproductor", ink) {
                     self.gallery.open = false;
                 }
                 self.covers(&l, ui, id, u);
@@ -894,12 +938,12 @@ impl App {
                     } else {
                         68.
                     },
-                    "display",
-                    DARK,
+                    if self.db.classic { "display" } else { "strong" },
+                    ink,
                     width,
                     false,
                 );
-                label.label(x, 746., &track.artist, 31., "heading", DARK, width, false);
+                label.label(x, 746., &track.artist, 31., "heading", ink, width, false);
                 let liked = self.db.likes.contains(&show);
                 if label.icon(
                     ui,
@@ -907,13 +951,23 @@ impl App {
                     676.,
                     if liked { "♥" } else { ic::HEART },
                     "Favoritas",
-                    if liked { color } else { DARK },
+                    if liked { color } else { ink },
                 ) {
                     self.like(show)
                 }
                 self.strip(ui, &l, color, id);
                 if let Some(msg) = &self.now.error {
-                    l.text(800., 793., msg, 24., RED);
+                    l.text(
+                        800.,
+                        793.,
+                        msg,
+                        24.,
+                        if self.db.classic {
+                            RED
+                        } else {
+                            Color32::LIGHT_RED
+                        },
+                    );
                 }
             });
     }

@@ -107,6 +107,7 @@ pub struct Cache {
     rx: Receiver<ResultItem>,
     tx: mpsc::Sender<Request>,
     epoch: u64,
+    pub planned: Vec<Id>,
 }
 fn load_words(path: &Path) -> Option<Words> {
     let f = fs::File::open(path).ok()?;
@@ -116,7 +117,7 @@ fn load_words(path: &Path) -> Option<Words> {
     (!result.lines.is_empty()).then_some(result)
 }
 impl Cache {
-    pub fn new(ctx: &Context) -> Self {
+    pub fn new(ctx: &Context, thumbs: bool) -> Self {
         let (tx, requests) = mpsc::channel::<Request>();
         let (results, rx) = mpsc::sync_channel(2);
         let wake = ctx.clone();
@@ -132,7 +133,23 @@ impl Cache {
                             task = next;
                             continue 'update;
                         }
-                        let photo = library::cover(&path);
+                        let photo = library::cover(&path, if thumbs { 88 } else { 512 });
+                        if thumbs {
+                            if results
+                                .send(ResultItem {
+                                    epoch,
+                                    key,
+                                    photo,
+                                    words: Words::default(),
+                                    clip: None,
+                                })
+                                .is_err()
+                            {
+                                return;
+                            }
+                            wake.request_repaint();
+                            continue;
+                        }
                         let words = extra
                             .lyric
                             .as_deref()
@@ -167,9 +184,11 @@ impl Cache {
             tx,
             rx,
             epoch: 0,
+            planned: Vec::new(),
         }
     }
     pub fn plan(&mut self, db: &Library, ids: &[Id]) {
+        self.planned = ids.to_vec();
         self.epoch += 1;
         self.items.retain(|id, _| ids.contains(id));
         let files = ids

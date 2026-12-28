@@ -146,9 +146,9 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(740., 486.));
+    click(&ctx, &mut app, pos2(733., 485.));
     assert!(app.db.volume() > 0.44 && app.db.volume() < 0.47);
-    click(&ctx, &mut app, pos2(516., 484.));
+    click(&ctx, &mut app, pos2(516., 472.));
     assert_eq!(app.repeat, Repeat::All);
     click(&ctx, &mut app, pos2(797., 255.));
     assert_eq!(app.adding, Some(0));
@@ -173,7 +173,7 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(100., 345.));
+    click(&ctx, &mut app, pos2(100., 342.));
     assert_eq!(app.visible, [0]);
 }
 #[test]
@@ -192,8 +192,8 @@ fn desktop_paints_and_sleeps_without_opengl() {
             );
         }
         renderer.paint(&mut buffer, 850, &ctx, out);
-        assert_eq!(buffer[0], 0x15151b);
-        assert!(buffer.contains(&0xc8adff));
+        assert_ne!(buffer[0], buffer[850 * 201 + 27]);
+        assert!(buffer.contains(&0x2bd9c2));
     }
 }
 #[test]
@@ -276,9 +276,56 @@ fn online_cover_opens_provider() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(300., 260.));
+    click(&ctx, &mut app, pos2(694., 164.));
     assert_eq!(
         app.online.web.as_deref(),
         Some("https://music.youtube.com/watch?v=abcdefghijk")
     );
+}
+
+#[test]
+fn style_upgrades_and_persists() {
+    let dir = Temp::new();
+    let path = dir.0.join("db.json");
+    fs::write(&path, r#"{"tracks":[],"game":true,"mode":"Lyrics"}"#).unwrap();
+    let mut db = Library::read(&path).unwrap();
+    assert!(db.game && db.tone == glass::Tone::Mint);
+    assert_eq!(db.density, 15);
+    db.tone = glass::Tone::Cherry;
+    db.density = 35;
+    db.classic = true;
+    db.write(&path).unwrap();
+    let db = Library::read(&path).unwrap();
+    assert!(db.classic && db.tone == glass::Tone::Cherry);
+    assert_eq!(db.density, 35);
+    assert_eq!(db.mode, gallery::Mode::Lyrics);
+}
+
+#[test]
+fn browse_and_style_controls_are_interactive() {
+    let dir = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &dir, 0);
+    app.go(Page::Online);
+    app.online.started = true;
+    for i in 0..12 {
+        app.online.songs.push(catalog::Song {
+            id: format!("abcdefgh{i:03}"),
+            name: format!("Demo {i}"),
+            artist: "Intérprete".into(),
+            art: String::new(),
+        });
+    }
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(491., 484.));
+    assert_eq!(app.scene.focus, 1);
+    assert!(app.online.web.is_none());
+    click(&ctx, &mut app, pos2(804., 44.));
+    assert!(app.scene.settings);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    assert!(app.scene.settings);
 }

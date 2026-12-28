@@ -43,7 +43,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist
           Copy-Item target/release/nextbox.exe dist/Nextbox.exe
-          Copy-Item scripts/medir.ps1, README.md dist/
+          Copy-Item scripts/medir.ps1, README.md, assets/OFL.txt dist/
           Get-FileHash dist/Nextbox.exe
       - name: Comprobar arranque y memoria de la ventana
         continue-on-error: true
@@ -76,11 +76,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "windows-0.2.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $tag = "windows-0.3.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           $zip = 'Nextbox-Windows-x64.zip'
           Compress-Archive -Path dist/* -DestinationPath $zip
           $hash = (Get-FileHash $zip).Hash
           "ZIP | $((Get-Item $zip).Length) bytes | SHA256 $hash"
-          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Descubre, búsqueda, Top Ecuador y radio. Reproducción en línea con YouTube Music y WebView2. Tres vistas para archivos locales. Binario sin firma digital. SHA256 del ZIP $hash"
+          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Nueva interfaz de cristal con cuatro tonos, control de transparencia y portadas de mayor resolución. Reproducción en línea con YouTube Music y WebView2. Tres vistas para archivos locales. Binario sin firma digital. SHA256 del ZIP $hash"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets,url

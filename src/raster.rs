@@ -90,6 +90,12 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         && a.color == b.color
         && b.color == c.color
         && a.color.a() == 255;
+    let flat = a.uv == Pos2::ZERO
+        && b.uv == a.uv
+        && c.uv == a.uv
+        && a.color == b.color
+        && a.color == c.color;
+    let flat_color = a.color.to_array().map(u32::from);
     let white = a.color == Color32::WHITE && a.color == b.color && a.color == c.color;
     let intersect = |u: Pos2, v: Pos2, y: f32| u.x + (v.x - u.x) * (y - u.y) / (v.y - u.y);
     let pixel = |v: f32| (v - 0.5).ceil() as usize;
@@ -109,6 +115,12 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         let span = &mut target[y * width + x0..y * width + x1];
         if solid {
             span.fill(packed(a.color));
+            continue;
+        }
+        if flat {
+            for dest in span.iter_mut() {
+                *dest = blend(*dest, flat_color);
+            }
             continue;
         }
         for (x, dest) in span.iter_mut().enumerate() {

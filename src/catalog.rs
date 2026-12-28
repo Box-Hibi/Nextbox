@@ -236,6 +236,21 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<Vec<Song
     Ok(result)
 }
 fn cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
+    // Album tiles may be supplied as tiny list thumbnails.
+    if let Some((base, size)) = url.rsplit_once("=w") {
+        if size.starts_with("120-h120-")
+            || size.starts_with("60-h60-")
+            || size.starts_with("226-h226-")
+        {
+            let hi = format!("{base}=w384-h384-l90-rj");
+            if let Some(pic) = read_cover(a, &hi) {
+                return Some(pic);
+            }
+        }
+    }
+    read_cover(a, url)
+}
+fn read_cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
     let u = url::Url::parse(url).ok()?;
     if u.scheme() != "https"
         || !matches!(
@@ -259,12 +274,15 @@ fn cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
     limits.max_image_height = Some(2048);
     limits.max_alloc = Some(16 << 20);
     reader.limits(limits);
-    let img = reader
-        .decode()
-        .ok()?
-        .resize_to_fill(192, 192, image::imageops::FilterType::Triangle)
+    let source = reader.decode().ok()?;
+    let side = source.width().min(source.height()).clamp(1, 384);
+    let img = source
+        .resize_to_fill(side, side, image::imageops::FilterType::Triangle)
         .into_rgb8();
-    Some(ColorImage::from_rgb([192, 192], img.as_raw()))
+    Some(ColorImage::from_rgb(
+        [side as usize, side as usize],
+        img.as_raw(),
+    ))
 }
 enum Answer {
     Songs(Vec<Song>),

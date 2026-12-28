@@ -2,6 +2,7 @@
 mod catalog;
 mod engine;
 mod gallery;
+mod glass;
 mod library;
 mod media;
 #[cfg(test)]
@@ -44,7 +45,9 @@ struct App {
     added: usize,
     online: catalog::Online,
     cache: media::Cache,
+    thumbnails: media::Cache,
     gallery: gallery::Gallery,
+    scene: glass::Scene,
     art: Option<TextureHandle>,
     logo: TextureHandle,
     new_list: Option<String>,
@@ -106,8 +109,10 @@ impl App {
             loading: None,
             added: 0,
             online: catalog::Online::new(ctx),
-            cache: media::Cache::new(ctx),
+            cache: media::Cache::new(ctx, false),
+            thumbnails: media::Cache::new(ctx, true),
             gallery: Default::default(),
+            scene: Default::default(),
             art: None,
             logo,
             new_list: None,
@@ -219,6 +224,12 @@ impl App {
         }
     }
     fn toggle(&mut self) {
+        if self.page == Page::Online && self.now.id.is_none() {
+            if let Some(song) = self.online.songs.get(self.scene.focus) {
+                self.open_music(song.url());
+            }
+            return;
+        }
         if self.now.id.is_some() {
             self.engine.send(Command::Toggle)
         } else if self.visible.is_empty() {
@@ -263,6 +274,7 @@ impl App {
         }
         self.now = next;
         self.cache.drain(ctx);
+        self.thumbnails.drain(ctx);
         self.art = self
             .now
             .id
@@ -333,12 +345,19 @@ impl App {
             self.gallery.open = false;
         }
         if self.now.id.is_some()
+            && !self.scene.settings
+            && self.adding.is_none()
+            && self.new_list.is_none()
             && !ctx.wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(Key::F11))
         {
             self.gallery.open = !self.gallery.open;
         }
-        if !ctx.wants_keyboard_input() && self.adding.is_none() && self.new_list.is_none() {
+        if !self.scene.settings
+            && !ctx.wants_keyboard_input()
+            && self.adding.is_none()
+            && self.new_list.is_none()
+        {
             if ctx.input(|i| i.key_pressed(Key::Space)) {
                 self.toggle()
             }

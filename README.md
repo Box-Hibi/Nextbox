@@ -1,14 +1,20 @@
 # Nextbox para Windows
 
-Versión 0.2.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. Usa el icono del gato y el tema oscuro con acento lila de Nextbox para Android.
+Versión 0.3.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. El gato de Nextbox y sus tonos turquesa y azul noche identifican la interfaz.
 
 ## Probar la versión portable
 
 En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última prueba privada. Extrae el ZIP y abre **Nextbox.exe**. Esta compilación privada carece de firma digital.
 
+## Personaliza la interfaz
+
+Abre la paleta de **Descubre** o el botón de ajustes junto a **Juego**. Elige un tono de cristal (Menta, Azul, Cereza o Grafito) y ajusta la transparencia de los paneles. El efecto se aplica sobre los colores internos de la app. Si prefieres el diseño claro, activa **Reproductor en crema clásico**. La app conserva la elección al reiniciar.
+
+En el inicio, las flechas de **Para ti** cambian la fila de recomendaciones. **Ver todo** abre la cuadrícula completa. Mientras no haya una pista local seleccionada, los botones de la barra inferior en Descubre permiten cambiar la selección y abrir una canción en YouTube Music. Con una pista local activa, la barra muestra sus controles y su posición.
+
 ## Escuchar en línea
 
-Al abrir aparece **Descubre**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o **Buscar**. En **Top Ecuador** puedes explorar las listas del país. Pulsa el icono de radio junto a una pista para ver recomendaciones similares. No necesitas importar archivos para usar estas funciones.
+Al abrir aparece **Descubre**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o la lupa. En **Top Ecuador** puedes explorar las listas del país. Pulsa el icono de radio junto a una pista para ver recomendaciones similares. No necesitas importar archivos para usar estas funciones.
 
 Al seleccionar una portada se pausa el audio local y se abre el sitio oficial en la misma ventana mediante Microsoft Edge WebView2. Puede hacer falta pulsar reproducir en el sitio. El botón **Nextbox** cierra la página y vuelve al catálogo. Usa **Abrir en navegador** si el sitio requiere iniciar sesión o restringe la reproducción. Sin WebView2 se intenta abrir el navegador directamente.
 
@@ -30,7 +36,7 @@ Los datos se guardan localmente en `%LOCALAPPDATA%\Box-Hibi\Nextbox\data\library
 
 ## Consumo
 
-La ventana dibuja directamente en memoria con la CPU y responde a eventos. Funciona sin OpenGL. Windows puede usar la GPU para componer el escritorio. La frecuencia de dibujo se adapta a la vista. Solo se decodifica vídeo en la vista correspondiente y WebView2 se activa al abrir la página del proveedor. El motor cambia de pista en un hilo independiente. Se dibujan solo las filas visibles y la importación usa lotes limitados.
+La escena de cristal se guarda en memoria hasta que cambie la vista, el tamaño o el estilo. La biblioteca prepara miniaturas en segundo plano para las filas visibles. La ventana dibuja directamente en memoria con la CPU y responde a eventos. Funciona sin OpenGL. Windows puede usar la GPU para componer el escritorio. La frecuencia de dibujo se adapta a la vista. Solo se decodifica vídeo en la vista correspondiente y WebView2 se activa al abrir la página del proveedor. El motor cambia de pista en un hilo independiente. Se dibujan solo las filas visibles y la importación usa lotes limitados.
 
 La meta es mantenerse por debajo de 300 MB de RAM, con 400 MB como límite deseado, y alrededor del 2–3 % de GPU o menos. Son objetivos que requieren medición en el equipo de uso.
 
@@ -41,3 +47,5 @@ Con una instancia abierta ejecuta `./medir.ps1 -Segundos 60` en PowerShell desde
 Con Rust estable MSVC y las herramientas de compilación C++ de Visual Studio instaladas, ejecuta `cargo test --locked` y `cargo build --release --locked`. El ejecutable se crea en `target/release/nextbox.exe`. Las pruebas usan archivos temporales y un MP4 sintético con un segundo de color y silencio. Para comprobar los metadatos en vivo ejecuta `cargo test live_metadata -- --ignored --nocapture`. No necesitan altavoces.
 
 El repositorio de Android se mantiene por separado en [NyxBox](https://github.com/Box-Hibi/NyxBox). Iconos de interfaz de [Phosphor](https://phosphoricons.com/) mediante egui-phosphor.
+
+La distribución incluye la licencia de DM Sans en `OFL.txt`.

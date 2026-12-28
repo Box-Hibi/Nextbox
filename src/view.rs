@@ -1,62 +1,79 @@
 use super::*;
+use crate::glass::{bubble, Tone};
 use egui_phosphor::regular as ic;
 use std::sync::Arc;
-const BG: Color32 = Color32::from_rgb(14, 14, 18);
-const SIDE: Color32 = Color32::from_rgb(21, 21, 27);
-const TILE: Color32 = Color32::from_rgb(35, 35, 44);
-const WHITE: Color32 = Color32::from_rgb(248, 246, 255);
-const DIM: Color32 = Color32::from_rgb(171, 170, 185);
-const LILAC: Color32 = Color32::from_rgb(200, 173, 255);
-const MINT: Color32 = Color32::from_rgb(72, 221, 200);
-const SELECT: Color32 = Color32::from_rgb(50, 43, 66);
-const LINE: Color32 = Color32::from_rgb(47, 46, 55);
-
+const BG: Color32 = Color32::from_rgb(14, 17, 30);
+const SIDE: Color32 = Color32::from_rgba_premultiplied(15, 18, 31, 222);
+const TILE: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+const WHITE: Color32 = Color32::WHITE;
+const DIM: Color32 = Color32::from_rgba_premultiplied(190, 190, 190, 190);
+const AQUA: Color32 = Color32::from_rgb(71, 238, 212);
+const MINT: Color32 = Color32::from_rgb(43, 217, 194);
+const SELECT: Color32 = Color32::from_rgba_premultiplied(42, 42, 42, 42);
+const LINE: Color32 = Color32::from_rgba_premultiplied(44, 44, 44, 44);
 pub fn configure(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
-    let face = FontFamily::Name("heading".into());
-    let mut names = fonts.families[&FontFamily::Proportional].clone();
-    if let Some(data) = std::env::var_os("WINDIR")
-        .and_then(|p| std::fs::read(PathBuf::from(p).join("Fonts/seguisb.ttf")).ok())
-    {
-        fonts
-            .font_data
-            .insert("semibold".into(), Arc::new(FontData::from_owned(data)));
-        names.insert(0, "semibold".into());
-    }
-    fonts.families.insert(face, names);
-    for (name, win, fallback) in [
-        (
-            "display",
-            "georgiab.ttf",
-            "/usr/share/fonts/truetype/artifacts/bodoni-moda/BodoniModa_700Bold.ttf",
-        ),
-        (
-            "strong",
-            "segoeuib.ttf",
-            "/usr/share/fonts/truetype/artifacts/dm-sans/DMSans_700Bold.ttf",
-        ),
-    ] {
+    fonts.font_data.insert(
+        "regular".into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../assets/DMSans_400Regular.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "bold".into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../assets/DMSans_700Bold.ttf"
+        ))),
+    );
+    fonts
+        .families
+        .get_mut(&FontFamily::Proportional)
+        .unwrap()
+        .insert(0, "regular".into());
+    for family in ["heading", "strong", "display"] {
         let mut names = fonts.families[&FontFamily::Proportional].clone();
-        let path = std::env::var_os("WINDIR")
-            .map(|p| PathBuf::from(p).join("Fonts").join(win))
-            .unwrap_or_else(|| PathBuf::from(fallback));
-        if let Ok(data) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.into(), Arc::new(FontData::from_owned(data)));
-            names.insert(0, name.into());
+        names.insert(0, "bold".into());
+        if family == "display" {
+            let file = std::env::var_os("WINDIR")
+                .map(|p| PathBuf::from(p).join("Fonts/georgiab.ttf"))
+                .unwrap_or_else(|| {
+                    PathBuf::from(
+                        "/usr/share/fonts/truetype/artifacts/bodoni-moda/BodoniModa_700Bold.ttf",
+                    )
+                });
+            if let Ok(data) = std::fs::read(file) {
+                fonts
+                    .font_data
+                    .insert("serif".into(), Arc::new(FontData::from_owned(data)));
+                names.insert(0, "serif".into());
+            }
         }
-        fonts.families.insert(FontFamily::Name(name.into()), names);
+        fonts
+            .families
+            .insert(FontFamily::Name(family.into()), names);
     }
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    fonts.font_data.insert(
+        "filled".into(),
+        egui_phosphor::Variant::Fill.font_data().into(),
+    );
+    fonts
+        .families
+        .insert(FontFamily::Name("filled".into()), vec!["filled".into()]);
     ctx.set_fonts(fonts);
     let mut style = Style {
         visuals: Visuals::dark(),
         ..Default::default()
     };
-    style.visuals.window_fill = SIDE;
+    style.visuals.window_fill = Color32::from_rgba_premultiplied(17, 21, 35, 235);
+    style.visuals.window_stroke = Stroke::new(1., glass::white(96));
+    style.visuals.widgets.inactive.bg_fill = TILE;
+    style.visuals.widgets.inactive.weak_bg_fill = TILE;
+    style.visuals.widgets.noninteractive.fg_stroke.color = WHITE;
+    style.visuals.widgets.inactive.fg_stroke.color = WHITE;
+    style.visuals.extreme_bg_color = Color32::from_black_alpha(56);
     style.visuals.selection.bg_fill = SELECT;
-    style.visuals.selection.stroke = Stroke::new(1_f32, LILAC);
+    style.visuals.selection.stroke = Stroke::new(1_f32, AQUA);
     style.visuals.override_text_color = Some(WHITE);
     style.animation_time = 0.;
     ctx.set_style(style);
@@ -79,7 +96,11 @@ fn text(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
 fn title(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32, width: f32) {
     let mut job = epaint::text::LayoutJob::simple_singleline(
         s.to_owned(),
-        FontId::new(size, FontFamily::Name("heading".into())),
+        if size <= 13.5 {
+            FontId::proportional(size)
+        } else {
+            FontId::new(size, FontFamily::Name("heading".into()))
+        },
         c,
     );
     job.wrap.max_width = width.max(1.);
@@ -102,26 +123,48 @@ fn hit(ui: &mut Ui, r: Rect, s: Sense) -> Response {
 fn button(ui: &mut Ui, r: Rect, icon: &str, desc: &str, c: Color32) -> bool {
     let res = hit(ui, r, Sense::click());
     if res.hovered() {
-        block(ui, r, 20, Color32::from_white_alpha(20));
+        block(ui, r, 20, glass::white(20));
     }
-    center(ui, r.center(), icon, 21., c);
+    if [ic::SKIP_FORWARD, ic::SKIP_BACK, ic::PLAY, ic::PAUSE].contains(&icon) {
+        glyph(
+            ui,
+            r.center(),
+            icon,
+            if res.is_pointer_button_down_on() {
+                16.
+            } else {
+                20.
+            },
+            c,
+        );
+    } else {
+        center(
+            ui,
+            r.center(),
+            icon,
+            if res.is_pointer_button_down_on() {
+                18.
+            } else {
+                21.
+            },
+            c,
+        );
+    }
     res.on_hover_text(desc).clicked()
 }
 fn pill(ui: &mut Ui, r: Rect, icon: &str, s: &str, primary: bool) -> bool {
     let res = hit(ui, r, Sense::click());
     let c = if primary { BG } else { WHITE };
-    block(
-        ui,
-        r,
-        24,
-        match (primary, res.hovered()) {
-            (true, true) => WHITE,
-            (true, false) => LILAC,
-            (false, true) => SELECT,
-            _ => TILE,
-        },
-    );
-    center(ui, r.left_center() + vec2(22., 0.), icon, 18., c);
+    if primary {
+        mint_button(ui, r, res.hovered());
+    } else {
+        bubble(ui, r, res.hovered());
+    }
+    if primary {
+        glyph(ui, r.left_center() + vec2(22., 0.), icon, 18., c);
+    } else {
+        center(ui, r.left_center() + vec2(22., 0.), icon, 18., c);
+    }
     title(ui, r.left() + 39., r.center().y, s, 14., c, r.width() - 44.);
     res.clicked()
 }
@@ -144,10 +187,10 @@ fn slider(ui: &mut Ui, r: Rect, value: f32) -> Option<f32> {
         ui,
         rect(r.left(), y - 2., r.width(), 4.),
         2,
-        Color32::from_gray(69),
+        glass::white(65),
     );
     if v > 0. {
-        block(ui, rect(r.left(), y - 2., r.width() * v, 4.), 2, LILAC);
+        block(ui, rect(r.left(), y - 2., r.width() * v, 4.), 2, WHITE);
     }
     if response.hovered() || active {
         ui.painter()
@@ -160,41 +203,6 @@ fn slider(ui: &mut Ui, r: Rect, value: f32) -> Option<f32> {
             .unwrap_or(v)
     })
 }
-fn vinyl(ui: &Ui, r: Rect) {
-    let p = ui.painter_at(r.shrink(1.));
-    let c = pos2(r.right() - 148., r.center().y + 26.);
-    for (rad, col) in [
-        (172., 0x352b50),
-        (151., 0x493968),
-        (132., 0x8062b3),
-        (125., 0x14121e),
-    ] {
-        p.circle_filled(
-            c,
-            rad,
-            Color32::from_rgb((col >> 16) as u8, (col >> 8) as u8, col as u8),
-        );
-    }
-    for i in 0..16 {
-        p.circle_stroke(
-            c,
-            56. + i as f32 * 4.,
-            Stroke::new(1_f32, Color32::from_rgb(53, 47, 70)),
-        );
-    }
-    p.circle_filled(c, 49., LILAC);
-    p.circle_filled(c, 9., BG);
-    for i in 0..42 {
-        let x = c.x - 222. + i as f32 * 8.;
-        let h = 6. + (i as f32 * 0.23).sin().abs() * ((i as f32 * 1.62).sin().abs() * 26. + 11.);
-        let y = c.y - 68.;
-        p.rect_filled(
-            rect(x, y - h, 4., h * 2.),
-            2,
-            if i % 7 == 0 { WHITE } else { MINT },
-        );
-    }
-}
 impl App {
     pub fn window(&mut self, ctx: &Context) {
         CentralPanel::default()
@@ -202,7 +210,15 @@ impl App {
             .show(ctx, |ui| {
                 let r = ui.max_rect();
                 let w = r.width();
-                let y = r.height() - 96.;
+                let y = r.height() - 108.;
+                let layout = if self.page != Page::Online {
+                    1
+                } else if self.scene.all || self.online.feed != catalog::Feed::Home {
+                    2
+                } else {
+                    0
+                };
+                self.scene.paint(ui, &self.db, layout);
                 self.sidebar(ui, y);
                 if self.page == Page::Online {
                     self.discover(ui, w, y)
@@ -232,16 +248,17 @@ impl App {
                 };
                 if let Some(s) = notice {
                     let box_rect = rect(w / 2. - 235., y - 54., 470., 42.);
-                    block(ui, box_rect, 12, SELECT);
+                    block(ui, box_rect, 20, SIDE);
                     center(ui, box_rect.center(), &s, 14., WHITE);
                 }
             });
         self.dialog(ctx);
+        self.options(ctx);
     }
     fn sidebar(&mut self, ui: &mut Ui, bottom: f32) {
-        block(ui, rect(0., 0., 204., bottom), 0, SIDE);
-        Image::new(&self.logo).paint_at(ui, rect(20., 22., 38., 38.));
-        title(ui, 66., 41., "Nextbox", 23., WHITE, 125.);
+        Image::new(&self.logo).paint_at(ui, rect(38., 35., 33., 33.));
+        title(ui, 79., 51., "Nextbox", 23., WHITE, 121.);
+        let rhythm = ((bottom - 254.) / 5.).clamp(35., 48.);
         for (i, (page, icon, label)) in [
             (Page::Online, ic::COMPASS, "Descubre"),
             (Page::Library, ic::MUSIC_NOTES, "Mi música"),
@@ -252,40 +269,52 @@ impl App {
         .iter()
         .enumerate()
         {
-            let r = rect(12., 70. + i as f32 * 39., 180., 37.);
+            let r = rect(27., 87. + i as f32 * rhythm, 176., rhythm - 4.);
             let res = hit(ui, r, Sense::click());
             let active = self.page == *page;
-            let col = if active { LILAC } else { DIM };
+            let col = if active { AQUA } else { DIM };
             if active || res.hovered() {
-                block(ui, r, 10, if active { SELECT } else { TILE });
+                bubble(ui, r, active);
             }
-            center(ui, r.left_center() + vec2(22., 0.), icon, 20., col);
+            if active {
+                glyph(ui, r.left_center() + vec2(22., 0.), icon, 22., col);
+            } else {
+                center(ui, r.left_center() + vec2(22., 0.), icon, 21., col);
+            }
             title(
                 ui,
-                54.,
+                70.,
                 r.center().y,
                 label,
                 15.,
                 if res.hovered() { WHITE } else { col },
-                136.,
+                129.,
             );
             if res.clicked() {
-                self.go(*page)
+                self.go(*page);
+                if *page == Page::Online {
+                    self.home();
+                }
             }
         }
-        block(ui, rect(21., 275., 162., 1.), 0, LINE);
-        text(ui, 24., 305., "PLAYLISTS", 12., DIM);
+        let sep = 96. + rhythm * 5.;
+        block(ui, rect(40., sep, 150., 1.), 0, LINE);
+        title(ui, 42., sep + 27., "PLAYLISTS", 11., DIM, 112.);
         if button(
             ui,
-            rect(152., 288., 34., 34.),
+            rect(161., sep + 10., 34., 34.),
             ic::PLUS,
             "Nueva playlist",
-            LILAC,
+            AQUA,
         ) {
             self.new_list = Some(String::new());
         }
-        let mut list =
-            ui.new_child(UiBuilder::new().max_rect(rect(12., 329., 180., bottom - 395.)));
+        let mut list = ui.new_child(UiBuilder::new().max_rect(rect(
+            29.,
+            sep + 48.,
+            170.,
+            (bottom - sep - 124.).max(36.),
+        )));
         ScrollArea::vertical()
             .drag_to_scroll(false)
             .id_salt("playlists")
@@ -293,7 +322,7 @@ impl App {
                 if self.db.lists.is_empty()
                     && pill(
                         ui,
-                        rect(16., 332., 168., 36.),
+                        rect(35., sep + 48., 160., 35.),
                         ic::PLUS,
                         "Crear playlist",
                         false,
@@ -302,12 +331,12 @@ impl App {
                     self.new_list = Some(String::new());
                 }
                 for i in 0..self.db.lists.len() {
-                    let (r, res) = ui.allocate_exact_size(vec2(172., 34.), Sense::click());
+                    let (r, res) = ui.allocate_exact_size(vec2(163., 33.), Sense::click());
                     let selected = self.page == Page::List(i);
                     if selected || res.hovered() {
                         block(ui, r, 9, TILE)
                     }
-                    let c = if selected { LILAC } else { DIM };
+                    let c = if selected { AQUA } else { DIM };
                     center(ui, r.left_center() + vec2(21., 0.), ic::PLAYLIST, 18., c);
                     title(
                         ui,
@@ -323,7 +352,7 @@ impl App {
                     }
                 }
             });
-        let r = rect(14., bottom - 56., 176., 39.);
+        let r = rect(26., bottom - 65., 137., 38.);
         let res = hit(ui, r, Sense::click());
         if self.db.game || res.hovered() {
             block(ui, r, 10, TILE);
@@ -336,18 +365,27 @@ impl App {
             22.,
             c,
         );
-        text(ui, 54., r.center().y, "Modo juego", 14., c);
+        text(ui, 64., r.center().y, "Juego", 14., c);
         block(
             ui,
-            rect(148., r.center().y - 8., 30., 16.),
+            rect(118., r.center().y - 8., 30., 16.),
             9,
             if self.db.game { MINT } else { LINE },
         );
         ui.painter().circle_filled(
-            pos2(if self.db.game { 170. } else { 156. }, r.center().y),
+            pos2(if self.db.game { 140. } else { 126. }, r.center().y),
             6.,
             WHITE,
         );
+        if button(
+            ui,
+            rect(163., bottom - 65., 38., 38.),
+            ic::SLIDERS_HORIZONTAL,
+            "Apariencia",
+            WHITE,
+        ) {
+            self.scene.settings = true;
+        }
         if res
             .on_hover_text("Usar el volumen guardado para jugar")
             .clicked()
@@ -361,7 +399,7 @@ impl App {
         let end = w - 30.;
         let width = end - x;
         let search = rect(x, 22., (width - 300.).min(454.), 40.);
-        block(ui, search, 20, TILE);
+
         center(
             ui,
             search.left_center() + vec2(22., 0.),
@@ -412,10 +450,13 @@ impl App {
         }
         if self.db.tracks.is_empty() && self.page == Page::Library {
             let hero = rect(x, 94., width, (bottom - 166.).min(352.));
-            block(ui, hero, 22, Color32::from_rgb(33, 28, 49));
-            vinyl(ui, hero);
+            let size = (hero.height() - 12.).min(width * 0.44);
+            self.scene.vinyl(
+                ui,
+                Rect::from_center_size(pos2(end - size * 0.58, hero.center().y), vec2(size, size)),
+            );
             let y = hero.center().y;
-            text(ui, x + 30., y - 87., "NEXTBOX   /   WINDOWS", 12., MINT);
+            text(ui, x + 30., y - 87., "BIBLIOTECA LOCAL", 12., MINT);
             title(ui, x + 30., y - 42., "Tu música", 35., WHITE, 270.);
             text(
                 ui,
@@ -460,12 +501,12 @@ impl App {
             Page::History => "Recientes",
             Page::List(i) => &self.db.lists[i].name,
         };
-        title(ui, x, 120., label, 31., WHITE, width - 255.);
+        title(ui, x + 10., 114., label, 39., WHITE, width - 255.);
         let count = self.visible.len();
         text(
             ui,
-            x,
-            155.,
+            x + 12.,
+            151.,
             &if count == 1 {
                 "1 canción".to_owned()
             } else {
@@ -507,9 +548,11 @@ impl App {
             center(ui, pos2(x + width / 2., bottom / 2. + 60.), s, 16., DIM);
             return;
         }
-        let album_x = x + width * 0.52;
+        let x = x + 12.;
+        let width = width - 12.;
+        let album_x = x + width * 0.54;
         text(ui, x + 6., 200., "#", 12., DIM);
-        text(ui, x + 48., 200., "CANCIÓN", 12., DIM);
+        text(ui, x + 88., 200., "CANCIÓN", 12., DIM);
         text(ui, album_x, 200., "ÁLBUM", 12., DIM);
         center(ui, pos2(end - 118., 200.), ic::CLOCK, 17., DIM);
         block(ui, rect(x, 219., width, 1.), 0, LINE);
@@ -523,6 +566,11 @@ impl App {
             .id_salt(("songs", self.page, &self.query))
             .auto_shrink([false, false])
             .show_rows(&mut list, 58., count, |ui, range| {
+                let ids = &self.visible[range.clone()];
+                if self.thumbnails.planned != ids {
+                    self.thumbnails.plan(&self.db, ids);
+                }
+
                 for i in range {
                     let id = self.visible[i];
                     let track = &self.db.tracks[id];
@@ -532,9 +580,22 @@ impl App {
                     ui.push_id(("track", i, id), |ui| {
                         let click = hit(ui, rect(x, r.top(), width - 86., 58.), Sense::click());
                         if active || click.hovered() {
-                            block(ui, r, 10, if active { SELECT } else { SIDE });
+                            block(ui, r, 10, if active { SELECT } else { TILE });
                         }
-                        let c = if active { LILAC } else { WHITE };
+                        let c = if active { AQUA } else { WHITE };
+                        let cover = rect(x + 38., y - 20., 40., 40.);
+                        if let Some(tex) = self
+                            .cache
+                            .items
+                            .get(&id)
+                            .or_else(|| self.thumbnails.items.get(&id))
+                            .and_then(|a| a.texture.as_ref())
+                        {
+                            Image::new(tex).corner_radius(8).paint_at(ui, cover);
+                        } else {
+                            block(ui, cover, 8, TILE);
+                            center(ui, cover.center(), ic::MUSIC_NOTE, 21., DIM);
+                        }
                         if click.hovered() || active {
                             center(
                                 ui,
@@ -552,21 +613,21 @@ impl App {
                         }
                         title(
                             ui,
-                            x + 48.,
+                            x + 88.,
                             y - 10.,
                             &track.title,
                             15.,
                             c,
-                            album_x - x - 65.,
+                            album_x - x - 98.,
                         );
                         title(
                             ui,
-                            x + 48.,
+                            x + 88.,
                             y + 10.,
                             &track.artist,
                             13.,
                             DIM,
-                            album_x - x - 65.,
+                            album_x - x - 98.,
                         );
                         title(
                             ui,
@@ -598,10 +659,14 @@ impl App {
                         if button(
                             ui,
                             rect(end - 85., y - 18., 36., 36.),
-                            ic::HEART,
+                            if self.db.likes.contains(&id) {
+                                "♥"
+                            } else {
+                                ic::HEART
+                            },
                             "Favoritas",
                             if self.db.likes.contains(&id) {
-                                LILAC
+                                AQUA
                             } else {
                                 DIM
                             },
@@ -631,9 +696,11 @@ impl App {
         }
     }
     fn transport(&mut self, ui: &mut Ui, w: f32, y: f32) {
-        block(ui, rect(0., y, w, 96.), 0, SIDE);
-        block(ui, rect(0., y, w, 1.), 0, LINE);
-        let cover = rect(20., y + 18., 60., 60.);
+        if self.now.id.is_none() && self.page == Page::Online && !self.online.songs.is_empty() {
+            self.online_bar(ui, w, y);
+            return;
+        }
+        let cover = rect(34., y + 18., 58., 58.);
         if self.now.id.is_some()
             && hit(ui, rect(16., y + 10., 225., 76.), Sense::click())
                 .on_hover_text("Abrir reproductor · F11")
@@ -645,7 +712,7 @@ impl App {
             Image::new(img).corner_radius(10).paint_at(ui, cover);
         } else {
             block(ui, cover, 10, SELECT);
-            center(ui, cover.center(), ic::VINYL_RECORD, 34., LILAC);
+            center(ui, cover.center(), ic::VINYL_RECORD, 34., AQUA);
         }
         let mid = w / 2.;
         let len = (w - 528.).min(560.);
@@ -654,21 +721,21 @@ impl App {
         let song = self.now.id.map(|id| &self.db.tracks[id]);
         title(
             ui,
-            93.,
+            104.,
             y + 38.,
             song.map_or("Nextbox", |t| t.title.as_str()),
             15.,
             WHITE,
-            left - 110.,
+            left - 108.,
         );
         title(
             ui,
-            93.,
+            104.,
             y + 59.,
             song.map_or("Sin reproducción", |t| t.artist.as_str()),
             13.,
             DIM,
-            left - 110.,
+            left - 108.,
         );
         if button(
             ui,
@@ -688,7 +755,7 @@ impl App {
         ) {
             self.engine.send(Command::Prev)
         }
-        ui.painter().circle_filled(pos2(mid, y + 35.), 22., LILAC);
+        mint_button(ui, rect(mid - 22., y + 13., 44., 44.), false);
         if button(
             ui,
             rect(mid - 21., y + 14., 42., 42.),
@@ -727,7 +794,7 @@ impl App {
             if self.repeat == Repeat::Off {
                 DIM
             } else {
-                LILAC
+                AQUA
             },
         ) {
             self.repeat = self.repeat.next();
@@ -768,7 +835,7 @@ impl App {
             rect(w - 237., y + 30., 36., 36.),
             ic::QUEUE,
             "A continuación",
-            if self.page == Page::Queue { LILAC } else { DIM },
+            if self.page == Page::Queue { AQUA } else { DIM },
         ) {
             self.go(Page::Queue)
         }
@@ -787,14 +854,14 @@ impl App {
             self.adjust()
         }
         let volume = if self.muted { 0. } else { self.db.volume() };
-        if let Some(v) = slider(ui, rect(w - 148., y + 37., 84., 22.), volume) {
+        if let Some(v) = slider(ui, rect(w - 155., y + 37., 84., 22.), volume) {
             self.muted = false;
             self.db.volumes[self.db.game as usize] = v;
             self.adjust();
         }
         center(
             ui,
-            pos2(w - 35., y + 48.),
+            pos2(w - 50., y + 48.),
             &format!("{:.0}%", volume * 100.),
             13.,
             if self.db.game { MINT } else { DIM },
@@ -809,7 +876,7 @@ impl App {
             .frame(
                 Frame::window(&ctx.style())
                     .inner_margin(22)
-                    .corner_radius(18),
+                    .corner_radius(26),
             )
             .show(ctx, |ui| {
                 ui.set_width(314.);
@@ -835,7 +902,7 @@ impl App {
                             self.changed();
                             close = true;
                         } else {
-                            ui.colored_label(LILAC, "Elige un nombre nuevo.");
+                            ui.colored_label(AQUA, "Elige un nombre nuevo.");
                         }
                     }
                 } else if let Some(id) = self.adding {
@@ -875,7 +942,7 @@ impl App {
 }
 
 impl App {
-    fn open_music(&mut self, url: String) {
+    pub fn open_music(&mut self, url: String) {
         if self.now.playing {
             self.engine.send(Command::Toggle);
         }
@@ -909,198 +976,599 @@ impl App {
                 }
             });
     }
+    fn options(&mut self, ctx: &Context) {
+        if !self.scene.settings {
+            return;
+        }
+        let mut close = false;
+        let mut changed = false;
+        let res = Modal::new("style".into())
+            .frame(
+                Frame::window(&ctx.style())
+                    .inner_margin(25)
+                    .corner_radius(26),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(336.);
+                ui.spacing_mut().item_spacing.y = 14.;
+                ui.horizontal(|ui| {
+                    ui.heading("Apariencia");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Listo").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.label("Color del cristal");
+                ui.horizontal(|ui| {
+                    for (tone, name, color) in [
+                        (Tone::Mint, "Menta", MINT),
+                        (Tone::Lagoon, "Azul", Color32::from_rgb(100, 159, 255)),
+                        (Tone::Cherry, "Cereza", Color32::from_rgb(244, 85, 125)),
+                        (Tone::Graphite, "Grafito", Color32::from_gray(148)),
+                    ] {
+                        let (r, res) = ui.allocate_exact_size(vec2(76., 76.), Sense::click());
+                        let p = r.center() - vec2(0., 11.);
+                        ui.painter().circle_filled(p, 19., color);
+                        if self.db.tone == tone {
+                            ui.painter().circle_stroke(p, 23., Stroke::new(1.5, WHITE));
+                            glyph(ui, p, ic::CHECK, 18., BG);
+                        }
+                        center(ui, p + vec2(0., 41.), name, 13., WHITE);
+                        if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            self.db.tone = tone;
+                            changed = true;
+                        }
+                    }
+                });
+                let mut amount = 100 - self.db.density.min(100);
+                ui.label(format!("Transparencia   {amount} %"));
+                ui.spacing_mut().slider_width = 328.;
+                if ui
+                    .add(Slider::new(&mut amount, 0..=100).show_value(false))
+                    .changed()
+                {
+                    self.db.density = 100 - amount;
+                    changed = true;
+                }
+                changed |= ui
+                    .checkbox(&mut self.db.classic, "Reproductor en crema clásico")
+                    .changed();
+            });
+        if close || res.should_close() {
+            self.scene.settings = false;
+        }
+        if changed {
+            self.changed();
+            ctx.request_repaint();
+        }
+    }
+    fn feed(&mut self, f: catalog::Feed) {
+        self.scene.focus = 0;
+        self.scene.shelf = 0;
+        self.scene.all = false;
+        self.scene.focus_at = 0.;
+        self.online.request(f);
+    }
+    fn home(&mut self) {
+        self.online.input.clear();
+        self.scene.all = false;
+        if self.online.feed != catalog::Feed::Home {
+            self.feed(catalog::Feed::Home)
+        }
+    }
+    fn select_feature(&mut self, ctx: &Context, step: isize) {
+        let len = self.online.songs.len();
+        if len == 0 {
+            return;
+        }
+        self.scene.focus = (self.scene.focus as isize + step).rem_euclid(len as isize) as usize;
+        self.scene.focus_at = ctx.input(|i| i.time);
+        ctx.request_repaint();
+    }
+    fn online_bar(&mut self, ui: &mut Ui, w: f32, y: f32) {
+        let Some(song) = self.online.songs.get(self.scene.focus).cloned() else {
+            return;
+        };
+        let art = rect(34., y + 18., 58., 58.);
+        picture(ui, art, self.online.pics.get(&song.id), 18);
+        let mid = w * 0.5;
+        title(ui, 106., y + 36., &song.name, 16., WHITE, mid - 230.);
+        text(ui, 106., y + 59., "YouTube Music", 13., DIM);
+        if hit(ui, rect(34., y + 11., mid - 154., 74.), Sense::click())
+            .on_hover_text("Abrir en YouTube Music")
+            .clicked()
+        {
+            self.open_music(song.url());
+        }
+        let cy = y + 47.;
+        for (d, icon, tip) in [
+            (-1, ic::SKIP_BACK, "Portada anterior"),
+            (1, ic::SKIP_FORWARD, "Portada siguiente"),
+        ] {
+            if button(
+                ui,
+                rect(mid + 66. * d as f32 - 21., cy - 21., 42., 42.),
+                icon,
+                tip,
+                WHITE,
+            ) {
+                self.select_feature(ui.ctx(), d);
+            }
+        }
+        let play = rect(mid - 26., cy - 26., 52., 52.);
+        let res = hit(ui, play, Sense::click());
+        mint_button(ui, play, res.hovered());
+        glyph(ui, play.center() + vec2(1., 0.), ic::PLAY, 23., BG);
+        if res.on_hover_text("Escuchar en YouTube Music").clicked() {
+            self.open_music(song.url());
+        }
+        if pill(
+            ui,
+            rect(w - 231., cy - 20., 137., 40.),
+            ic::RADIO,
+            "Crear radio",
+            false,
+        ) {
+            self.feed(catalog::Feed::Radio(song.id, song.name));
+        }
+        if button(
+            ui,
+            rect(w - 80., cy - 20., 40., 40.),
+            ic::ARROW_SQUARE_OUT,
+            "Ver en YouTube Music",
+            WHITE,
+        ) {
+            self.open_music(self.online.feed.url());
+        }
+    }
     fn discover(&mut self, ui: &mut Ui, w: f32, bottom: f32) {
         use catalog::Feed;
         if !self.online.started {
-            self.online.request(Feed::Home)
+            self.feed(Feed::Home)
         }
-        let x = 232.;
-        let span = w - x - 24.;
-        let search = rect(x, 22., span - 148., 44.);
-        block(ui, search, 22, TILE);
+        let x = 244.;
+        let span = w - x - 30.;
+        let search = rect(x, 22., (w - 248. - 318.).min(478.), 44.);
         center(
             ui,
-            search.left_center() + vec2(23., 0.),
+            search.left_center() + vec2(25., 0.),
             ic::MAGNIFYING_GLASS,
-            22.,
-            DIM,
+            21.,
+            WHITE,
         );
         let input = ui.put(
-            search.shrink2(vec2(43., 9.)),
+            search.shrink2(vec2(46., 10.)),
             TextEdit::singleline(&mut self.online.input)
+                .id_salt("music-search")
                 .char_limit(140)
-                .hint_text("Buscar canciones o artistas en línea")
                 .font(FontId::proportional(16.))
+                .hint_text("Buscar canciones o artistas")
                 .frame(false),
         );
         if !self.online.input.is_empty()
             && button(
                 ui,
-                rect(search.right() - 37., 26., 34., 34.),
+                rect(search.right() - 41., 26., 35., 35.),
                 ic::X,
                 "Limpiar",
-                DIM,
+                WHITE,
             )
         {
-            self.online.input.clear();
-            self.online.request(Feed::Home)
+            self.home();
         }
-        if pill(
-            ui,
-            rect(w - 158., 23., 132., 42.),
-            ic::MAGNIFYING_GLASS,
-            "Buscar",
-            true,
-        ) || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+        if button(ui, rect(x + 5., 24., 39., 39.), "", "Buscar", WHITE)
+            || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
         {
-            let q = self.online.input.trim().to_string();
-            self.online.request(if q.is_empty() {
-                Feed::Home
+            let q = self.online.input.trim().to_owned();
+            if q.is_empty() {
+                input.request_focus();
             } else {
-                Feed::Search(q)
-            })
-        }
-        title(
-            ui,
-            x,
-            116.,
-            &self.online.feed.title(),
-            30.,
-            WHITE,
-            span - 315.,
-        );
-        if pill(
-            ui,
-            rect(w - 332., 96., 145., 39.),
-            ic::COMPASS,
-            "Descubre",
-            self.online.feed == Feed::Home,
-        ) {
-            self.online.input.clear();
-            self.online.request(Feed::Home)
+                self.feed(Feed::Search(q))
+            }
         }
         if pill(
             ui,
-            rect(w - 178., 96., 154., 39.),
-            ic::GLOBE,
+            rect(w - 284., 23., 151., 42.),
+            ic::CHART_BAR,
             "Top Ecuador",
             self.online.feed == Feed::Charts,
         ) {
             self.online.input.clear();
-            self.online.request(Feed::Charts)
+            self.feed(Feed::Charts)
         }
-        let label = if self.online.failed {
-            "Sin resultados. Reintenta o abre el catálogo."
-        } else if self.online.loading {
-            "Buscando música…"
-        } else {
-            "YouTube Music   ·   Pulsa la radio para ver canciones similares"
-        };
-        text(ui, x, 161., label, 14., DIM);
-        if button(
-            ui,
-            rect(w - 101., 144., 34., 34.),
-            ic::ARROW_SQUARE_OUT,
-            "Ver en YouTube Music",
-            DIM,
-        ) {
-            self.open_music(self.online.feed.url())
+        if circle(ui, pos2(w - 99., 44.), ic::ARROW_CLOCKWISE, "Actualizar") {
+            self.feed(self.online.feed.clone())
         }
-        if button(
-            ui,
-            rect(w - 61., 144., 34., 34.),
-            ic::ARROW_CLOCKWISE,
-            "Actualizar",
-            LILAC,
-        ) {
-            self.online.request(self.online.feed.clone())
+        if circle(ui, pos2(w - 46., 44.), ic::PALETTE, "Apariencia") {
+            self.scene.settings = true
         }
-        if self.online.songs.is_empty() && self.online.failed {
-            if pill(
-                ui,
-                rect(x, 213., 228., 45.),
-                ic::PLAY,
-                "Abrir YouTube Music",
-                true,
-            ) {
-                self.open_music(self.online.feed.url())
+        if self.online.songs.is_empty() {
+            if self.online.failed {
+                let cy = bottom * 0.5;
+                title(ui, x, cy - 42., "No hay resultados", 32., WHITE, span);
+                text(
+                    ui,
+                    x,
+                    cy,
+                    "Prueba otra búsqueda o revisa tu conexión.",
+                    16.,
+                    DIM,
+                );
+                if pill(
+                    ui,
+                    rect(x, cy + 36., 131., 43.),
+                    ic::ARROW_CLOCKWISE,
+                    "Reintentar",
+                    true,
+                ) {
+                    self.feed(self.online.feed.clone())
+                }
+                if pill(
+                    ui,
+                    rect(x + 143., cy + 36., 212., 43.),
+                    ic::ARROW_SQUARE_OUT,
+                    "Abrir YouTube Music",
+                    false,
+                ) {
+                    self.open_music(self.online.feed.url())
+                }
+            } else {
+                let cy = bottom * 0.46;
+                title(ui, x, cy - 16., "Buscando música…", 30., WHITE, span);
+                for i in 0..4 {
+                    block(
+                        ui,
+                        rect(
+                            x + i as f32 * (span + 14.) / 4.,
+                            cy + 50.,
+                            (span - 42.) / 4.,
+                            (bottom - cy - 80.).min(span / 4.),
+                        ),
+                        19,
+                        TILE,
+                    );
+                }
             }
             return;
         }
-        let cols = ((span / 170.) as usize).clamp(3, 7);
-        let cell = (span - 12.) / cols as f32;
-        let side = cell - 16.;
-        let mut grid = ui.new_child(UiBuilder::new().max_rect(rect(x, 192., span, bottom - 198.)));
-        let count = if self.online.songs.is_empty() {
-            cols * 2
-        } else {
-            self.online.songs.len()
-        };
-        let mut selected = None;
-        let mut radio = None;
-        ScrollArea::vertical()
-            .drag_to_scroll(false)
-            .id_salt(("online", self.online.feed.title()))
-            .show_rows(&mut grid, side + 84., count.div_ceil(cols), |ui, range| {
-                for row in range {
-                    let (r, _) =
-                        ui.allocate_exact_size(vec2(span - 14., side + 84.), Sense::hover());
-                    for col in 0..cols {
-                        let idx = row * cols + col;
-                        if idx >= count {
-                            break;
-                        }
-                        let pos = r.min + vec2(col as f32 * cell, 0.);
-                        let art = Rect::from_min_size(pos, vec2(side, side));
-                        let y = art.bottom();
-                        block(ui, art, 14, TILE);
-                        let Some(track) = self.online.songs.get(idx) else {
-                            block(ui, rect(pos.x, y + 14., side * 0.76, 11.), 5, TILE);
-                            block(ui, rect(pos.x, y + 35., side * 0.46, 9.), 4, TILE);
-                            continue;
-                        };
-                        let res = ui
-                            .interact(
-                                art,
-                                ui.make_persistent_id(("cover", &track.id)),
-                                Sense::click(),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand);
-                        if let Some(img) = self.online.pics.get(&track.id) {
-                            Image::new(img).corner_radius(14).paint_at(ui, art);
-                        } else {
-                            center(ui, art.center(), ic::MUSIC_NOTES, 36., LILAC);
-                        }
-                        if res.hovered() {
-                            block(ui, art, 14, Color32::from_black_alpha(85));
-                            ui.painter().circle_filled(art.center(), 24., WHITE);
-                            center(ui, art.center(), ic::PLAY, 22., BG);
-                        }
-                        if res
-                            .on_hover_text(format!("{} · Escuchar en YouTube Music", track.name))
-                            .clicked()
-                        {
-                            selected = Some(track.url())
-                        }
-                        title(ui, pos.x, y + 21., &track.name, 16., WHITE, side - 34.);
-                        title(ui, pos.x, y + 44., &track.artist, 13., DIM, side - 32.);
-                        if button(
-                            ui,
-                            rect(art.right() - 33., y + 9., 35., 37.),
-                            ic::RADIO,
-                            "Recomendar canciones similares",
-                            LILAC,
-                        ) {
-                            radio = Some(Feed::Radio(track.id.clone(), track.name.clone()));
-                        }
-                    }
+        self.scene.focus = self.scene.focus.min(self.online.songs.len() - 1);
+        let home = self.online.feed == Feed::Home && !self.scene.all;
+        if home {
+            let height = bottom - 80.;
+            let side = (height * 0.30).min(218.);
+            let cols = (((span + 18.) / (side + 18.)).ceil() as usize).clamp(4, 9);
+            let gap = if cols > 6 { 14. } else { 18. };
+            let size = ((span + gap) / cols as f32 - gap).min(side);
+            let row = bottom - size - 78.;
+            self.feature(ui, x, span, rect(x, 82., span, row - 152.));
+            let y = row - 34.;
+            title(ui, x, y, "Para ti", 26., WHITE, span - 245.);
+            if pill(
+                ui,
+                rect(w - 247., y - 18., 117., 36.),
+                ic::SQUARES_FOUR,
+                "Ver todo",
+                false,
+            ) {
+                self.scene.all = true;
+            }
+            let count = self.online.songs.len().saturating_sub(1);
+            let last = count.saturating_sub(cols);
+            if button(
+                ui,
+                rect(w - 111., y - 18., 36., 36.),
+                ic::CARET_LEFT,
+                "Atrás",
+                WHITE,
+            ) {
+                self.scene.shelf = self.scene.shelf.checked_sub(cols).unwrap_or(last);
+            }
+            if button(
+                ui,
+                rect(w - 65., y - 18., 36., 36.),
+                ic::CARET_RIGHT,
+                "Más música",
+                WHITE,
+            ) {
+                self.scene.shelf = if self.scene.shelf >= last {
+                    0
+                } else {
+                    (self.scene.shelf + cols).min(last)
+                };
+            }
+            self.scene.shelf = self.scene.shelf.min(last);
+            for i in 0..cols.min(count) {
+                let mut idx = self.scene.shelf + i;
+                if idx >= self.scene.focus {
+                    idx += 1;
                 }
-            });
-        if let Some(feed) = radio {
-            self.online.request(feed)
-        }
-        if let Some(url) = selected {
-            self.open_music(url)
+                let r = rect(
+                    x + i as f32 * ((span - size) / (cols - 1) as f32),
+                    row,
+                    size,
+                    size,
+                );
+                if let Some(action) = self.tile(ui, idx, r) {
+                    self.tile_action(idx, action);
+                    break;
+                }
+            }
+        } else {
+            if circle(ui, pos2(x + 21., 114.), ic::ARROW_LEFT, "Volver a Descubre") {
+                self.home();
+            }
+            title(
+                ui,
+                x + 59.,
+                114.,
+                &if self.scene.all {
+                    "Para ti".into()
+                } else {
+                    self.online.feed.title()
+                },
+                29.,
+                WHITE,
+                span - 60.,
+            );
+            let cols = ((span / 170.) as usize).clamp(3, 8);
+            let cell = (span - 10.) / cols as f32;
+            let side = cell - 17.;
+            let mut grid =
+                ui.new_child(UiBuilder::new().max_rect(rect(x, 159., span, bottom - 175.)));
+            let mut action = None;
+            ScrollArea::vertical()
+                .drag_to_scroll(false)
+                .id_salt(("songs-online", self.online.feed.title()))
+                .show_rows(
+                    &mut grid,
+                    side + 73.,
+                    self.online.songs.len().div_ceil(cols),
+                    |ui, range| {
+                        for row in range {
+                            let (r, _) = ui
+                                .allocate_exact_size(vec2(span - 14., side + 73.), Sense::hover());
+                            for i in 0..cols {
+                                let idx = row * cols + i;
+                                let img = Rect::from_min_size(
+                                    r.min + vec2(i as f32 * cell, 0.),
+                                    vec2(side, side),
+                                );
+                                if let Some(a) = self.tile(ui, idx, img) {
+                                    action = Some((idx, a))
+                                }
+                            }
+                        }
+                    },
+                );
+            if let Some((idx, a)) = action {
+                self.tile_action(idx, a);
+            }
         }
     }
+    fn tile(&self, ui: &mut Ui, i: usize, r: Rect) -> Option<bool> {
+        let song = self.online.songs.get(i)?;
+        let res = ui
+            .interact(
+                r,
+                ui.make_persistent_id(("cover", &song.id)),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let hover = res.hovered();
+        let art = if hover { r.translate(vec2(0., -4.)) } else { r };
+        picture(ui, art, self.online.pics.get(&song.id), 15);
+        if hover {
+            let play = rect(art.right() - 50., art.bottom() - 50., 40., 40.);
+            mint_button(ui, play, false);
+            glyph(ui, play.center(), ic::PLAY, 18., BG);
+        }
+        let y = r.bottom();
+        title(
+            ui,
+            r.left() + 1.,
+            y + 20.,
+            &song.name,
+            15.,
+            WHITE,
+            r.width() - 29.,
+        );
+        title(
+            ui,
+            r.left() + 1.,
+            y + 41.,
+            &song.artist,
+            13.,
+            DIM,
+            r.width() - 11.,
+        );
+        if button(
+            ui,
+            rect(r.right() - 27., y + 5., 31., 31.),
+            ic::RADIO,
+            "Canciones similares",
+            DIM,
+        ) {
+            return Some(true);
+        }
+        res.on_hover_text(format!("{} · {}", song.name, song.artist))
+            .clicked()
+            .then_some(false)
+    }
+    fn tile_action(&mut self, idx: usize, radio: bool) {
+        let song = &self.online.songs[idx];
+        if radio {
+            self.feed(catalog::Feed::Radio(song.id.clone(), song.name.clone()));
+        } else {
+            self.scene.focus = idx;
+            self.open_music(song.url());
+        }
+    }
+    fn feature(&mut self, ui: &mut Ui, x: f32, span: f32, r: Rect) {
+        let song = self.online.songs[self.scene.focus].clone();
+        let cy = r.center().y;
+        let h = r.height().max(145.);
+        let size = (h - 12.).clamp(136., (span * 0.31).max(136.));
+        let compact = h < 207.;
+        let dy = if compact { 37. } else { 51. };
+        let at = ui.input(|i| i.time) - self.scene.focus_at;
+        let slide = if self.scene.focus_at > 0. && (0.0..0.38).contains(&at) {
+            ui.ctx().request_repaint();
+            (1. - at as f32 / 0.38).powi(3)
+        } else {
+            0.
+        };
+        let art = rect(
+            x + span * 0.937 - size * 1.37 + slide * 35.,
+            cy - size / 2.,
+            size,
+            size,
+        );
+        let record = art
+            .shrink(size * 0.014)
+            .translate(vec2(size * (0.435 - 0.30 * slide), 0.));
+        self.scene.vinyl(ui, record);
+        let width = (art.left() - x - 39. - slide * 35.).max(218.);
+        let by = cy - 1.75 * dy;
+        glyph(ui, pos2(x + 11., by), ic::WAVEFORM, 21., AQUA);
+        title(ui, x + 29., by, "DESTACADA", 12., AQUA, width - 31.);
+        let font = (width * 1.56 / (song.name.chars().count().max(1) as f32)).clamp(
+            if compact { 25. } else { 31. },
+            if compact { 41. } else { 66. },
+        );
+        title(ui, x - 1., cy - 0.73 * dy, &song.name, font, WHITE, width);
+        title(
+            ui,
+            x + 1.,
+            cy + 0.28 * dy,
+            &song.artist,
+            if compact { 16. } else { 20. },
+            DIM,
+            width,
+        );
+        let play = rect(
+            x,
+            cy + 1.39 * dy - 20.,
+            148.,
+            if compact { 38. } else { 46. },
+        );
+        let listen = pill(ui, play, ic::PLAY, "Reproducir", true);
+        let radio = circle(
+            ui,
+            play.right_center() + vec2(36., 0.),
+            ic::RADIO,
+            "Crear radio",
+        );
+        picture(ui, art, self.online.pics.get(&song.id), 18);
+        let cover =
+            hit(ui, art.union(record), Sense::click()).on_hover_text("Abrir en YouTube Music");
+        if listen || cover.clicked() {
+            self.open_music(song.url());
+        }
+        if radio {
+            self.feed(catalog::Feed::Radio(song.id, song.name));
+            return;
+        }
+        for i in 0..self.online.songs.len().min(5) {
+            let p = pos2(x + span - 4., cy + (i as f32 - 2.) * 18.);
+            let active = i == self.scene.focus % 5;
+            let h = if active { 14. } else { 6. };
+            block(
+                ui,
+                Rect::from_center_size(p, vec2(6., h)),
+                3,
+                if active { AQUA } else { glass::white(100) },
+            );
+            if hit(
+                ui,
+                Rect::from_center_size(p, vec2(24., 18.)),
+                Sense::click(),
+            )
+            .clicked()
+            {
+                self.select_feature(ui.ctx(), i as isize - (self.scene.focus % 5) as isize);
+            }
+        }
+    }
+}
+pub fn glyph(ui: &Ui, pos: Pos2, icon: &str, size: f32, color: Color32) {
+    ui.painter().text(
+        pos,
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::new(size, FontFamily::Name("filled".into())),
+        color,
+    );
+}
+fn circle(ui: &mut Ui, p: Pos2, icon: &str, tip: &str) -> bool {
+    let r = Rect::from_center_size(p, vec2(42., 42.));
+    let res = hit(ui, r, Sense::click());
+    bubble(ui, r, res.hovered());
+    center(
+        ui,
+        p,
+        icon,
+        if res.is_pointer_button_down_on() {
+            18.
+        } else {
+            22.
+        },
+        WHITE,
+    );
+    res.on_hover_text(tip).clicked()
+}
+fn mint_button(ui: &Ui, r: Rect, hover: bool) {
+    let rad = (r.height() / 2.) as u8;
+    for k in [5., 2.] {
+        ui.painter().rect_filled(
+            r.expand(k),
+            rad + k as u8,
+            Color32::from_rgba_premultiplied(1, 13, 12, 16),
+        );
+    }
+    block(
+        ui,
+        r,
+        rad,
+        if hover {
+            Color32::from_rgb(126, 253, 234)
+        } else {
+            MINT
+        },
+    );
+    ui.painter().rect_stroke(
+        r,
+        rad,
+        Stroke::new(1., glass::white(150)),
+        StrokeKind::Inside,
+    );
+    let mut p = ui.painter_at(r.with_max_y(r.center().y));
+    p.set_opacity(0.10);
+    p.rect_filled(r.shrink(2.), rad.saturating_sub(2), WHITE);
+}
+fn picture(ui: &Ui, r: Rect, img: Option<&TextureHandle>, radius: u8) {
+    if let Some(img) = img {
+        block(
+            ui,
+            r.translate(vec2(0., 4.)).expand(2.),
+            radius + 2,
+            Color32::from_black_alpha(32),
+        );
+        Image::new(img).corner_radius(radius).paint_at(ui, r);
+    } else {
+        block(ui, r, radius, TILE);
+        center(
+            ui,
+            r.center(),
+            ic::MUSIC_NOTES,
+            (r.width() * 0.2).min(41.),
+            DIM,
+        );
+    }
+    ui.painter().rect_stroke(
+        r,
+        radius,
+        Stroke::new(1., glass::white(46)),
+        StrokeKind::Inside,
+    );
 }
