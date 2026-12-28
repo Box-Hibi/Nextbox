@@ -49,6 +49,7 @@ struct App {
     thumbnails: media::Cache,
     gallery: gallery::Gallery,
     scene: glass::Scene,
+    desk: view::Desktop,
     art: Option<TextureHandle>,
     logo: TextureHandle,
     new_list: Option<String>,
@@ -114,6 +115,7 @@ impl App {
             thumbnails: media::Cache::new(ctx, true),
             gallery: Default::default(),
             scene: Default::default(),
+            desk: Default::default(),
             art: None,
             logo,
             new_list: None,
@@ -178,6 +180,9 @@ impl App {
         self.note("Arrastra los archivos a la ventana.")
     }
     fn go(&mut self, page: Page) {
+        self.navigate(page, None);
+    }
+    fn set_page(&mut self, page: Page) {
         self.page = page;
         self.query.clear();
         self.filter();
@@ -225,14 +230,12 @@ impl App {
             return;
         }
         self.queue = self.visible.clone();
-        self.gallery.open = true;
         if shuffle {
             fastrand::shuffle(&mut self.queue);
         }
         self.start_queue(index);
     }
     fn start_queue(&mut self, index: usize) {
-        self.gallery.open = true;
         self.engine.send(Command::Start(
             self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
             index,
@@ -373,6 +376,18 @@ impl App {
             && self.adding.is_none()
             && self.new_list.is_none()
         {
+            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::M)) {
+                self.muted = !self.muted;
+                self.adjust();
+            }
+            for (key, delta) in [(Key::ArrowUp, 0.05), (Key::ArrowDown, -0.05)] {
+                if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(key)) {
+                    self.muted = false;
+                    self.db.volumes[self.db.game as usize] =
+                        (self.db.volume() + delta).clamp(0., 1.);
+                    self.adjust();
+                }
+            }
             if ctx.input(|i| i.key_pressed(Key::Space)) {
                 self.toggle()
             }

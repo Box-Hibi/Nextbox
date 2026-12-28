@@ -38,6 +38,7 @@ pub enum Command {
     Jump(usize),
     Reorder(Id, Vec<(Id, Input)>),
     Toggle,
+    Sleep(Option<std::time::Instant>),
     Next,
     Prev,
     Seek(f32),
@@ -81,6 +82,7 @@ impl Engine {
 }
 #[derive(Default)]
 struct Player {
+    sleep: Option<std::time::Instant>,
     sink: Option<Sink>,
     pending: Option<crate::stream::Pending>,
     failed: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -197,6 +199,7 @@ impl Player {
                     }
                 }
             }
+            Sleep(until) => self.sleep = until,
             Toggle => {
                 if self.pending.take().is_some() {
                     self.status.loading = false;
@@ -267,10 +270,29 @@ impl Player {
                         }
                     }
                 }
+            } else if let Some(until) = self.sleep {
+                match rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+                    Ok(c) => self.command(c),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
             } else if let Ok(c) = rx.recv() {
                 self.command(c)
             } else {
                 break;
+            }
+            if self
+                .sleep
+                .is_some_and(|until| std::time::Instant::now() >= until)
+            {
+                self.sleep = None;
+                self.pending.take();
+                self.status.loading = false;
+                if let Some(sink) = &self.sink {
+                    sink.pause();
+                }
+                self.status.playing = false;
+                changed = true;
             }
             if let Some(s) = &self.sink {
                 self.status.pos = s.get_pos().as_secs_f32();

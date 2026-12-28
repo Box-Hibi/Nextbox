@@ -124,11 +124,11 @@ fn small_window_controls_and_large_library() {
         output.shapes.len() < 500,
         "Only visible rows should be drawn"
     );
-    click(&ctx, &mut app, pos2(753., 255.));
+    click(&ctx, &mut app, pos2(710., 313.));
     assert!(app.db.likes.contains(&0));
-    click(&ctx, &mut app, pos2(55., 165.));
+    click(&ctx, &mut app, pos2(55., 232.));
     assert_eq!(app.visible, [0]);
-    click(&ctx, &mut app, pos2(75., 413.));
+    click(&ctx, &mut app, pos2(751., 32.));
     assert!(app.db.game);
     app.go(Page::Library);
     app.query = "ÁLBUM 1000".into();
@@ -146,11 +146,11 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(733., 485.));
+    click(&ctx, &mut app, pos2(757., 503.));
     assert!(app.db.volume() > 0.44 && app.db.volume() < 0.47);
-    click(&ctx, &mut app, pos2(516., 472.));
+    click(&ctx, &mut app, pos2(517., 488.));
     assert_eq!(app.repeat, Repeat::All);
-    click(&ctx, &mut app, pos2(797., 255.));
+    click(&ctx, &mut app, pos2(800., 313.));
     assert_eq!(app.adding, Some(0));
     app.new_list = Some("Prueba".to_owned());
     for _ in 0..3 {
@@ -173,7 +173,7 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(100., 342.));
+    click(&ctx, &mut app, pos2(100., 425.));
     assert_eq!(app.visible, [0]);
 }
 #[test]
@@ -193,7 +193,7 @@ fn desktop_paints_and_sleeps_without_opengl() {
         }
         renderer.paint(&mut buffer, 850, &ctx, out);
         assert_ne!(buffer[0], buffer[850 * 201 + 27]);
-        assert!(buffer.contains(&0x2bd9c2));
+        assert!(buffer.contains(&0x1ed760));
     }
 }
 #[test]
@@ -265,8 +265,8 @@ fn online_cover_starts_native_queue() {
     let dir = Temp::new();
     let ctx = Context::default();
     let mut app = sample(&ctx, &dir, 0);
-    app.go(Page::Online);
     app.online.started = true;
+    app.go(Page::Online);
     app.online.songs.push(catalog::Song {
         id: "abcdefghijk".into(),
         name: "Ejemplo".into(),
@@ -276,9 +276,9 @@ fn online_cover_starts_native_queue() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(694., 164.));
+    click(&ctx, &mut app, pos2(320., 154.));
     assert_eq!(app.queue, [0]);
-    assert!(app.gallery.open);
+    assert!(!app.gallery.open);
     assert_eq!(app.db.remote[&0].id, "abcdefghijk");
     assert!(app.db.tracks[0].path.as_os_str().is_empty());
     app.go(Page::Library);
@@ -311,8 +311,8 @@ fn browse_and_style_controls_are_interactive() {
     let dir = Temp::new();
     let ctx = Context::default();
     let mut app = sample(&ctx, &dir, 0);
-    app.go(Page::Online);
     app.online.started = true;
+    app.go(Page::Online);
     for i in 0..12 {
         app.online.songs.push(catalog::Song {
             id: format!("abcdefgh{i:03}"),
@@ -324,13 +324,59 @@ fn browse_and_style_controls_are_interactive() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(491., 484.));
+    click(&ctx, &mut app, pos2(473., 488.));
     assert_eq!(app.scene.focus, 1);
     assert!(app.queue.is_empty());
-    click(&ctx, &mut app, pos2(804., 44.));
+    click(&ctx, &mut app, pos2(806., 32.));
     assert!(app.scene.settings);
     for _ in 0..2 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
     assert!(app.scene.settings);
+}
+
+#[test]
+fn desktop_preferences_survive_restart() {
+    let dir = Temp::new();
+    let path = dir.0.join("db.json");
+    let db = Library {
+        compact: true,
+        flat: true,
+        reduce_motion: true,
+        hide_panel: true,
+        ..Default::default()
+    };
+    db.write(&path).unwrap();
+    let read = Library::read(&path).unwrap();
+    assert!(read.compact && read.flat && read.reduce_motion && read.hide_panel);
+}
+#[test]
+fn responsive_panel_and_library() {
+    let ctx = Context::default();
+    let dir = Temp::new();
+    let mut app = sample(&ctx, &dir, 60);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 1280., 800., vec![]);
+    }
+    for pos in [pos2(1244., 93.), pos2(36., 94.)] {
+        for pressed in [true, false] {
+            frame(
+                &ctx,
+                &mut app,
+                1280.,
+                800.,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    }
+    assert!(app.db.hide_panel && app.db.compact);
+    assert_eq!(app.visible.len(), 60);
 }

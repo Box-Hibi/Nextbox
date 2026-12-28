@@ -371,7 +371,7 @@ fn pose(mode: Mode, delta: f32) -> (f32, f32, f32, f32) {
     )
 }
 fn age(app: &App, ctx: &Context) -> f32 {
-    if app.gallery.past.is_none() {
+    if app.gallery.past.is_none() || app.db.reduce_motion || app.db.game {
         1.
     } else {
         ((ctx.input(|i| i.time) - app.gallery.since) / 0.72).clamp(0., 1.) as f32
@@ -387,7 +387,7 @@ impl App {
             .past
             .and_then(|old| self.queue.iter().position(|&x| x == old));
         let dir = prev.map_or(0., |n| (k as f32 - n as f32).clamp(-1., 1.));
-        let p = smooth(u);
+        let p = glass::settle(u);
         let mode = self.db.mode;
         let mut cards = vec![];
         for d in -3i32..=3 {
@@ -466,18 +466,7 @@ impl App {
             StrokeKind::Inside,
         );
         if l.icon(ui, 178., 886., ic::SHUFFLE, "Mezclar las siguientes", ink) {
-            if let Some(k) = self.queue.iter().position(|&i| i == id) {
-                fastrand::shuffle(&mut self.queue[k + 1..]);
-                self.engine.send(Command::Reorder(
-                    id,
-                    self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
-                ));
-                self.gallery.transition(&self.queue, None, id, 0.);
-                self.cache.plan(&self.db, &self.gallery.neighbors);
-                if self.page == Page::Queue {
-                    self.filter()
-                }
-            }
+            self.mix_queue();
         }
         if l.icon(ui, 255., 886., ic::SKIP_BACK, "Anterior", ink) {
             self.engine.send(Command::Prev)
@@ -838,7 +827,7 @@ impl App {
                 if self.db.classic {
                     Image::new(&self.gallery.theme.as_ref().unwrap().1).paint_at(ui, area);
                 } else {
-                    self.scene.paint(ui, &self.db, 3);
+                    self.scene.paint(ui, &self.db);
                 }
                 Image::new(&self.logo).paint_at(ui, l.area(62., 55., 51., 51.));
                 l.label(102., 55., "Nextbox", 35., "strong", ink, 195., true);
@@ -847,6 +836,22 @@ impl App {
                     .clicked()
                 {
                     self.gallery.open = false;
+                }
+                if !self.db.classic {
+                    let (cx, width) = match mode {
+                        Mode::Normal => (563., 166.),
+                        Mode::Video => (758., 144.),
+                        Mode::Lyrics => (1005., 291.),
+                    };
+                    let snap = self.db.reduce_motion || self.db.game;
+                    let x = glass::spring(ctx, egui::Id::new("glass-tab"), cx, snap);
+                    let width = glass::spring(ctx, egui::Id::new("glass-width"), width, snap);
+                    let stretch = ((cx - x).abs() * 0.085).min(30.);
+                    glass::bubble(
+                        ui,
+                        l.area(x, 55., width + stretch, 60. - stretch * 0.13),
+                        true,
+                    );
                 }
                 for (x, tab, label, w) in [
                     (563., Mode::Normal, "Normal", 166.),
@@ -859,12 +864,8 @@ impl App {
                         self.changed();
                         ctx.request_repaint();
                     }
-                    if tab == mode {
-                        if self.db.classic {
-                            l.round(l.area(x, 83., 74., 4.), 2., color)
-                        } else {
-                            glass::bubble(ui, r, true);
-                        }
+                    if tab == mode && self.db.classic {
+                        l.round(l.area(x, 83., 74., 4.), 2., color)
                     }
                     l.label(
                         x,

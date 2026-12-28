@@ -1,16 +1,17 @@
 use super::*;
-use crate::glass::{bubble, Tone};
+use crate::glass::Tone;
+use catalog::Feed;
 use egui_phosphor::regular as ic;
 use std::sync::Arc;
-const BG: Color32 = Color32::from_rgb(14, 17, 30);
-const SIDE: Color32 = Color32::from_rgba_premultiplied(15, 18, 31, 222);
-const TILE: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+const BG: Color32 = Color32::BLACK;
+const PANEL: Color32 = Color32::from_gray(18);
+const SIDE: Color32 = Color32::from_gray(39);
+const TILE: Color32 = Color32::from_gray(45);
 const WHITE: Color32 = Color32::WHITE;
-const DIM: Color32 = Color32::from_rgba_premultiplied(190, 190, 190, 190);
-const AQUA: Color32 = Color32::from_rgb(71, 238, 212);
+const DIM: Color32 = Color32::from_gray(179);
+const GREEN: Color32 = Color32::from_rgb(30, 215, 96);
+const SELECT: Color32 = Color32::from_gray(65);
 const MINT: Color32 = Color32::from_rgb(43, 217, 194);
-const SELECT: Color32 = Color32::from_rgba_premultiplied(42, 42, 42, 42);
-const LINE: Color32 = Color32::from_rgba_premultiplied(44, 44, 44, 44);
 pub fn configure(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
@@ -65,15 +66,15 @@ pub fn configure(ctx: &Context) {
         visuals: Visuals::dark(),
         ..Default::default()
     };
-    style.visuals.window_fill = Color32::from_rgba_premultiplied(17, 21, 35, 235);
-    style.visuals.window_stroke = Stroke::new(1., glass::white(96));
+    style.visuals.window_fill = SIDE;
+    style.visuals.window_stroke = Stroke::new(1., glass::white(20));
     style.visuals.widgets.inactive.bg_fill = TILE;
     style.visuals.widgets.inactive.weak_bg_fill = TILE;
     style.visuals.widgets.noninteractive.fg_stroke.color = WHITE;
     style.visuals.widgets.inactive.fg_stroke.color = WHITE;
     style.visuals.extreme_bg_color = Color32::from_black_alpha(56);
     style.visuals.selection.bg_fill = SELECT;
-    style.visuals.selection.stroke = Stroke::new(1_f32, AQUA);
+    style.visuals.selection.stroke = Stroke::new(1_f32, GREEN);
     style.visuals.override_text_color = Some(WHITE);
     style.animation_time = 0.;
     ctx.set_style(style);
@@ -120,53 +121,12 @@ fn hit(ui: &mut Ui, r: Rect, s: Sense) -> Response {
     ui.interact(r, id, s)
         .on_hover_cursor(CursorIcon::PointingHand)
 }
-fn button(ui: &mut Ui, r: Rect, icon: &str, desc: &str, c: Color32) -> bool {
-    let res = hit(ui, r, Sense::click());
-    if res.hovered() {
-        block(ui, r, 20, glass::white(20));
-    }
-    if [ic::SKIP_FORWARD, ic::SKIP_BACK, ic::PLAY, ic::PAUSE].contains(&icon) {
-        glyph(
-            ui,
-            r.center(),
-            icon,
-            if res.is_pointer_button_down_on() {
-                16.
-            } else {
-                20.
-            },
-            c,
-        );
+fn quantity(n: usize) -> String {
+    if n == 1 {
+        "1 canción".into()
     } else {
-        center(
-            ui,
-            r.center(),
-            icon,
-            if res.is_pointer_button_down_on() {
-                18.
-            } else {
-                21.
-            },
-            c,
-        );
+        format!("{n} canciones")
     }
-    res.on_hover_text(desc).clicked()
-}
-fn pill(ui: &mut Ui, r: Rect, icon: &str, s: &str, primary: bool) -> bool {
-    let res = hit(ui, r, Sense::click());
-    let c = if primary { BG } else { WHITE };
-    if primary {
-        mint_button(ui, r, res.hovered());
-    } else {
-        bubble(ui, r, res.hovered());
-    }
-    if primary && icon != ic::PLUS {
-        glyph(ui, r.left_center() + vec2(22., 0.), icon, 18., c);
-    } else {
-        center(ui, r.left_center() + vec2(22., 0.), icon, 18., c);
-    }
-    title(ui, r.left() + 39., r.center().y, s, 14., c, r.width() - 44.);
-    res.clicked()
 }
 fn clock(t: u64) -> String {
     format!("{}:{:02}", t / 60, t % 60)
@@ -190,7 +150,16 @@ fn slider(ui: &mut Ui, r: Rect, value: f32) -> Option<f32> {
         glass::white(65),
     );
     if v > 0. {
-        block(ui, rect(r.left(), y - 2., r.width() * v, 4.), 2, WHITE);
+        block(
+            ui,
+            rect(r.left(), y - 2., r.width() * v, 4.),
+            2,
+            if active || response.hovered() {
+                GREEN
+            } else {
+                WHITE
+            },
+        );
     }
     if response.hovered() || active {
         ui.painter()
@@ -203,29 +172,337 @@ fn slider(ui: &mut Ui, r: Rect, value: f32) -> Option<f32> {
             .unwrap_or(v)
     })
 }
+pub fn glyph(ui: &Ui, pos: Pos2, icon: &str, size: f32, color: Color32) {
+    ui.painter().text(
+        pos,
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::new(size, FontFamily::Name("filled".into())),
+        color,
+    );
+}
+fn picture(ui: &Ui, r: Rect, img: Option<&TextureHandle>, radius: u8) {
+    if let Some(img) = img {
+        block(
+            ui,
+            r.translate(vec2(0., 4.)).expand(2.),
+            radius + 2,
+            Color32::from_black_alpha(32),
+        );
+        Image::new(img).corner_radius(radius).paint_at(ui, r);
+    } else {
+        block(ui, r, radius, TILE);
+        center(
+            ui,
+            r.center(),
+            ic::MUSIC_NOTES,
+            (r.width() * 0.2).min(41.),
+            DIM,
+        );
+    }
+    ui.painter().rect_stroke(
+        r,
+        radius,
+        Stroke::new(1., glass::white(12)),
+        StrokeKind::Inside,
+    );
+}
+
+fn panel(ui: &mut Ui, r: Rect) -> Ui {
+    let mut child = ui.new_child(UiBuilder::new().max_rect(r));
+    child.set_clip_rect(r.intersect(ui.clip_rect()));
+    child.spacing_mut().item_spacing.y = 0.;
+    child
+}
+fn wash(ui: &Ui, r: Rect, a: Color32, b: Color32) {
+    let mut mesh = Mesh::default();
+    for (p, c) in [
+        (r.left_top(), a),
+        (r.right_top(), a),
+        (r.left_bottom(), b),
+        (r.right_bottom(), b),
+    ] {
+        mesh.colored_vertex(p, c)
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 2, 3);
+    ui.painter().add(mesh);
+}
+fn backdrop(ui: &Ui, r: Rect, c: Color32) {
+    block(ui, r, 8, PANEL);
+    let end = r.top() + r.height().min(345.);
+    block(ui, r.with_max_y(r.top() + 20.), 8, c);
+    wash(ui, r.with_min_y(r.top() + 9.).with_max_y(end), c, PANEL);
+}
+fn btn(ui: &mut Ui, x: f32, y: f32, icon: &str, label: &str, c: Color32) -> bool {
+    let p = pos2(x, y);
+    let res = hit(
+        ui,
+        Rect::from_center_size(p, vec2(30., 32.)),
+        Sense::click(),
+    );
+    let col = if res.hovered() && c == DIM { WHITE } else { c };
+    let size = if res.hovered() { 22. } else { 20. };
+    if [
+        ic::SKIP_FORWARD,
+        ic::SKIP_BACK,
+        ic::PLAY,
+        ic::PAUSE,
+        ic::CHECK_CIRCLE,
+    ]
+    .contains(&icon)
+    {
+        glyph(ui, p, icon, size, col)
+    } else {
+        center(ui, p, icon, size, col)
+    }
+    res.on_hover_text(label).clicked()
+}
+fn chip(ui: &mut Ui, r: Rect, label: &str, selected: bool) -> bool {
+    let h = hit(ui, r, Sense::click());
+    block(
+        ui,
+        r,
+        18,
+        if selected {
+            WHITE
+        } else {
+            glass::white(if h.hovered() { 49 } else { 28 })
+        },
+    );
+    center(
+        ui,
+        r.center(),
+        label,
+        14.,
+        if selected { BG } else { WHITE },
+    );
+    h.clicked()
+}
+fn play_dot(ui: &Ui, p: Pos2, d: f32, paused: bool, c: Color32) {
+    ui.painter().circle_filled(p, d / 2., c);
+    glyph(
+        ui,
+        p + vec2(if paused { 1. } else { 0. }, 0.),
+        if paused { ic::PLAY } else { ic::PAUSE },
+        d * 0.56,
+        BG,
+    )
+}
+fn play_button(ui: &mut Ui, p: Pos2, d: f32, paused: bool, c: Color32) -> bool {
+    let res = hit(
+        ui,
+        Rect::from_center_size(p, Vec2::splat(d)),
+        Sense::click(),
+    );
+    play_dot(ui, p, if res.hovered() { d + 2. } else { d }, paused, c);
+    res.on_hover_text(if paused { "Reproducir" } else { "Pausar" })
+        .clicked()
+}
+fn field(ui: &mut Ui, r: Rect, q: &mut String, tip: &str, id: &str) -> Response {
+    ui.put(
+        r,
+        TextEdit::singleline(q)
+            .id_salt(id)
+            .char_limit(140)
+            .font(FontId::proportional(15.))
+            .hint_text(RichText::new(tip).color(DIM))
+            .frame(false),
+    )
+}
+#[derive(Clone, PartialEq)]
+struct Location(Page, Feed, bool);
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Action {
+    Play,
+    Next,
+    Enqueue,
+    Save,
+    Playlist,
+    Radio,
+    Remove,
+}
+fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<Action> {
+    let mut action = res.clicked().then_some(Action::Play);
+    res.context_menu(|ui| {
+        ui.set_min_width(195.);
+        ui.spacing_mut().item_spacing.y = 5.;
+        for (item, label) in [
+            (Action::Play, "Reproducir"),
+            (Action::Next, "Reproducir después"),
+            (Action::Enqueue, "Añadir al final de la cola"),
+            (
+                Action::Save,
+                if saved {
+                    "Quitar de Tus me gusta"
+                } else {
+                    "Guardar en Tus me gusta"
+                },
+            ),
+            (Action::Playlist, "Guardar en playlist"),
+            (Action::Radio, "Ir a la radio de la canción"),
+            (Action::Remove, "Quitar de la cola"),
+        ] {
+            if (item == Action::Radio && !radio) || (item == Action::Remove && !remove) {
+                continue;
+            }
+            if ui.button(label).clicked() {
+                action = Some(item);
+                ui.close_menu();
+            }
+        }
+    });
+    action
+}
+
+#[derive(Default)]
+pub(super) struct Desktop {
+    back: Vec<Location>,
+    forward: Vec<Location>,
+    sleep: Option<Instant>,
+    all: bool,
+    playlists: bool,
+    alphabetical: bool,
+    filter: String,
+    find: bool,
+    thumbs: Vec<Id>,
+}
 impl App {
+    fn location(&self) -> Location {
+        Location(self.page, self.online.feed.clone(), self.desk.all)
+    }
+    pub(super) fn navigate(&mut self, page: Page, feed: Option<Feed>) {
+        let from = self.location();
+        let to = Location(
+            page,
+            feed.unwrap_or_else(|| self.online.feed.clone()),
+            false,
+        );
+        if from != to {
+            self.desk.forward.clear();
+            if self.desk.back.len() >= 64 {
+                self.desk.back.remove(0);
+            }
+            self.desk.back.push(from);
+        }
+        self.restore(to);
+    }
+    fn restore(&mut self, Location(page, feed, all): Location) {
+        self.desk.all = all;
+        if page == Page::Online {
+            self.online.input = if let Feed::Search(q) = &feed {
+                q.clone()
+            } else {
+                String::new()
+            };
+            if self.online.feed != feed || !self.online.started {
+                self.scene.focus = 0;
+                self.online.request(feed);
+            }
+        }
+        self.set_page(page)
+    }
+    fn step(&mut self, forward: bool) {
+        let here = self.location();
+        let next = if forward {
+            self.desk.forward.pop()
+        } else {
+            self.desk.back.pop()
+        };
+        if let Some(next) = next {
+            if forward {
+                self.desk.back.push(here)
+            } else {
+                self.desk.forward.push(here)
+            }
+            self.restore(next);
+        }
+    }
+    fn feed(&mut self, f: Feed) {
+        self.navigate(Page::Online, Some(f))
+    }
+    fn texture(&self, id: Id) -> Option<&TextureHandle> {
+        self.cache
+            .items
+            .get(&id)
+            .and_then(|a| a.texture.as_ref())
+            .or_else(|| self.online.pics.get(&self.db.remote.get(&id)?.id))
+            .or_else(|| self.thumbnails.items.get(&id)?.texture.as_ref())
+    }
+    fn cover(&mut self, ui: &Ui, r: Rect, id: Id) {
+        if self
+            .cache
+            .items
+            .get(&id)
+            .and_then(|a| a.texture.as_ref())
+            .is_none()
+            && !self
+                .db
+                .remote
+                .get(&id)
+                .is_some_and(|s| self.online.pics.contains_key(&s.id))
+        {
+            self.desk.thumbs.push(id);
+        }
+        picture(ui, r, self.texture(id), 5)
+    }
+    fn save_button(&mut self, ui: &mut Ui, p: Pos2, id: Id) {
+        let saved = self.db.likes.contains(&id);
+        if btn(
+            ui,
+            p.x,
+            p.y,
+            if saved {
+                ic::CHECK_CIRCLE
+            } else {
+                ic::PLUS_CIRCLE
+            },
+            if saved {
+                "Quitar de Tus me gusta"
+            } else {
+                "Guardar en Tus me gusta"
+            },
+            if saved { GREEN } else { DIM },
+        ) {
+            self.like(id)
+        }
+    }
     pub fn window(&mut self, ctx: &Context) {
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ctx, |ui| {
                 let r = ui.max_rect();
                 let w = r.width();
-                let y = r.height() - 108.;
-                let layout = if self.page != Page::Online {
-                    1
-                } else if self.scene.all || self.online.feed != catalog::Feed::Home {
-                    2
+                let y = r.height() - 84.;
+                let wide = w >= 1080. && !self.db.hide_panel;
+                let left = if self.db.compact {
+                    72.
                 } else {
-                    0
+                    (w * 0.193).clamp(216., 310.)
                 };
-                self.scene.paint(ui, &self.db, layout);
-                self.sidebar(ui, y);
-                if self.page == Page::Online {
-                    self.discover(ui, w, y)
+                let right = if wide {
+                    (w * 0.228).clamp(250., 356.) + 8.
                 } else {
-                    self.content(ui, w, y);
+                    0.
+                };
+                self.desk.thumbs.clear();
+                self.header(ui, w);
+                self.sidebar(ui, rect(8., 64., left, y - 64.));
+                let mid = rect(16. + left, 64., w - left - right - 24., y - 64.);
+                if self.page == Page::Online {
+                    self.discover(ui, mid)
+                } else {
+                    self.collection(ui, mid)
+                }
+                if wide {
+                    self.details(ui, rect(w - right, 64., right - 8., y - 64.))
                 }
                 self.transport(ui, w, y);
+                self.desk.thumbs.sort_unstable();
+                self.desk.thumbs.dedup();
+                if self.desk.thumbs != self.thumbnails.planned {
+                    self.thumbnails.plan(&self.db, &self.desk.thumbs);
+                }
                 let notice = if self.path.is_none() {
                     Some(
                         "Biblioteca inaccesible. Los cambios de esta sesión no se guardarán."
@@ -247,631 +524,21 @@ impl App {
                     self.now.error.clone()
                 };
                 if let Some(s) = notice {
-                    let box_rect = rect(w / 2. - 235., y - 54., 470., 42.);
+                    let box_rect = rect(w / 2. - 318., y - 54., 636., 42.);
                     block(ui, box_rect, 20, SIDE);
-                    center(ui, box_rect.center(), &s, 14., WHITE);
+                    title(
+                        ui,
+                        box_rect.left() + 18.,
+                        box_rect.center().y,
+                        &s,
+                        14.,
+                        WHITE,
+                        600.,
+                    );
                 }
             });
         self.dialog(ctx);
         self.options(ctx);
-    }
-    fn sidebar(&mut self, ui: &mut Ui, bottom: f32) {
-        Image::new(&self.logo).paint_at(ui, rect(38., 35., 33., 33.));
-        title(ui, 79., 51., "Nextbox", 23., WHITE, 121.);
-        let rhythm = ((bottom - 254.) / 5.).clamp(35., 48.);
-        for (i, (page, icon, label)) in [
-            (Page::Online, ic::COMPASS, "Descubre"),
-            (Page::Library, ic::MUSIC_NOTES, "Mi música"),
-            (Page::Likes, ic::HEART, "Favoritas"),
-            (Page::History, ic::CLOCK_COUNTER_CLOCKWISE, "Recientes"),
-            (Page::Queue, ic::QUEUE, "A continuación"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let r = rect(27., 87. + i as f32 * rhythm, 176., rhythm - 4.);
-            let res = hit(ui, r, Sense::click());
-            let active = self.page == *page;
-            let col = if active { AQUA } else { DIM };
-            if active || res.hovered() {
-                bubble(ui, r, active);
-            }
-            if active {
-                glyph(ui, r.left_center() + vec2(22., 0.), icon, 22., col);
-            } else {
-                center(ui, r.left_center() + vec2(22., 0.), icon, 21., col);
-            }
-            title(
-                ui,
-                70.,
-                r.center().y,
-                label,
-                15.,
-                if res.hovered() { WHITE } else { col },
-                129.,
-            );
-            if res.clicked() {
-                self.go(*page);
-                if *page == Page::Online {
-                    self.home();
-                }
-            }
-        }
-        let sep = 96. + rhythm * 5.;
-        block(ui, rect(40., sep, 150., 1.), 0, LINE);
-        title(ui, 42., sep + 27., "PLAYLISTS", 11., DIM, 112.);
-        if button(
-            ui,
-            rect(161., sep + 10., 34., 34.),
-            ic::PLUS,
-            "Nueva playlist",
-            AQUA,
-        ) {
-            self.new_list = Some(String::new());
-        }
-        let mut list = ui.new_child(UiBuilder::new().max_rect(rect(
-            29.,
-            sep + 48.,
-            170.,
-            (bottom - sep - 124.).max(36.),
-        )));
-        list.set_clip_rect(list.max_rect().intersect(ui.clip_rect()));
-        ScrollArea::vertical()
-            .drag_to_scroll(false)
-            .id_salt("playlists")
-            .show(&mut list, |ui| {
-                if self.db.lists.is_empty()
-                    && pill(
-                        ui,
-                        rect(35., sep + 48., 160., 35.),
-                        ic::PLUS,
-                        "Crear playlist",
-                        false,
-                    )
-                {
-                    self.new_list = Some(String::new());
-                }
-                for i in 0..self.db.lists.len() {
-                    let (r, res) = ui.allocate_exact_size(vec2(163., 33.), Sense::click());
-                    let selected = self.page == Page::List(i);
-                    if selected || res.hovered() {
-                        block(ui, r, 9, TILE)
-                    }
-                    let c = if selected { AQUA } else { DIM };
-                    center(ui, r.left_center() + vec2(21., 0.), ic::PLAYLIST, 18., c);
-                    title(
-                        ui,
-                        r.left() + 41.,
-                        r.center().y,
-                        &self.db.lists[i].name,
-                        14.,
-                        c,
-                        126.,
-                    );
-                    if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        self.go(Page::List(i));
-                    }
-                }
-            });
-        let r = rect(26., bottom - 65., 137., 38.);
-        let res = hit(ui, r, Sense::click());
-        if self.db.game || res.hovered() {
-            block(ui, r, 10, TILE);
-        }
-        let c = if self.db.game { MINT } else { DIM };
-        center(
-            ui,
-            r.left_center() + vec2(20., 0.),
-            ic::GAME_CONTROLLER,
-            22.,
-            c,
-        );
-        text(ui, 64., r.center().y, "Juego", 14., c);
-        block(
-            ui,
-            rect(118., r.center().y - 8., 30., 16.),
-            9,
-            if self.db.game { MINT } else { LINE },
-        );
-        ui.painter().circle_filled(
-            pos2(if self.db.game { 140. } else { 126. }, r.center().y),
-            6.,
-            WHITE,
-        );
-        if button(
-            ui,
-            rect(163., bottom - 65., 38., 38.),
-            ic::SLIDERS_HORIZONTAL,
-            "Apariencia",
-            WHITE,
-        ) {
-            self.scene.settings = true;
-        }
-        if res
-            .on_hover_text("Usar el volumen guardado para jugar")
-            .clicked()
-        {
-            self.db.game = !self.db.game;
-            self.adjust()
-        }
-    }
-    fn content(&mut self, ui: &mut Ui, w: f32, bottom: f32) {
-        let x = 234.;
-        let end = w - 30.;
-        let width = end - x;
-        let search = rect(x, 22., (width - 300.).min(454.), 40.);
-
-        center(
-            ui,
-            search.left_center() + vec2(22., 0.),
-            ic::MAGNIFYING_GLASS,
-            19.,
-            DIM,
-        );
-        let res = ui.put(
-            rect(x + 41., 30., search.width() - 76., 26.),
-            TextEdit::singleline(&mut self.query)
-                .id_salt("search")
-                .hint_text("Buscar canción, artista o álbum")
-                .font(FontId::proportional(14.))
-                .frame(false),
-        );
-        if res.changed() {
-            self.filter();
-        }
-        if !self.query.is_empty()
-            && button(
-                ui,
-                rect(search.right() - 35., 26., 31., 31.),
-                ic::X,
-                "Borrar búsqueda",
-                DIM,
-            )
-        {
-            self.query.clear();
-            self.filter();
-        }
-        if pill(
-            ui,
-            rect(end - 292., 23., 124., 38.),
-            ic::FOLDER_PLUS,
-            "Carpeta",
-            false,
-        ) {
-            self.pick(ui.ctx(), true)
-        }
-        if pill(
-            ui,
-            rect(end - 158., 23., 158., 38.),
-            ic::PLUS,
-            "Añadir música",
-            true,
-        ) {
-            self.pick(ui.ctx(), false)
-        }
-        if self.db.tracks.len() == self.db.remote.len() && self.page == Page::Library {
-            let hero = rect(x, 94., width, (bottom - 166.).min(352.));
-            let size = (hero.height() - 12.).min(width * 0.44);
-            self.scene.vinyl(
-                ui,
-                Rect::from_center_size(pos2(end - size * 0.58, hero.center().y), vec2(size, size)),
-            );
-            let y = hero.center().y;
-            text(ui, x + 30., y - 87., "BIBLIOTECA LOCAL", 12., MINT);
-            title(ui, x + 30., y - 42., "Tu música", 35., WHITE, 270.);
-            text(
-                ui,
-                x + 30.,
-                y + 3.,
-                "Arrastra aquí tus canciones",
-                16.,
-                WHITE,
-            );
-            text(
-                ui,
-                x + 30.,
-                y + 26.,
-                "o elige una carpeta de tu PC.",
-                16.,
-                WHITE,
-            );
-            if pill(
-                ui,
-                rect(x + 30., y + 64., 174., 42.),
-                ic::FOLDER_OPEN,
-                "Elegir carpeta",
-                true,
-            ) {
-                self.pick(ui.ctx(), true)
-            }
-            text(
-                ui,
-                x + 4.,
-                hero.bottom() + 32.,
-                "MP3    ·    FLAC    ·    WAV    ·    OGG    ·    M4A    ·    AAC    ·    AIFF",
-                13.,
-                DIM,
-            );
-            return;
-        }
-        let label = match self.page {
-            Page::Online => "Descubre",
-            Page::Library => "Mi música",
-            Page::Likes => "Favoritas",
-            Page::Queue => "A continuación",
-            Page::History => "Recientes",
-            Page::List(i) => &self.db.lists[i].name,
-        };
-        title(ui, x + 10., 114., label, 39., WHITE, width - 255.);
-        let count = self.visible.len();
-        text(
-            ui,
-            x + 12.,
-            151.,
-            &if count == 1 {
-                "1 canción".to_owned()
-            } else {
-                format!("{count} canciones")
-            },
-            14.,
-            DIM,
-        );
-        if count > 0 {
-            if pill(
-                ui,
-                rect(end - 239., 111., 112., 39.),
-                ic::SHUFFLE,
-                "Mezclar",
-                false,
-            ) {
-                self.play(0, true)
-            }
-            if pill(
-                ui,
-                rect(end - 117., 111., 117., 39.),
-                ic::PLAY,
-                "Escuchar",
-                true,
-            ) {
-                self.play(0, false)
-            }
-        } else {
-            let s = if !self.query.is_empty() {
-                "No se encontraron coincidencias."
-            } else {
-                match self.page {
-                    Page::Likes => "Marca una canción con el corazón para guardarla aquí.",
-                    Page::Queue => "Reproduce una canción para iniciar la cola.",
-                    Page::List(_) => "Usa el botón de lista junto a una canción para añadirla.",
-                    _ => "Aquí aparecerá la música que escuches.",
-                }
-            };
-            center(ui, pos2(x + width / 2., bottom / 2. + 60.), s, 16., DIM);
-            return;
-        }
-        let x = x + 12.;
-        let width = width - 12.;
-        let album_x = x + width * 0.54;
-        text(ui, x + 6., 200., "#", 12., DIM);
-        text(ui, x + 88., 200., "CANCIÓN", 12., DIM);
-        text(ui, album_x, 200., "ÁLBUM", 12., DIM);
-        center(ui, pos2(end - 118., 200.), ic::CLOCK, 17., DIM);
-        block(ui, rect(x, 219., width, 1.), 0, LINE);
-        let mut list = ui.new_child(UiBuilder::new().max_rect(rect(x, 226., width, bottom - 232.)));
-        list.spacing_mut().item_spacing.y = 2.;
-        list.set_clip_rect(list.max_rect().intersect(ui.clip_rect()));
-        let mut play = None;
-        let mut like = None;
-        let mut add = None;
-        ScrollArea::vertical()
-            .drag_to_scroll(false)
-            .id_salt(("songs", self.page, &self.query))
-            .auto_shrink([false, false])
-            .show_rows(&mut list, 58., count, |ui, range| {
-                let ids = &self.visible[range.clone()];
-                if self.thumbnails.planned != ids {
-                    self.thumbnails.plan(&self.db, ids);
-                }
-
-                for i in range {
-                    let id = self.visible[i];
-                    let track = &self.db.tracks[id];
-                    let (r, _) = ui.allocate_exact_size(vec2(width, 58.), Sense::hover());
-                    let y = r.center().y;
-                    let active = self.now.id == Some(id);
-                    ui.push_id(("track", i, id), |ui| {
-                        let click = hit(ui, rect(x, r.top(), width - 86., 58.), Sense::click());
-                        if active || click.hovered() {
-                            block(ui, r, 10, if active { SELECT } else { TILE });
-                        }
-                        let c = if active { AQUA } else { WHITE };
-                        let cover = rect(x + 38., y - 20., 40., 40.);
-                        if let Some(tex) = self
-                            .cache
-                            .items
-                            .get(&id)
-                            .or_else(|| self.thumbnails.items.get(&id))
-                            .and_then(|a| a.texture.as_ref())
-                        {
-                            Image::new(tex).corner_radius(8).paint_at(ui, cover);
-                        } else {
-                            block(ui, cover, 8, TILE);
-                            center(ui, cover.center(), ic::MUSIC_NOTE, 21., DIM);
-                        }
-                        if click.hovered() || active {
-                            center(
-                                ui,
-                                pos2(x + 19., y),
-                                if active && self.now.playing {
-                                    ic::WAVEFORM
-                                } else {
-                                    ic::PLAY
-                                },
-                                20.,
-                                c,
-                            );
-                        } else {
-                            center(ui, pos2(x + 19., y), &(i + 1).to_string(), 13., DIM);
-                        }
-                        title(
-                            ui,
-                            x + 88.,
-                            y - 10.,
-                            &track.title,
-                            15.,
-                            c,
-                            album_x - x - 98.,
-                        );
-                        title(
-                            ui,
-                            x + 88.,
-                            y + 10.,
-                            &track.artist,
-                            13.,
-                            DIM,
-                            album_x - x - 98.,
-                        );
-                        title(
-                            ui,
-                            album_x,
-                            y,
-                            if track.album.is_empty() {
-                                "—"
-                            } else {
-                                &track.album
-                            },
-                            14.,
-                            DIM,
-                            end - album_x - 159.,
-                        );
-                        center(
-                            ui,
-                            pos2(end - 118., y),
-                            &if track.seconds == 0 {
-                                "—".into()
-                            } else {
-                                clock(track.seconds)
-                            },
-                            13.,
-                            DIM,
-                        );
-                        if click.clicked() {
-                            play = Some(i);
-                        }
-                        if button(
-                            ui,
-                            rect(end - 85., y - 18., 36., 36.),
-                            if self.db.likes.contains(&id) {
-                                "♥"
-                            } else {
-                                ic::HEART
-                            },
-                            "Favoritas",
-                            if self.db.likes.contains(&id) {
-                                AQUA
-                            } else {
-                                DIM
-                            },
-                        ) {
-                            like = Some(id);
-                        }
-                        if button(
-                            ui,
-                            rect(end - 45., y - 18., 36., 36.),
-                            ic::LIST_PLUS,
-                            "Editar playlists",
-                            DIM,
-                        ) {
-                            add = Some(id);
-                        }
-                    });
-                }
-            });
-        if let Some(i) = play {
-            self.play(i, false)
-        }
-        if let Some(i) = like {
-            self.like(i)
-        }
-        if add.is_some() {
-            self.adding = add;
-        }
-    }
-    fn transport(&mut self, ui: &mut Ui, w: f32, y: f32) {
-        if self.now.id.is_none() && self.page == Page::Online && !self.online.songs.is_empty() {
-            self.online_bar(ui, w, y);
-            return;
-        }
-        let cover = rect(34., y + 18., 58., 58.);
-        if self.now.id.is_some()
-            && hit(ui, rect(16., y + 10., 225., 76.), Sense::click())
-                .on_hover_text("Abrir reproductor · F11")
-                .clicked()
-        {
-            self.gallery.open = true;
-        }
-        if let Some(img) = &self.art {
-            Image::new(img).corner_radius(10).paint_at(ui, cover);
-        } else {
-            block(ui, cover, 10, SELECT);
-            center(ui, cover.center(), ic::VINYL_RECORD, 34., AQUA);
-        }
-        let mid = w / 2.;
-        let len = (w - 528.).min(560.);
-        let left = mid - len / 2.;
-        let right = mid + len / 2.;
-        let song = self.now.id.map(|id| &self.db.tracks[id]);
-        title(
-            ui,
-            104.,
-            y + 38.,
-            song.map_or("Nextbox", |t| t.title.as_str()),
-            15.,
-            WHITE,
-            left - 108.,
-        );
-        title(
-            ui,
-            104.,
-            y + 59.,
-            if self.now.loading {
-                "Conectando…"
-            } else {
-                song.map_or("Sin reproducción", |t| t.artist.as_str())
-            },
-            13.,
-            DIM,
-            left - 108.,
-        );
-        if button(
-            ui,
-            rect(mid - 108., y + 17., 36., 36.),
-            ic::SHUFFLE,
-            "Mezclar esta vista",
-            DIM,
-        ) {
-            self.play(0, true)
-        }
-        if button(
-            ui,
-            rect(mid - 68., y + 17., 36., 36.),
-            ic::SKIP_BACK,
-            "Anterior",
-            WHITE,
-        ) {
-            self.engine.send(Command::Prev)
-        }
-        mint_button(ui, rect(mid - 22., y + 13., 44., 44.), false);
-        if button(
-            ui,
-            rect(mid - 21., y + 14., 42., 42.),
-            if self.now.playing {
-                ic::PAUSE
-            } else {
-                ic::PLAY
-            },
-            "Reproducir o pausar · Espacio",
-            BG,
-        ) {
-            self.toggle()
-        }
-        if button(
-            ui,
-            rect(mid + 32., y + 17., 36., 36.),
-            ic::SKIP_FORWARD,
-            "Siguiente",
-            WHITE,
-        ) {
-            self.engine.send(Command::Next)
-        }
-        if button(
-            ui,
-            rect(mid + 72., y + 17., 36., 36.),
-            if self.repeat == Repeat::One {
-                ic::REPEAT_ONCE
-            } else {
-                ic::REPEAT
-            },
-            match self.repeat {
-                Repeat::Off => "Repetición desactivada",
-                Repeat::All => "Repetir cola",
-                Repeat::One => "Repetir canción",
-            },
-            if self.repeat == Repeat::Off {
-                DIM
-            } else {
-                AQUA
-            },
-        ) {
-            self.repeat = self.repeat.next();
-            self.engine.send(Command::Repeat(self.repeat));
-        }
-        let duration = if self.now.duration > 0. {
-            self.now.duration
-        } else {
-            self.now
-                .id
-                .map_or(0., |id| self.db.tracks[id].seconds as f32)
-        };
-        center(
-            ui,
-            pos2(left + 19., y + 73.),
-            &clock(self.now.pos as u64),
-            12.,
-            DIM,
-        );
-        center(
-            ui,
-            pos2(right - 19., y + 73.),
-            &clock(duration as u64),
-            12.,
-            DIM,
-        );
-        if let Some(v) = slider(
-            ui,
-            rect(left + 47., y + 62., len - 94., 22.),
-            (self.now.pos / duration.max(1.)).min(1.),
-        ) {
-            if duration > 0. {
-                self.engine.send(Command::Seek(v * duration));
-            }
-        }
-        if button(
-            ui,
-            rect(w - 237., y + 30., 36., 36.),
-            ic::QUEUE,
-            "A continuación",
-            if self.page == Page::Queue { AQUA } else { DIM },
-        ) {
-            self.go(Page::Queue)
-        }
-        if button(
-            ui,
-            rect(w - 192., y + 30., 36., 36.),
-            if self.muted || self.db.volume() == 0. {
-                ic::SPEAKER_X
-            } else {
-                ic::SPEAKER_HIGH
-            },
-            "Silenciar o activar",
-            WHITE,
-        ) {
-            self.muted = !self.muted;
-            self.adjust()
-        }
-        let volume = if self.muted { 0. } else { self.db.volume() };
-        if let Some(v) = slider(ui, rect(w - 155., y + 37., 84., 22.), volume) {
-            self.muted = false;
-            self.db.volumes[self.db.game as usize] = v;
-            self.adjust();
-        }
-        center(
-            ui,
-            pos2(w - 50., y + 48.),
-            &format!("{:.0}%", volume * 100.),
-            13.,
-            if self.db.game { MINT } else { DIM },
-        );
     }
     fn dialog(&mut self, ctx: &Context) {
         if self.new_list.is_none() && self.adding.is_none() {
@@ -882,7 +549,7 @@ impl App {
             .frame(
                 Frame::window(&ctx.style())
                     .inner_margin(22)
-                    .corner_radius(26),
+                    .corner_radius(12),
             )
             .show(ctx, |ui| {
                 ui.set_width(314.);
@@ -908,13 +575,14 @@ impl App {
                             self.changed();
                             close = true;
                         } else {
-                            ui.colored_label(AQUA, "Elige un nombre nuevo.");
+                            ui.colored_label(GREEN, "Elige un nombre nuevo.");
                         }
                     }
                 } else if let Some(id) = self.adding {
                     ui.heading("Guardar en playlists");
                     ui.label(&self.db.tracks[id].title);
                     ScrollArea::vertical()
+                        .auto_shrink([false, true])
                         .drag_to_scroll(false)
                         .max_height(230.)
                         .show(ui, |ui| {
@@ -958,20 +626,31 @@ impl App {
             .frame(
                 Frame::window(&ctx.style())
                     .inner_margin(25)
-                    .corner_radius(26),
+                    .corner_radius(12),
             )
             .show(ctx, |ui| {
                 ui.set_width(336.);
-                ui.spacing_mut().item_spacing.y = 14.;
+                ui.spacing_mut().item_spacing.y = 10.;
                 ui.horizontal(|ui| {
-                    ui.heading("Apariencia");
+                    ui.heading("Ajustes de Nextbox");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Listo").clicked() {
                             close = true;
                         }
                     });
                 });
-                ui.label("Color del cristal");
+                ui.label(RichText::new("Interfaz").strong().size(16.));
+                changed |= ui
+                    .checkbox(&mut self.db.reduce_motion, "Reducir movimiento")
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut self.db.flat, "Barra de reproducción negra sin cristal")
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut self.db.compact, "Biblioteca compacta")
+                    .changed();
+                ui.separator();
+                ui.label(RichText::new("Liquid Glass").strong().size(16.));
                 ui.horizontal(|ui| {
                     for (tone, name, color) in [
                         (Tone::Mint, "Menta", MINT),
@@ -1004,8 +683,38 @@ impl App {
                     changed = true;
                 }
                 changed |= ui
-                    .checkbox(&mut self.db.classic, "Reproductor en crema clásico")
+                    .checkbox(&mut self.db.classic, "Reproductor ampliado en crema")
                     .changed();
+                ui.separator();
+                let now = Instant::now();
+                let remaining = self.desk.sleep.and_then(|t| t.checked_duration_since(now));
+                ui.label(
+                    RichText::new(remaining.map_or("Temporizador de pausa".into(), |d| {
+                        format!("Pausa en {} min", d.as_secs() / 60 + 1)
+                    }))
+                    .strong()
+                    .size(16.),
+                );
+                ui.horizontal(|ui| {
+                    for n in [0, 15, 30, 45, 60] {
+                        let label = if n == 0 {
+                            "Desactivar".to_string()
+                        } else {
+                            format!("{n} min")
+                        };
+                        if ui
+                            .selectable_label(n == 0 && remaining.is_none(), label)
+                            .clicked()
+                        {
+                            self.desk.sleep = (n != 0).then_some(now + Duration::from_secs(n * 60));
+                            self.engine.send(Command::Sleep(self.desk.sleep));
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                });
+                if remaining.is_some() {
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
             });
         if close || res.should_close() {
             self.scene.settings = false;
@@ -1015,537 +724,1527 @@ impl App {
             ctx.request_repaint();
         }
     }
-    fn feed(&mut self, f: catalog::Feed) {
-        self.scene.focus = 0;
-        self.scene.shelf = 0;
-        self.scene.all = false;
-        self.scene.focus_at = 0.;
-        self.online.request(f);
-    }
-    fn home(&mut self) {
-        self.online.input.clear();
-        self.scene.all = false;
-        if self.online.feed != catalog::Feed::Home {
-            self.feed(catalog::Feed::Home)
-        }
-    }
-    fn select_feature(&mut self, ctx: &Context, step: isize) {
-        let len = self.online.songs.len();
-        if len == 0 {
-            return;
-        }
-        self.scene.focus = (self.scene.focus as isize + step).rem_euclid(len as isize) as usize;
-        self.scene.focus_at = ctx.input(|i| i.time);
-        ctx.request_repaint();
-    }
-    fn online_bar(&mut self, ui: &mut Ui, w: f32, y: f32) {
-        let Some(song) = self.online.songs.get(self.scene.focus).cloned() else {
-            return;
-        };
-        let art = rect(34., y + 18., 58., 58.);
-        picture(ui, art, self.online.pics.get(&song.id), 18);
-        let mid = w * 0.5;
-        title(ui, 106., y + 36., &song.name, 16., WHITE, mid - 230.);
-        title(ui, 106., y + 59., &song.artist, 13., DIM, mid - 230.);
-        if hit(ui, rect(34., y + 11., mid - 154., 74.), Sense::click())
-            .on_hover_text("Reproducir en Nextbox")
+}
+impl App {
+    fn header(&mut self, ui: &mut Ui, w: f32) {
+        Image::new(&self.logo).paint_at(ui, rect(19., 13., 38., 38.));
+        if hit(ui, rect(12., 8., 52., 48.), Sense::click())
+            .on_hover_text("Nextbox · Inicio")
             .clicked()
         {
-            self.play_online(self.scene.focus);
-        }
-        let cy = y + 47.;
-        for (d, icon, tip) in [
-            (-1, ic::SKIP_BACK, "Portada anterior"),
-            (1, ic::SKIP_FORWARD, "Portada siguiente"),
-        ] {
-            if button(
-                ui,
-                rect(mid + 66. * d as f32 - 21., cy - 21., 42., 42.),
-                icon,
-                tip,
-                WHITE,
-            ) {
-                self.select_feature(ui.ctx(), d);
-            }
-        }
-        let play = rect(mid - 26., cy - 26., 52., 52.);
-        let res = hit(ui, play, Sense::click());
-        mint_button(ui, play, res.hovered());
-        glyph(ui, play.center() + vec2(1., 0.), ic::PLAY, 23., BG);
-        if res.on_hover_text("Escuchar en Nextbox").clicked() {
-            self.play_online(self.scene.focus);
-        }
-        if pill(
-            ui,
-            rect(w - 231., cy - 20., 137., 40.),
-            ic::RADIO,
-            "Crear radio",
-            false,
-        ) {
-            self.feed(catalog::Feed::Radio(song.id, song.name));
-        }
-        if button(
-            ui,
-            rect(w - 80., cy - 20., 40., 40.),
-            ic::QUEUE,
-            "A continuación",
-            WHITE,
-        ) {
-            self.go(Page::Queue);
-        }
-    }
-    fn discover(&mut self, ui: &mut Ui, w: f32, bottom: f32) {
-        use catalog::Feed;
-        if !self.online.started {
             self.feed(Feed::Home)
         }
-        let x = 244.;
-        let span = w - x - 30.;
-        let search = rect(x, 22., (w - 248. - 318.).min(478.), 44.);
-        center(
-            ui,
-            search.left_center() + vec2(25., 0.),
-            ic::MAGNIFYING_GLASS,
-            21.,
-            WHITE,
-        );
-        let input = ui.put(
-            search.shrink2(vec2(46., 10.)),
-            TextEdit::singleline(&mut self.online.input)
-                .id_salt("music-search")
-                .char_limit(140)
-                .font(FontId::proportional(16.))
-                .hint_text(if w < 930. {
-                    "Buscar música"
-                } else {
-                    "Buscar canciones o artistas"
-                })
-                .frame(false),
-        );
-        if !self.online.input.is_empty()
-            && button(
+        for (x, forward, icon, tip, enabled) in [
+            (
+                93.,
+                false,
+                ic::CARET_LEFT,
+                "Atrás",
+                !self.desk.back.is_empty(),
+            ),
+            (
+                133.,
+                true,
+                ic::CARET_RIGHT,
+                "Adelante",
+                !self.desk.forward.is_empty(),
+            ),
+        ] {
+            if btn(
                 ui,
-                rect(search.right() - 41., 26., 35., 35.),
-                ic::X,
-                "Limpiar",
-                WHITE,
-            )
-        {
-            self.home();
+                x,
+                32.,
+                icon,
+                tip,
+                if enabled {
+                    WHITE
+                } else {
+                    Color32::from_gray(96)
+                },
+            ) && enabled
+            {
+                self.step(forward)
+            }
         }
-        if button(ui, rect(x + 5., 24., 39., 39.), "", "Buscar", WHITE)
+        let width = (w - 398.).min(478.);
+        let x = (w - width) * 0.5 + 23.;
+        let h = pos2(x - 36., 32.);
+        let home = hit(
+            ui,
+            Rect::from_center_size(h, Vec2::splat(48.)),
+            Sense::click(),
+        );
+        ui.painter().circle_filled(
+            h,
+            24.,
+            if home.hovered() {
+                TILE
+            } else {
+                Color32::from_gray(31)
+            },
+        );
+        if self.page == Page::Online && self.online.feed == Feed::Home {
+            glyph(ui, h, ic::HOUSE, 25., WHITE)
+        } else {
+            center(ui, h, ic::HOUSE, 25., DIM)
+        }
+        if home.on_hover_text("Inicio").clicked() {
+            self.feed(Feed::Home)
+        }
+        let area = rect(x, 8., width, 48.);
+        block(
+            ui,
+            area,
+            24,
+            if ui.rect_contains_pointer(area) {
+                SIDE
+            } else {
+                Color32::from_gray(31)
+            },
+        );
+        if !self.db.flat {
+            glass::bubble(ui, area, false);
+        }
+        let input = field(
+            ui,
+            rect(x + 50., 19., width - 108., 26.),
+            &mut self.online.input,
+            "¿Qué quieres reproducir?",
+            "music-search",
+        );
+        if !self.scene.settings
+            && self.new_list.is_none()
+            && self.adding.is_none()
+            && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::K))
+        {
+            input.request_focus();
+        }
+        if input.has_focus() {
+            ui.painter()
+                .rect_stroke(area, 24, Stroke::new(2., WHITE), StrokeKind::Inside);
+        }
+        if btn(ui, x + 24., 32., ic::MAGNIFYING_GLASS, "Buscar", DIM)
             || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
         {
-            let q = self.online.input.trim().to_owned();
+            let q = self.online.input.trim().to_string();
             if q.is_empty() {
-                input.request_focus();
+                input.request_focus()
             } else {
                 self.feed(Feed::Search(q))
             }
         }
-        if pill(
-            ui,
-            rect(w - 284., 23., 151., 42.),
-            ic::CHART_BAR,
-            "Top Ecuador",
-            self.online.feed == Feed::Charts,
-        ) {
-            self.online.input.clear();
-            self.feed(Feed::Charts)
-        }
-        if circle(ui, pos2(w - 99., 44.), ic::ARROW_CLOCKWISE, "Actualizar") {
-            self.feed(self.online.feed.clone())
-        }
-        if circle(ui, pos2(w - 46., 44.), ic::PALETTE, "Apariencia") {
-            self.scene.settings = true
-        }
-        if self.online.songs.is_empty() {
-            if self.online.failed {
-                let cy = bottom * 0.5;
-                title(ui, x, cy - 42., "No hay resultados", 32., WHITE, span);
-                text(
-                    ui,
-                    x,
-                    cy,
-                    "Prueba otra búsqueda o revisa tu conexión.",
-                    16.,
-                    DIM,
-                );
-                if pill(
-                    ui,
-                    rect(x, cy + 36., 131., 43.),
-                    ic::ARROW_CLOCKWISE,
-                    "Reintentar",
-                    true,
-                ) {
-                    self.feed(self.online.feed.clone())
-                }
-                if pill(
-                    ui,
-                    rect(x + 143., cy + 36., 155., 43.),
-                    ic::COMPASS,
-                    "Descubre",
-                    false,
-                ) {
-                    self.online.input.clear();
-                    self.feed(Feed::Home);
-                }
-            } else {
-                let cy = bottom * 0.46;
-                title(ui, x, cy - 16., "Buscando música…", 30., WHITE, span);
-                for i in 0..4 {
-                    block(
-                        ui,
-                        rect(
-                            x + i as f32 * (span + 14.) / 4.,
-                            cy + 50.,
-                            (span - 42.) / 4.,
-                            (bottom - cy - 80.).min(span / 4.),
-                        ),
-                        19,
-                        TILE,
-                    );
-                }
-            }
-            return;
-        }
-        self.scene.focus = self.scene.focus.min(self.online.songs.len() - 1);
-        let home = self.online.feed == Feed::Home && !self.scene.all;
-        if home {
-            let height = bottom - 80.;
-            let side = (height * 0.30).min(218.);
-            let cols = (((span + 18.) / (side + 18.)).ceil() as usize).clamp(4, 9);
-            let gap = if cols > 6 { 14. } else { 18. };
-            let size = ((span + gap) / cols as f32 - gap).min(side);
-            let row = bottom - size - 78.;
-            self.feature(ui, x, span, rect(x, 82., span, row - 152.));
-            let y = row - 34.;
-            title(ui, x, y, "Para ti", 26., WHITE, span - 245.);
-            if pill(
-                ui,
-                rect(w - 247., y - 18., 117., 36.),
-                ic::SQUARES_FOUR,
-                "Ver todo",
-                false,
-            ) {
-                self.scene.all = true;
-            }
-            let count = self.online.songs.len().saturating_sub(1);
-            let last = count.saturating_sub(cols);
-            if button(
-                ui,
-                rect(w - 111., y - 18., 36., 36.),
-                ic::CARET_LEFT,
-                "Atrás",
-                WHITE,
-            ) {
-                self.scene.shelf = self.scene.shelf.checked_sub(cols).unwrap_or(last);
-            }
-            if button(
-                ui,
-                rect(w - 65., y - 18., 36., 36.),
-                ic::CARET_RIGHT,
-                "Más música",
-                WHITE,
-            ) {
-                self.scene.shelf = if self.scene.shelf >= last {
-                    0
-                } else {
-                    (self.scene.shelf + cols).min(last)
-                };
-            }
-            self.scene.shelf = self.scene.shelf.min(last);
-            for i in 0..cols.min(count) {
-                let mut idx = self.scene.shelf + i;
-                if idx >= self.scene.focus {
-                    idx += 1;
-                }
-                let r = rect(
-                    x + i as f32 * ((span - size) / (cols - 1) as f32),
-                    row,
-                    size,
-                    size,
-                );
-                if let Some(action) = self.tile(ui, idx, r) {
-                    self.tile_action(idx, action);
-                    break;
-                }
-            }
-        } else {
-            if circle(ui, pos2(x + 21., 114.), ic::ARROW_LEFT, "Volver a Descubre") {
-                self.home();
-            }
-            title(
-                ui,
-                x + 59.,
-                114.,
-                &if self.scene.all {
-                    "Para ti".into()
-                } else {
-                    self.online.feed.title()
-                },
-                29.,
-                WHITE,
-                span - 60.,
-            );
-            let cols = ((span / 170.) as usize).clamp(3, 8);
-            let cell = (span - 10.) / cols as f32;
-            let side = cell - 17.;
-            let mut grid =
-                ui.new_child(UiBuilder::new().max_rect(rect(x, 159., span, bottom - 175.)));
-            let mut action = None;
-            ScrollArea::vertical()
-                .drag_to_scroll(false)
-                .id_salt(("songs-online", self.online.feed.title()))
-                .show_rows(
-                    &mut grid,
-                    side + 73.,
-                    self.online.songs.len().div_ceil(cols),
-                    |ui, range| {
-                        for row in range {
-                            let (r, _) = ui
-                                .allocate_exact_size(vec2(span - 14., side + 73.), Sense::hover());
-                            for i in 0..cols {
-                                let idx = row * cols + i;
-                                let img = Rect::from_min_size(
-                                    r.min + vec2(i as f32 * cell, 0.),
-                                    vec2(side, side),
-                                );
-                                if let Some(a) = self.tile(ui, idx, img) {
-                                    action = Some((idx, a))
-                                }
-                            }
-                        }
-                    },
-                );
-            if let Some((idx, a)) = action {
-                self.tile_action(idx, a);
-            }
-        }
-    }
-    fn tile(&self, ui: &mut Ui, i: usize, r: Rect) -> Option<bool> {
-        let song = self.online.songs.get(i)?;
-        let res = ui
-            .interact(
-                r,
-                ui.make_persistent_id(("cover", &song.id)),
-                Sense::click(),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand);
-        let hover = res.hovered();
-        let art = if hover { r.translate(vec2(0., -4.)) } else { r };
-        picture(ui, art, self.online.pics.get(&song.id), 15);
-        if hover {
-            let play = rect(art.right() - 50., art.bottom() - 50., 40., 40.);
-            mint_button(ui, play, false);
-            glyph(ui, play.center(), ic::PLAY, 18., BG);
-        }
-        let y = r.bottom();
-        title(
-            ui,
-            r.left() + 1.,
-            y + 20.,
-            &song.name,
-            15.,
-            WHITE,
-            r.width() - 29.,
-        );
-        title(
-            ui,
-            r.left() + 1.,
-            y + 41.,
-            &song.artist,
-            13.,
-            DIM,
-            r.width() - 11.,
-        );
-        if button(
-            ui,
-            rect(r.right() - 27., y + 5., 31., 31.),
-            ic::RADIO,
-            "Canciones similares",
-            DIM,
-        ) {
-            return Some(true);
-        }
-        res.on_hover_text(format!("{} · {}", song.name, song.artist))
-            .clicked()
-            .then_some(false)
-    }
-    fn tile_action(&mut self, idx: usize, radio: bool) {
-        let song = &self.online.songs[idx];
-        if radio {
-            self.feed(catalog::Feed::Radio(song.id.clone(), song.name.clone()));
-        } else {
-            self.scene.focus = idx;
-            self.play_online(self.scene.focus);
-        }
-    }
-    fn feature(&mut self, ui: &mut Ui, x: f32, span: f32, r: Rect) {
-        let song = self.online.songs[self.scene.focus].clone();
-        let cy = r.center().y;
-        let h = r.height().max(124.);
-        let size = (h - 12.).clamp(112., (span * 0.31).max(112.));
-        let compact = h < 207.;
-        let dy = if compact { 32. } else { 51. };
-        let at = ui.input(|i| i.time) - self.scene.focus_at;
-        let slide = if self.scene.focus_at > 0. && (0.0..0.38).contains(&at) {
-            ui.ctx().request_repaint();
-            (1. - at as f32 / 0.38).powi(3)
-        } else {
-            0.
-        };
-        let art = rect(
-            x + span * 0.937 - size * 1.37 + slide * 35.,
-            cy - size / 2.,
-            size,
-            size,
-        );
-        let record = art
-            .shrink(size * 0.014)
-            .translate(vec2(size * (0.435 - 0.30 * slide), 0.));
-        self.scene.vinyl(ui, record);
-        let width = (art.left() - x - 39. - slide * 35.).max(218.);
-        let by = cy - 1.56 * dy;
-        glyph(ui, pos2(x + 11., by), ic::WAVEFORM, 21., AQUA);
-        title(ui, x + 29., by, "DESTACADA", 12., AQUA, width - 31.);
-        let font = (width * 1.56 / (song.name.chars().count().max(1) as f32)).clamp(
-            if compact { 25. } else { 31. },
-            if compact { 41. } else { 66. },
-        );
-        title(ui, x - 1., cy - 0.73 * dy, &song.name, font, WHITE, width);
-        title(
-            ui,
-            x + 1.,
-            cy + 0.28 * dy,
-            &song.artist,
-            if compact { 16. } else { 20. },
-            DIM,
-            width,
-        );
-        let play = rect(
-            x,
-            cy + 1.39 * dy - 20.,
-            148.,
-            if compact { 38. } else { 46. },
-        );
-        let listen = pill(ui, play, ic::PLAY, "Reproducir", true);
-        let radio = circle(
-            ui,
-            play.right_center() + vec2(36., 0.),
-            ic::RADIO,
-            "Crear radio",
-        );
-        picture(ui, art, self.online.pics.get(&song.id), 18);
-        let cover =
-            hit(ui, art.union(record), Sense::click()).on_hover_text("Reproducir en Nextbox");
-        if listen || cover.clicked() {
-            self.play_online(self.scene.focus);
-        }
-        if radio {
-            self.feed(catalog::Feed::Radio(song.id, song.name));
-            return;
-        }
-        for i in 0..self.online.songs.len().min(5) {
-            let p = pos2(x + span - 4., cy + (i as f32 - 2.) * 18.);
-            let active = i == self.scene.focus % 5;
-            let h = if active { 14. } else { 6. };
-            block(
-                ui,
-                Rect::from_center_size(p, vec2(6., h)),
-                3,
-                if active { AQUA } else { glass::white(100) },
-            );
-            if hit(
-                ui,
-                Rect::from_center_size(p, vec2(24., 18.)),
-                Sense::click(),
-            )
-            .clicked()
-            {
-                self.select_feature(ui.ctx(), i as isize - (self.scene.focus % 5) as isize);
-            }
-        }
-    }
-}
-pub fn glyph(ui: &Ui, pos: Pos2, icon: &str, size: f32, color: Color32) {
-    ui.painter().text(
-        pos,
-        Align2::CENTER_CENTER,
-        icon,
-        FontId::new(size, FontFamily::Name("filled".into())),
-        color,
-    );
-}
-fn circle(ui: &mut Ui, p: Pos2, icon: &str, tip: &str) -> bool {
-    let r = Rect::from_center_size(p, vec2(42., 42.));
-    let res = hit(ui, r, Sense::click());
-    bubble(ui, r, res.hovered());
-    center(
-        ui,
-        p,
-        icon,
-        if res.is_pointer_button_down_on() {
-            18.
-        } else {
-            22.
-        },
-        WHITE,
-    );
-    res.on_hover_text(tip).clicked()
-}
-fn mint_button(ui: &Ui, r: Rect, hover: bool) {
-    let rad = (r.height() / 2.) as u8;
-    for k in [5., 2.] {
-        ui.painter().rect_filled(
-            r.expand(k),
-            rad + k as u8,
-            Color32::from_rgba_premultiplied(1, 13, 12, 16),
-        );
-    }
-    block(
-        ui,
-        r,
-        rad,
-        if hover {
-            Color32::from_rgb(126, 253, 234)
-        } else {
-            MINT
-        },
-    );
-    ui.painter().rect_stroke(
-        r,
-        rad,
-        Stroke::new(1., glass::white(150)),
-        StrokeKind::Inside,
-    );
-    let mut p = ui.painter_at(r.with_max_y(r.center().y));
-    p.set_opacity(0.10);
-    p.rect_filled(r.shrink(2.), rad.saturating_sub(2), WHITE);
-}
-fn picture(ui: &Ui, r: Rect, img: Option<&TextureHandle>, radius: u8) {
-    if let Some(img) = img {
+        let end = area.right();
         block(
             ui,
-            r.translate(vec2(0., 4.)).expand(2.),
-            radius + 2,
-            Color32::from_black_alpha(32),
+            rect(end - 50., 20., 1., 24.),
+            0,
+            Color32::from_gray(117),
         );
-        Image::new(img).corner_radius(radius).paint_at(ui, r);
-    } else {
-        block(ui, r, radius, TILE);
-        center(
+        if self.online.input.is_empty() {
+            if btn(ui, end - 25., 32., ic::COMPASS, "Explorar Top Ecuador", DIM) {
+                self.feed(Feed::Charts)
+            }
+        } else if btn(ui, end - 25., 32., ic::X, "Borrar búsqueda", DIM) {
+            self.feed(Feed::Home)
+        }
+        if btn(
+            ui,
+            w - 143.,
+            32.,
+            ic::FOLDER_PLUS,
+            "Importar una carpeta",
+            DIM,
+        ) {
+            self.pick(ui.ctx(), true)
+        }
+        if btn(
+            ui,
+            w - 99.,
+            32.,
+            ic::GAME_CONTROLLER,
+            "Modo juego · volumen independiente",
+            if self.db.game { GREEN } else { DIM },
+        ) {
+            self.db.game = !self.db.game;
+            self.adjust();
+        }
+        ui.painter()
+            .circle_filled(pos2(w - 44., 32.), 22., Color32::from_gray(32));
+        if btn(
+            ui,
+            w - 44.,
+            32.,
+            ic::GEAR_SIX,
+            "Ajustes y temporizador",
+            WHITE,
+        ) {
+            self.scene.settings = true
+        }
+    }
+    fn emblem(&mut self, ui: &Ui, page: Page, r: Rect) {
+        let (c, icon) = match page {
+            Page::Likes => (Color32::from_rgb(83, 29, 222), ic::HEART),
+            Page::Library => (Color32::from_rgb(0, 97, 74), ic::FOLDER),
+            Page::History => (Color32::from_rgb(57, 48, 96), ic::CLOCK_COUNTER_CLOCKWISE),
+            Page::Queue => (TILE, ic::QUEUE),
+            Page::List(i) => {
+                let ids: Vec<_> = self.db.lists[i].ids.iter().copied().take(4).collect();
+                if let Some(&id) = ids.first() {
+                    if ids.len() == 4 {
+                        let d = r.width() / 2.;
+                        for (i, &id) in ids.iter().enumerate() {
+                            self.desk.thumbs.push(id);
+                            picture(
+                                ui,
+                                rect(
+                                    r.left() + (i % 2) as f32 * d,
+                                    r.top() + (i / 2) as f32 * d,
+                                    d,
+                                    d,
+                                ),
+                                self.texture(id),
+                                1,
+                            );
+                        }
+                    } else {
+                        self.cover(ui, r, id)
+                    }
+                    return;
+                }
+                (TILE, ic::MUSIC_NOTES)
+            }
+            _ => return,
+        };
+        block(ui, r, 5, c);
+        if page == Page::Likes {
+            let mut mesh = Mesh::default();
+            for (p, col) in [
+                (r.left_top(), c),
+                (r.right_top(), Color32::from_rgb(114, 85, 225)),
+                (r.left_bottom(), Color32::from_rgb(136, 121, 231)),
+                (r.right_bottom(), Color32::from_rgb(181, 225, 218)),
+            ] {
+                mesh.colored_vertex(p, col)
+            }
+            mesh.add_triangle(0, 1, 3);
+            mesh.add_triangle(0, 3, 2);
+            ui.painter().add(mesh);
+        }
+        glyph(
             ui,
             r.center(),
-            ic::MUSIC_NOTES,
-            (r.width() * 0.2).min(41.),
-            DIM,
+            icon,
+            r.width() * 0.46,
+            if page == Page::Library { GREEN } else { WHITE },
         );
     }
-    ui.painter().rect_stroke(
-        r,
-        radius,
-        Stroke::new(1., glass::white(46)),
-        StrokeKind::Inside,
-    );
+    fn sidebar(&mut self, ui: &mut Ui, r: Rect) {
+        block(ui, r, 8, PANEL);
+        let x = r.left();
+        let end = r.right();
+        let small = self.db.compact;
+        if btn(
+            ui,
+            x + if small { 36. } else { 28. },
+            94.,
+            ic::BOOKS,
+            "Expandir o contraer biblioteca",
+            WHITE,
+        ) {
+            self.db.compact = !small;
+            self.changed();
+        }
+        if !small {
+            title(
+                ui,
+                x + 50.,
+                94.,
+                "Tu biblioteca",
+                16.,
+                WHITE,
+                r.width() - 94.,
+            );
+        }
+        let add = pos2(
+            if small { x + 36. } else { end - 30. },
+            if small { 136. } else { 94. },
+        );
+        ui.painter().circle_filled(add, 16., Color32::from_gray(31));
+        if btn(ui, add.x, add.y, ic::PLUS, "Crear playlist", DIM) {
+            self.new_list = Some(String::new())
+        }
+        if !small {
+            if chip(
+                ui,
+                rect(x + 16., 123., 84., 32.),
+                "Playlists",
+                self.desk.playlists,
+            ) {
+                self.desk.playlists = !self.desk.playlists
+            }
+            if chip(
+                ui,
+                rect(x + 107., 123., 92., 32.),
+                "Archivos",
+                self.page == Page::Library,
+            ) {
+                self.go(Page::Library)
+            }
+            if btn(
+                ui,
+                x + 28.,
+                181.,
+                if self.desk.find {
+                    ic::X
+                } else {
+                    ic::MAGNIFYING_GLASS
+                },
+                "Buscar en tu biblioteca",
+                DIM,
+            ) {
+                self.desk.find = !self.desk.find;
+                self.desk.filter.clear();
+            }
+            if self.desk.find {
+                field(
+                    ui,
+                    rect(x + 46., 169., r.width() - 58., 26.),
+                    &mut self.desk.filter,
+                    "Buscar playlist",
+                    "playlist-filter",
+                );
+            } else {
+                text(
+                    ui,
+                    end - 108.,
+                    181.,
+                    if self.desk.alphabetical {
+                        "Nombre"
+                    } else {
+                        "Recientes"
+                    },
+                    13.,
+                    DIM,
+                );
+                center(ui, pos2(end - 28., 181.), ic::LIST, 19., DIM);
+                if hit(ui, rect(end - 114., 164., 102., 34.), Sense::click()).clicked() {
+                    self.desk.alphabetical = !self.desk.alphabetical
+                }
+            }
+        }
+        let mut items = vec![(
+            Page::Likes,
+            "Tus me gusta".to_string(),
+            format!("Playlist · {}", quantity(self.db.likes.len())),
+        )];
+        if !self.desk.playlists || small {
+            items.push((
+                Page::History,
+                "Historial".into(),
+                "Escuchado recientemente".into(),
+            ));
+            items.push((
+                Page::Library,
+                "Archivos locales".into(),
+                quantity(self.db.tracks.len() - self.db.remote.len()),
+            ));
+        }
+        let mut lists: Vec<_> = self
+            .db
+            .lists
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, l)| {
+                (
+                    Page::List(i),
+                    l.name.clone(),
+                    format!("Playlist · {}", quantity(l.ids.len())),
+                )
+            })
+            .collect();
+        if self.desk.alphabetical {
+            lists.sort_by_cached_key(|it| it.1.to_lowercase());
+        }
+        items.extend(lists);
+        let q = self.desk.filter.trim().to_lowercase();
+        if !q.is_empty() && !small {
+            items.retain(|it| it.1.to_lowercase().contains(&q));
+        }
+        let mut list = panel(ui, r.shrink(6.).with_min_y(if small { 161. } else { 202. }));
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .id_salt("side")
+            .drag_to_scroll(false)
+            .show_rows(&mut list, 64., items.len(), |ui, range| {
+                for i in range {
+                    let (page, name, kind) = &items[i];
+                    let (area, _) =
+                        ui.allocate_exact_size(vec2(r.width() - 12., 64.), Sense::hover());
+                    let res = hit(ui, area, Sense::click());
+                    if res.hovered() || self.page == *page {
+                        block(
+                            ui,
+                            area,
+                            6,
+                            glass::white(if res.hovered() { 29 } else { 18 }),
+                        );
+                    }
+                    let y = area.center().y;
+                    self.emblem(
+                        ui,
+                        *page,
+                        rect(x + if small { 12. } else { 14. }, y - 24., 48., 48.),
+                    );
+                    if !small {
+                        title(ui, x + 74., y - 10., name, 15., WHITE, r.width() - 90.);
+                        let pin = *page == Page::Likes;
+                        if pin {
+                            glyph(ui, pos2(x + 81., y + 12.), ic::PUSH_PIN, 15., GREEN);
+                        }
+                        let start = if pin { 92. } else { 74. };
+                        title(
+                            ui,
+                            x + start,
+                            y + 12.,
+                            kind,
+                            13.,
+                            DIM,
+                            r.width() - start - 10.,
+                        );
+                    }
+                    if res.on_hover_text(name).clicked() {
+                        self.go(*page)
+                    }
+                }
+            });
+    }
+    fn sync_queue(&mut self, id: Id) {
+        self.engine.send(Command::Reorder(
+            id,
+            self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
+        ));
+        self.gallery.transition(&self.queue, None, id, 0.);
+        self.cache.plan(&self.db, &self.gallery.neighbors);
+        if self.page == Page::Queue {
+            self.filter()
+        }
+    }
+    fn edit_queue(&mut self, id: Id, action: Action) {
+        let Some(current) = self.now.id else {
+            self.queue = vec![id];
+            self.start_queue(0);
+            return;
+        };
+        if current == id {
+            self.note("Esta canción ya está sonando.");
+            return;
+        }
+        self.queue.retain(|&n| n != id);
+        match action {
+            Action::Next => {
+                let idx = self
+                    .queue
+                    .iter()
+                    .position(|&n| n == current)
+                    .map_or(0, |k| k + 1);
+                self.queue.insert(idx, id);
+                self.note("La escucharás a continuación.");
+            }
+            Action::Remove => self.note("Canción retirada de la cola."),
+            _ => {
+                self.queue.push(id);
+                self.note("Añadida al final de la cola.");
+            }
+        }
+        self.sync_queue(current);
+    }
+    fn perform(&mut self, id: Id, action: Action) {
+        match action {
+            Action::Playlist => self.adding = Some(id),
+            Action::Save => self.like(id),
+            Action::Radio => {
+                if let Some(s) = self.db.remote.get(&id) {
+                    self.feed(Feed::Radio(s.id.clone(), s.name.clone()))
+                }
+            }
+            Action::Play => {}
+            _ => self.edit_queue(id, action),
+        }
+    }
+    fn song_action(&mut self, i: usize, action: Action) {
+        let Some(s) = self.online.songs.get(i) else {
+            return;
+        };
+        match action {
+            Action::Radio => self.feed(Feed::Radio(s.id.clone(), s.name.clone())),
+            Action::Play => self.play_online(i),
+            _ => {
+                let id = self.db.register(s);
+                self.changed();
+                self.perform(id, action)
+            }
+        }
+    }
+    fn menu(&self, res: &Response, i: usize) -> Option<(usize, Action)> {
+        let saved = self.db.likes.iter().any(|id| {
+            self.db
+                .remote
+                .get(id)
+                .is_some_and(|s| s.id == self.online.songs[i].id)
+        });
+        track_menu(res, true, false, saved).map(|a| (i, a))
+    }
+    fn song_card(&self, ui: &mut Ui, r: Rect, i: usize, short: bool) -> Option<(usize, Action)> {
+        let song = &self.online.songs[i];
+        let res = hit(ui, if short { r } else { r.expand(8.) }, Sense::click());
+        let active = self
+            .now
+            .id
+            .and_then(|id| self.db.remote.get(&id))
+            .is_some_and(|s| s.id == song.id);
+        let color = if active { GREEN } else { WHITE };
+        let pic = self.online.pics.get(&song.id);
+        let lift = glass::spring(
+            ui.ctx(),
+            res.id.with("lift"),
+            if res.hovered() { 1. } else { 0. },
+            self.db.reduce_motion || self.db.game,
+        )
+        .clamp(0., 1.05);
+        if short {
+            block(ui, r, 5, glass::white((28. + 33. * lift) as u8));
+            picture(
+                ui,
+                Rect::from_min_size(r.min, Vec2::splat(r.height())),
+                pic,
+                4,
+            );
+            let x = r.left() + r.height() + 11.;
+            title(
+                ui,
+                x,
+                r.center().y,
+                &song.name,
+                14.,
+                color,
+                r.right() - x - if res.hovered() { 48. } else { 9. },
+            );
+            if lift > 0.03 {
+                play_dot(
+                    ui,
+                    r.right_center() - vec2(23., 0.),
+                    34. * lift,
+                    true,
+                    GREEN,
+                );
+            }
+        } else {
+            if lift > 0.03 {
+                block(ui, r.expand(8.), 7, glass::white((18. * lift) as u8));
+            }
+            let art =
+                Rect::from_min_size(r.min, Vec2::splat(r.width())).translate(vec2(0., -4. * lift));
+            picture(ui, art, pic, 6);
+            title(
+                ui,
+                r.left(),
+                art.bottom() + 20.,
+                &song.name,
+                15.,
+                color,
+                r.width(),
+            );
+            title(
+                ui,
+                r.left(),
+                art.bottom() + 41.,
+                &song.artist,
+                13.5,
+                DIM,
+                r.width(),
+            );
+            if lift > 0.03 {
+                let dot = art.right_bottom() - vec2(30., 18. + 12. * lift);
+                ui.painter().circle_filled(
+                    dot + vec2(0., 4.),
+                    22. * lift,
+                    Color32::from_black_alpha(95),
+                );
+                play_dot(ui, dot, 44. * lift, true, GREEN);
+            }
+        }
+        let choice = self.menu(&res, i);
+        res.on_hover_text(format!(
+            "{} · {}\nClic derecho para más opciones",
+            song.name, song.artist
+        ));
+        choice
+    }
+    fn discover(&mut self, ui: &mut Ui, r: Rect) {
+        if !self.online.started {
+            self.feed(Feed::Home)
+        }
+        let home = self.online.feed == Feed::Home;
+        let charts = self.online.feed == Feed::Charts;
+        backdrop(
+            ui,
+            r,
+            if home {
+                Color32::from_rgb(70, 54, 132)
+            } else if charts {
+                Color32::from_rgb(10, 97, 80)
+            } else {
+                Color32::from_gray(35)
+            },
+        );
+        let x = r.left() + 22.;
+        let w = r.width() - 44.;
+        let y = r.top() + 16.;
+        if chip(ui, rect(x, y, 63., 32.), "Todo", home && !self.desk.all) {
+            self.feed(Feed::Home)
+        }
+        if chip(
+            ui,
+            rect(x + 71., y, 86., 32.),
+            "Canciones",
+            home && self.desk.all,
+        ) {
+            self.feed(Feed::Home);
+            self.desk.all = true;
+        }
+        if chip(ui, rect(x + 165., y, 112., 32.), "Top Ecuador", charts) {
+            self.feed(Feed::Charts)
+        }
+        if chip(ui, rect(x + 285., y, 95., 32.), "Recientes", false) {
+            self.go(Page::History);
+            return;
+        }
+        if btn(
+            ui,
+            r.right() - 35.,
+            y + 16.,
+            ic::ARROW_CLOCKWISE,
+            "Actualizar",
+            WHITE,
+        ) {
+            self.online.request(self.online.feed.clone());
+        }
+        let count = self.online.songs.len();
+        if count == 0 {
+            let msg = if self.online.loading {
+                "Cargando canciones…"
+            } else if self.online.failed {
+                "No se pudo conectar con el catálogo."
+            } else {
+                "No se encontraron canciones."
+            };
+            center(ui, r.center(), msg, 16., WHITE);
+            if !self.online.loading
+                && chip(
+                    ui,
+                    Rect::from_center_size(r.center() + vec2(0., 53.), vec2(160., 34.)),
+                    "Volver a intentar",
+                    true,
+                )
+            {
+                self.online.request(self.online.feed.clone());
+            }
+            return;
+        }
+        self.scene.focus = self.scene.focus.min(count - 1);
+        let mut pane = panel(ui, r.with_min_y(y + 46.));
+        let mut action = None;
+        let salt = (self.online.feed.title(), self.desk.all);
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .id_salt(salt)
+            .drag_to_scroll(false)
+            .show(&mut pane, |ui| {
+                let mut top = ui.cursor().top() + 4.;
+                let mut start = 0;
+                let cols = ((w + 18.) / 167.).round().clamp(3., 8.) as usize;
+                let size = (w + 18.) / cols as f32 - 18.;
+                if home && !self.desk.all {
+                    let short_cols = if w > 755. { 4 } else { 3 };
+                    let width = (w + 8.) / short_cols as f32 - 8.;
+                    let d = if w < 640. { 48. } else { 56. };
+                    start = if count > short_cols * 2 + cols {
+                        short_cols * 2
+                    } else {
+                        short_cols.min(count)
+                    };
+                    for i in 0..start {
+                        let area = rect(
+                            x + (i % short_cols) as f32 * (width + 8.),
+                            top + (i / short_cols) as f32 * (d + 8.),
+                            width,
+                            d,
+                        );
+                        if ui.is_rect_visible(area) {
+                            action = action.or_else(|| self.song_card(ui, area, i, true));
+                        }
+                    }
+                    top += start.div_ceil(short_cols) as f32 * (d + 8.) + 31.;
+                } else if matches!(self.online.feed, Feed::Search(_)) && count > 1 {
+                    let span = (w * 0.41).min(365.);
+                    let sx = x + span + 22.;
+                    title(
+                        ui,
+                        x,
+                        top + 18.,
+                        "Resultado principal",
+                        if span < 235. { 19. } else { 22. },
+                        WHITE,
+                        span,
+                    );
+                    title(ui, sx, top + 18., "Canciones", 22., WHITE, w - span - 22.);
+                    let feature = rect(x, top + 45., span, 222.);
+                    let res = hit(ui, feature, Sense::click());
+                    block(
+                        ui,
+                        feature,
+                        8,
+                        if res.hovered() {
+                            TILE
+                        } else {
+                            Color32::from_gray(28)
+                        },
+                    );
+                    let s = &self.online.songs[0];
+                    picture(
+                        ui,
+                        rect(x + 19., top + 64., 105., 105.),
+                        self.online.pics.get(&s.id),
+                        6,
+                    );
+                    title(ui, x + 19., top + 204., &s.name, 25., WHITE, span - 35.);
+                    title(ui, x + 19., top + 236., &s.artist, 13.5, DIM, span - 35.);
+                    if res.hovered() {
+                        play_dot(ui, pos2(x + span - 38., top + 139.), 46., true, GREEN);
+                    }
+                    action = self.menu(&res, 0);
+                    start = count.min(4);
+                    for i in 0..start {
+                        let y = top + 72. + i as f32 * 56.;
+                        let item = rect(sx, y - 26., x + w - sx, 52.);
+                        let s = &self.online.songs[i];
+                        let res = hit(ui, item.with_max_x(x + w - 35.), Sense::click());
+                        if res.hovered() {
+                            block(ui, item, 5, glass::white(22));
+                        }
+                        picture(
+                            ui,
+                            rect(sx + 6., y - 20., 40., 40.),
+                            self.online.pics.get(&s.id),
+                            4,
+                        );
+                        title(
+                            ui,
+                            sx + 58.,
+                            y - 9.,
+                            &s.name,
+                            14.,
+                            WHITE,
+                            item.width() - 98.,
+                        );
+                        title(
+                            ui,
+                            sx + 58.,
+                            y + 10.,
+                            &s.artist,
+                            13.,
+                            DIM,
+                            item.width() - 98.,
+                        );
+                        action = action.or_else(|| self.menu(&res, i));
+                        if btn(
+                            ui,
+                            x + w - 16.,
+                            y,
+                            ic::BROADCAST,
+                            "Ir a la radio de la canción",
+                            DIM,
+                        ) {
+                            action = Some((i, Action::Radio));
+                        }
+                    }
+                    top += 307.;
+                } else {
+                    title(
+                        ui,
+                        x,
+                        top + 22.,
+                        &if home {
+                            "Todas las canciones".into()
+                        } else {
+                            self.online.feed.title()
+                        },
+                        29.,
+                        WHITE,
+                        w,
+                    );
+                    top += 60.;
+                }
+                let mut row = 0;
+                while start < count {
+                    if home && !self.desk.all && row < 2 {
+                        title(
+                            ui,
+                            x,
+                            top,
+                            if row == 0 {
+                                "Para ti"
+                            } else {
+                                "Más para explorar"
+                            },
+                            24.,
+                            WHITE,
+                            w - 120.,
+                        );
+                        if row == 0 {
+                            let a = rect(x + w - 97., top - 14., 97., 32.);
+                            let h = hit(ui, a, Sense::click());
+                            title(
+                                ui,
+                                a.left() + 7.,
+                                top + 3.,
+                                "Mostrar todo",
+                                14.,
+                                if h.hovered() { WHITE } else { DIM },
+                                97.,
+                            );
+                            if h.clicked() {
+                                self.desk.back.push(self.location());
+                                self.desk.forward.clear();
+                                self.desk.all = true;
+                            }
+                        }
+                        top += 30.;
+                    } else if row == 0 && matches!(self.online.feed, Feed::Search(_)) {
+                        title(ui, x, top, "Más resultados", 23., WHITE, w);
+                        top += 30.;
+                    }
+                    for j in 0..cols.min(count - start) {
+                        let tile = rect(x + j as f32 * (size + 18.), top, size, size + 54.);
+                        if ui.is_rect_visible(tile) {
+                            action = action.or_else(|| self.song_card(ui, tile, start + j, false));
+                        }
+                    }
+                    start += cols;
+                    top += size
+                        + if row == 0 && home && !self.desk.all {
+                            92.
+                        } else {
+                            76.
+                        };
+                    row += 1;
+                }
+                ui.allocate_space(vec2(w, (top - ui.cursor().top()).max(1.)));
+            });
+        if let Some((i, act)) = action {
+            self.song_action(i, act);
+        }
+    }
+    fn collection(&mut self, ui: &mut Ui, r: Rect) {
+        let (name, color) = match self.page {
+            Page::Likes => ("Tus me gusta", Color32::from_rgb(80, 56, 153)),
+            Page::Library => ("Archivos locales", Color32::from_rgb(22, 90, 75)),
+            Page::History => ("Historial", Color32::from_rgb(59, 55, 101)),
+            Page::List(i) => (
+                self.db.lists[i].name.as_str(),
+                Color32::from_rgb(128, 52, 62),
+            ),
+            _ => ("Cola de reproducción", Color32::from_gray(59)),
+        };
+        let name = name.to_string();
+        backdrop(ui, r, color);
+        let x = r.left() + 20.;
+        let end = r.right() - 20.;
+        let w = end - x;
+        let d = ((r.height() - 275.) * 0.50).clamp(86., 158.);
+        let top = r.top() + 20.;
+        let y = top + d + 41.;
+        self.emblem(ui, self.page, rect(x, top, d, d));
+        let tx = x + d + 22.;
+        text(
+            ui,
+            tx,
+            top + d * 0.16,
+            if matches!(self.page, Page::List(_) | Page::Likes) {
+                "Playlist"
+            } else {
+                "Tu biblioteca"
+            },
+            13.,
+            WHITE,
+        );
+        title(
+            ui,
+            tx,
+            top + d * 0.53,
+            &name,
+            (d * 0.37).min((end - tx) / 8.).max(28.),
+            WHITE,
+            end - tx,
+        );
+        text(
+            ui,
+            tx,
+            top + d - 11.,
+            &format!("Nextbox  •  {}", quantity(self.visible.len())),
+            14.,
+            WHITE,
+        );
+        if play_button(ui, pos2(x + 24., y), 48., true, GREEN) {
+            self.play(0, false)
+        }
+        if btn(ui, x + 81., y, ic::SHUFFLE, "Reproducción aleatoria", DIM) {
+            self.play(0, true)
+        }
+        if self.page == Page::Library {
+            if btn(ui, x + 122., y, ic::FILE_PLUS, "Añadir archivos", DIM) {
+                self.pick(ui.ctx(), false)
+            }
+            if btn(ui, x + 162., y, ic::FOLDER_PLUS, "Añadir carpeta", DIM) {
+                self.pick(ui.ctx(), true)
+            }
+        }
+        let width = (w * 0.45).min(241.);
+        block(
+            ui,
+            rect(end - width, y - 17., width, 34.),
+            6,
+            glass::white(17),
+        );
+        center(
+            ui,
+            pos2(end - width + 19., y),
+            ic::MAGNIFYING_GLASS,
+            18.,
+            DIM,
+        );
+        if field(
+            ui,
+            rect(end - width + 35., y - 12., width - 44., 24.),
+            &mut self.query,
+            "Buscar en esta lista",
+            "local-filter",
+        )
+        .changed()
+        {
+            self.filter();
+        }
+        let album = x + w * 0.52;
+        let show_album = w >= 570.;
+        text(ui, x + 12., y + 50., "#", 14., DIM);
+        text(ui, x + 43., y + 50., "Título", 14., DIM);
+        if show_album {
+            text(ui, album, y + 50., "Álbum", 14., DIM);
+        }
+        center(ui, pos2(end - 68., y + 50.), ic::CLOCK, 17., DIM);
+        block(ui, rect(x, y + 67., w, 1.), 0, glass::white(37));
+        if self.visible.is_empty() {
+            let msg = if !self.query.is_empty() {
+                "No hay coincidencias."
+            } else {
+                match self.page {
+                    Page::Library => "Arrastra música aquí o añade una carpeta.",
+                    Page::Likes => "Usa el botón + de una canción para guardarla.",
+                    Page::List(_) => "Usa el icono de lista para añadir canciones.",
+                    _ => "Reproduce una canción para verla aquí.",
+                }
+            };
+            center(
+                ui,
+                pos2(r.center().x, (y + 74. + r.bottom()) / 2.),
+                msg,
+                15.,
+                DIM,
+            );
+            return;
+        }
+        let mut list = panel(ui, rect(x, y + 74., w, (r.bottom() - y - 74.).max(1.)));
+        let mut select = None;
+        let mut fav = None;
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .drag_to_scroll(false)
+            .id_salt((self.page, &self.query))
+            .show_rows(&mut list, 56., self.visible.len(), |ui, range| {
+                for i in range {
+                    let id = self.visible[i];
+                    let (row, _) = ui.allocate_exact_size(vec2(w, 56.), Sense::hover());
+                    let cy = row.center().y;
+                    let res = hit(ui, row.with_max_x(end - 128.), Sense::click());
+                    let current = self.now.id == Some(id);
+                    if res.hovered() || current {
+                        block(
+                            ui,
+                            row,
+                            5,
+                            glass::white(if res.hovered() { 25 } else { 12 }),
+                        );
+                    }
+                    if res.hovered() {
+                        glyph(ui, pos2(x + 16., cy), ic::PLAY, 17., WHITE)
+                    } else if current && self.now.playing {
+                        glyph(ui, pos2(x + 16., cy), ic::EQUALIZER, 19., GREEN)
+                    } else {
+                        center(ui, pos2(x + 16., cy), &(i + 1).to_string(), 14., DIM)
+                    }
+                    self.cover(ui, rect(x + 43., cy - 20., 40., 40.), id);
+                    let t = &self.db.tracks[id];
+                    let space = if show_album { album - 12. } else { end - 130. } - x - 96.;
+                    title(
+                        ui,
+                        x + 96.,
+                        cy - 10.,
+                        &t.title,
+                        15.,
+                        if current { GREEN } else { WHITE },
+                        space,
+                    );
+                    title(ui, x + 96., cy + 11., &t.artist, 13., DIM, space);
+                    if show_album {
+                        title(ui, album, cy, &t.album, 13., DIM, end - 135. - album);
+                    }
+                    center(
+                        ui,
+                        pos2(end - 68., cy),
+                        &if t.seconds > 0 {
+                            clock(t.seconds)
+                        } else {
+                            "—".into()
+                        },
+                        13.,
+                        DIM,
+                    );
+                    let saved = self.db.likes.contains(&id);
+                    if let Some(action) = track_menu(
+                        &res,
+                        self.db.remote.contains_key(&id),
+                        self.page == Page::Queue && !current,
+                        saved,
+                    ) {
+                        select = Some((i, action));
+                    }
+                    if btn(
+                        ui,
+                        end - 112.,
+                        cy,
+                        if saved {
+                            ic::CHECK_CIRCLE
+                        } else {
+                            ic::PLUS_CIRCLE
+                        },
+                        "Tus me gusta",
+                        if saved { GREEN } else { DIM },
+                    ) {
+                        fav = Some(id)
+                    }
+                    if btn(
+                        ui,
+                        end - 22.,
+                        cy,
+                        ic::LIST_PLUS,
+                        "Añadir o quitar de playlists",
+                        DIM,
+                    ) {
+                        self.adding = Some(id)
+                    }
+                }
+            });
+        if let Some((i, act)) = select {
+            if act == Action::Play {
+                self.play(i, false)
+            } else {
+                self.perform(self.visible[i], act)
+            }
+        }
+        if let Some(id) = fav {
+            self.like(id)
+        }
+    }
+    fn details(&mut self, ui: &mut Ui, r: Rect) {
+        block(ui, r, 8, PANEL);
+        let mut pane = panel(ui, r.shrink(16.));
+        let ui = &mut pane;
+        let x = r.left() + 16.;
+        let end = r.right() - 16.;
+        let w = end - x;
+        let active = self.now.id;
+        let y = r.top() + 29.;
+        title(
+            ui,
+            x,
+            y,
+            if active.is_some() {
+                "En reproducción"
+            } else {
+                "Sugerencias"
+            },
+            16.,
+            WHITE,
+            w - 70.,
+        );
+        if active.is_some() && btn(ui, end - 47., y, ic::ARROWS_OUT_SIMPLE, "Ampliar", DIM) {
+            self.gallery.open = true
+        }
+        if btn(ui, end - 12., y, ic::X, "Cerrar panel", DIM) {
+            self.db.hide_panel = true;
+            self.changed();
+        }
+        let focus = self.scene.focus;
+        let side = w.min((r.height() - 234.).max(130.));
+        let art = rect(x + (w - side) * 0.5, r.top() + 58., side, side);
+        let cy = art.bottom() + 33.;
+        let (name, artist) = if let Some(id) = active {
+            self.cover(ui, art, id);
+            let t = &self.db.tracks[id];
+            (t.title.clone(), t.artist.clone())
+        } else if let Some(s) = self.online.songs.get(focus) {
+            picture(ui, art, self.online.pics.get(&s.id), 7);
+            (s.name.clone(), s.artist.clone())
+        } else {
+            Image::new(&self.logo).paint_at(ui, art.shrink(side * 0.23));
+            center(ui, pos2(r.center().x, cy), "Elige una canción", 16., DIM);
+            return;
+        };
+        let cover = hit(ui, art, Sense::click());
+        if cover.hovered() {
+            play_dot(
+                ui,
+                art.right_bottom() - vec2(34., 34.),
+                48.,
+                !self.now.playing,
+                GREEN,
+            );
+        }
+        if cover.clicked() {
+            if active.is_some() {
+                self.toggle()
+            } else {
+                self.play_online(focus)
+            }
+        }
+        title(ui, x, cy, &name, 22., WHITE, w - 40.);
+        title(
+            ui,
+            x,
+            cy + 25.,
+            if self.now.loading {
+                "Preparando audio…"
+            } else {
+                &artist
+            },
+            13.5,
+            DIM,
+            w - 35.,
+        );
+        if let Some(id) = active {
+            self.save_button(ui, pos2(end - 13., cy + 9.), id)
+        } else if btn(
+            ui,
+            end - 13.,
+            cy + 10.,
+            ic::PLUS_CIRCLE,
+            "Guardar en Tus me gusta",
+            DIM,
+        ) {
+            let id = self.db.register(&self.online.songs[focus]);
+            self.like(id)
+        }
+        let top = cy + 60.;
+        let group = rect(x, top, w, r.bottom() - top - 16.);
+        block(ui, group, 9, Color32::from_gray(32));
+        title(
+            ui,
+            x + 13.,
+            top + 24.,
+            if active.is_some() {
+                "A continuación"
+            } else {
+                "Más canciones"
+            },
+            15.,
+            WHITE,
+            w - 84.,
+        );
+        if active.is_some() {
+            if btn(
+                ui,
+                end - 24.,
+                top + 24.,
+                ic::QUEUE,
+                "Abrir la cola completa",
+                DIM,
+            ) {
+                self.go(Page::Queue)
+            }
+        } else {
+            for (dx, delta, icon) in [(52., -1, ic::CARET_LEFT), (21., 1, ic::CARET_RIGHT)] {
+                if btn(ui, end - dx, top + 24., icon, "Cambiar sugerencia", DIM)
+                    && !self.online.songs.is_empty()
+                {
+                    self.scene.focus = (focus as isize + delta)
+                        .rem_euclid(self.online.songs.len() as isize)
+                        as usize;
+                }
+            }
+        }
+        let first = active
+            .and_then(|id| self.queue.iter().position(|&i| i == id))
+            .map_or(focus + 1, |k| k + 1);
+        let count = if active.is_some() {
+            self.queue.len()
+        } else {
+            self.online.songs.len()
+        };
+        if first >= count {
+            center(
+                ui,
+                pos2(r.center().x, top + 70.),
+                "Fin de la lista",
+                14.,
+                DIM,
+            );
+        }
+        for j in 0..count.saturating_sub(first).min(4) {
+            let i = first + j;
+            let cy = top + 75. + j as f32 * 58.;
+            if cy + 24. > group.bottom() {
+                break;
+            }
+            let row = rect(x + 5., cy - 27., w - 10., 54.);
+            let h = hit(ui, row, Sense::click());
+            if h.hovered() {
+                block(ui, row, 5, glass::white(24));
+            }
+            let tile = rect(x + 13., cy - 21., 42., 42.);
+            let (name, artist) = if active.is_some() {
+                let id = self.queue[i];
+                self.cover(ui, tile, id);
+                let t = &self.db.tracks[id];
+                (&t.title, &t.artist)
+            } else {
+                let s = &self.online.songs[i];
+                picture(ui, tile, self.online.pics.get(&s.id), 4);
+                (&s.name, &s.artist)
+            };
+            title(ui, x + 66., cy - 9., name, 14., WHITE, w - 76.);
+            title(ui, x + 66., cy + 11., artist, 13., DIM, w - 76.);
+            if h.clicked() {
+                if active.is_some() {
+                    self.engine.send(Command::Jump(i))
+                } else {
+                    self.play_online(i)
+                }
+            }
+        }
+    }
+    pub(super) fn mix_queue(&mut self) {
+        if let Some(id) = self.now.id {
+            if let Some(k) = self.queue.iter().position(|&i| i == id) {
+                if k + 2 >= self.queue.len() {
+                    self.note("No quedan suficientes canciones para mezclar.");
+                    return;
+                }
+                fastrand::shuffle(&mut self.queue[k + 1..]);
+                self.sync_queue(id);
+                self.note("Se mezclaron las canciones siguientes.");
+            }
+        } else if self.page == Page::Online && !self.online.songs.is_empty() {
+            self.queue = self
+                .online
+                .songs
+                .iter()
+                .map(|s| self.db.register(s))
+                .collect();
+            fastrand::shuffle(&mut self.queue);
+            self.changed();
+            self.start_queue(0)
+        } else {
+            self.play(0, true)
+        }
+    }
+    fn skip(&mut self, step: isize) {
+        if self.now.id.is_some() {
+            self.engine.send(if step > 0 {
+                Command::Next
+            } else {
+                Command::Prev
+            })
+        } else if self.page == Page::Online && !self.online.songs.is_empty() {
+            self.scene.focus = (self.scene.focus as isize + step)
+                .rem_euclid(self.online.songs.len() as isize)
+                as usize;
+        }
+    }
+    fn transport(&mut self, ui: &mut Ui, w: f32, y: f32) {
+        if !self.db.flat {
+            self.scene.dock(ui, &self.db, rect(0., y, w, 84.));
+        }
+        let mid = w / 2.;
+        let cy = y + 42.;
+        let span = (w - 530.).clamp(290., 635.);
+        let left = mid - span / 2.;
+        let r = rect(16., cy - 28., 56., 56.);
+        if let Some(id) = self.now.id {
+            picture(ui, r, self.art.as_ref().or_else(|| self.texture(id)), 5);
+            if hit(ui, r, Sense::click())
+                .on_hover_text("Ampliar reproductor · F11")
+                .clicked()
+            {
+                self.gallery.open = true;
+            }
+            let t = &self.db.tracks[id];
+            let width = left - 146.;
+            title(ui, 86., cy - 9., &t.title, 15., WHITE, width);
+            title(
+                ui,
+                86.,
+                cy + 12.,
+                if self.now.loading {
+                    "Preparando audio…"
+                } else {
+                    &t.artist
+                },
+                13.,
+                DIM,
+                width,
+            );
+            let len = ui
+                .painter()
+                .layout_no_wrap(
+                    t.title.clone(),
+                    FontId::new(15., FontFamily::Name("heading".into())),
+                    WHITE,
+                )
+                .size()
+                .x;
+            self.save_button(ui, pos2(109. + width.min(len), cy), id);
+            if w >= 1010.
+                && btn(
+                    ui,
+                    138. + width.min(len),
+                    cy,
+                    ic::LIST_PLUS,
+                    "Guardar en playlist",
+                    DIM,
+                )
+            {
+                self.adding = Some(id)
+            }
+        } else if self.page == Page::Online {
+            if let Some(s) = self.online.songs.get(self.scene.focus) {
+                picture(ui, r, self.online.pics.get(&s.id), 5);
+                title(ui, 86., cy - 9., &s.name, 15., WHITE, left - 100.);
+                title(ui, 86., cy + 12., &s.artist, 13., DIM, left - 100.);
+                if hit(ui, r, Sense::click()).clicked() {
+                    self.play_online(self.scene.focus)
+                }
+            }
+        }
+        let row = y + 27.;
+        if btn(
+            ui,
+            mid - 92.,
+            row,
+            ic::SHUFFLE,
+            "Mezclar las siguientes",
+            DIM,
+        ) {
+            self.mix_queue()
+        }
+        if btn(ui, mid - 48., row, ic::SKIP_BACK, "Anterior", DIM) {
+            self.skip(-1)
+        }
+        if play_button(ui, pos2(mid, row), 34., !self.now.playing, WHITE) {
+            self.toggle()
+        }
+        if btn(ui, mid + 48., row, ic::SKIP_FORWARD, "Siguiente", DIM) {
+            self.skip(1)
+        }
+        if btn(
+            ui,
+            mid + 92.,
+            row,
+            if self.repeat == Repeat::One {
+                ic::REPEAT_ONCE
+            } else {
+                ic::REPEAT
+            },
+            "Repetir cola, canción o desactivar",
+            if self.repeat == Repeat::Off {
+                DIM
+            } else {
+                GREEN
+            },
+        ) {
+            self.repeat = self.repeat.next();
+            self.engine.send(Command::Repeat(self.repeat))
+        }
+        if self.repeat != Repeat::Off {
+            ui.painter()
+                .circle_filled(pos2(mid + 92., row + 15.), 2., GREEN);
+        }
+        let duration = if self.now.duration > 0. {
+            self.now.duration
+        } else {
+            self.now.id.map_or(0., |i| self.db.tracks[i].seconds as f32)
+        };
+        center(
+            ui,
+            pos2(left + 21., y + 61.),
+            &clock(self.now.pos as u64),
+            12.,
+            DIM,
+        );
+        center(
+            ui,
+            pos2(w - left - 21., y + 61.),
+            &clock(duration as u64),
+            12.,
+            DIM,
+        );
+        if let Some(v) = slider(
+            ui,
+            rect(left + 45., y + 50., span - 90., 22.),
+            (self.now.pos / duration.max(1.)).min(1.),
+        ) {
+            if duration > 0. {
+                self.engine.send(Command::Seek(v * duration))
+            }
+        }
+        if w >= 1080.
+            && btn(
+                ui,
+                w - 249.,
+                cy,
+                ic::PLAY_CIRCLE,
+                "En reproducción",
+                if self.db.hide_panel { DIM } else { GREEN },
+            )
+        {
+            self.db.hide_panel = !self.db.hide_panel;
+            self.changed();
+        }
+        if btn(
+            ui,
+            w - 215.,
+            cy,
+            ic::MICROPHONE_STAGE,
+            "Portada y letras",
+            DIM,
+        ) {
+            if self.now.id.is_some() {
+                self.db.mode = gallery::Mode::Lyrics;
+                self.changed();
+                self.gallery.open = true
+            } else {
+                self.note("Reproduce una canción para ver su letra.")
+            }
+        }
+        if btn(
+            ui,
+            w - 182.,
+            cy,
+            ic::QUEUE,
+            "Cola de reproducción",
+            if self.page == Page::Queue { GREEN } else { DIM },
+        ) {
+            self.go(Page::Queue)
+        }
+        let volume = if self.muted { 0. } else { self.db.volume() };
+        if btn(
+            ui,
+            w - 149.,
+            cy,
+            if volume == 0. {
+                ic::SPEAKER_X
+            } else if volume < 0.5 {
+                ic::SPEAKER_LOW
+            } else {
+                ic::SPEAKER_HIGH
+            },
+            "Silenciar o activar sonido",
+            DIM,
+        ) {
+            self.muted = !self.muted;
+            self.adjust()
+        }
+        if let Some(v) = slider(ui, rect(w - 130., cy - 12., 82., 24.), volume) {
+            self.muted = false;
+            self.db.volumes[self.db.game as usize] = v;
+            self.adjust();
+        }
+        if btn(
+            ui,
+            w - 24.,
+            cy,
+            ic::ARROWS_OUT_SIMPLE,
+            "Ampliar reproductor · F11",
+            DIM,
+        ) {
+            if self.now.id.is_some() {
+                self.gallery.open = true
+            } else {
+                self.note("Elige una canción para ampliar el reproductor.")
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+    #[test]
+    fn reorder_keeps_song_and_position() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None, vec![]);
+        for i in 0..5 {
+            app.db.tracks.push(Track {
+                path: PathBuf::new(),
+                title: format!("Demo {i}"),
+                artist: String::new(),
+                album: String::new(),
+                seconds: 100,
+            });
+        }
+        app.now = Status {
+            id: Some(1),
+            pos: 33.,
+            playing: true,
+            ..Default::default()
+        };
+        app.queue = vec![0, 1, 2, 3];
+        app.go(Page::Queue);
+        app.edit_queue(3, Action::Next);
+        assert_eq!(app.visible, [0, 1, 3, 2]);
+        app.edit_queue(4, Action::Enqueue);
+        app.edit_queue(2, Action::Remove);
+        app.edit_queue(1, Action::Remove);
+        assert_eq!(app.visible, [0, 1, 3, 4]);
+        assert_eq!(app.now.id, Some(1));
+        assert_eq!(app.now.pos, 33.);
+        assert!(app.now.playing);
+    }
+    #[test]
+    fn navigation_preserves_the_feed() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None, vec![]);
+        app.online.started = true;
+        app.online.feed = Feed::Search("Marea".into());
+        app.go(Page::Online);
+        app.go(Page::Likes);
+        app.step(false);
+        assert_eq!(app.online.input, "Marea");
+        assert!(app.page == Page::Online);
+        app.step(true);
+        assert!(app.page == Page::Likes);
+        app.step(false);
+        app.go(Page::Queue);
+        assert!(app.desk.forward.is_empty());
+    }
 }

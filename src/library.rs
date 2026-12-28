@@ -45,6 +45,10 @@ pub struct Library {
     pub extras: std::collections::HashMap<Id, crate::media::Extras>,
     pub density: u8,
     pub tone: crate::glass::Tone,
+    pub flat: bool,
+    pub reduce_motion: bool,
+    pub compact: bool,
+    pub hide_panel: bool,
     pub classic: bool,
     pub mode: crate::gallery::Mode,
 }
@@ -61,6 +65,10 @@ impl Default for Library {
             extras: Default::default(),
             density: 15,
             tone: Default::default(),
+            flat: false,
+            reduce_motion: false,
+            compact: false,
+            hide_panel: false,
             classic: false,
             mode: Default::default(),
         }

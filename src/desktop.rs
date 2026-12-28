@@ -64,6 +64,7 @@ impl Desktop {
         }
         let state = self.input.as_mut().unwrap();
         let raw = state.take_egui_input(window);
+        let started = Instant::now();
         let mut out = self.ctx.run(raw, |ctx| self.app.draw(ctx));
         state.handle_platform_output(window, std::mem::take(&mut out.platform_output));
         let delay = out.viewport_output[&ViewportId::ROOT].repaint_delay;
@@ -77,7 +78,9 @@ impl Desktop {
         window.pre_present_notify();
         let _ = buffer.present();
         let now = Instant::now();
-        self.earliest = now + Duration::from_millis(if self.app.gallery.open { 7 } else { 22 });
+        // Include the raster time in the frame budget instead of sleeping after painting.
+        let budget = if self.app.db.game { 33 } else { 16 };
+        self.earliest = started + Duration::from_millis(budget);
         self.next = now.checked_add(delay);
     }
 }
@@ -89,7 +92,7 @@ impl ApplicationHandler<()> for Desktop {
         let img = icon();
         let attrs = Window::default_attributes()
             .with_title("Nextbox")
-            .with_inner_size(LogicalSize::new(1130., 730.))
+            .with_inner_size(LogicalSize::new(1240., 752.))
             .with_min_inner_size(LogicalSize::new(850., 545.))
             .with_window_icon(Icon::from_rgba(img.rgba, img.width, img.height).ok());
         let window = Arc::new(

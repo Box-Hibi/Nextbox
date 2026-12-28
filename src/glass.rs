@@ -21,14 +21,11 @@ impl Tone {
 }
 #[derive(Default)]
 pub struct Scene {
-    key: Option<([usize; 2], Tone, u8, u8)>,
+    key: Option<([usize; 2], Tone, u8)>,
     surface: Option<TextureHandle>,
-    record: Option<TextureHandle>,
+    bar: Option<(usize, Tone, u8, TextureHandle)>,
     pub settings: bool,
     pub focus: usize,
-    pub shelf: usize,
-    pub all: bool,
-    pub focus_at: f64,
 }
 const NIGHT: Color32 = Color32::from_rgb(9, 15, 30);
 fn mix(a: Color32, b: Color32, weight: f32) -> Color32 {
@@ -38,7 +35,7 @@ fn mix(a: Color32, b: Color32, weight: f32) -> Color32 {
 }
 // Brand light from the edge of the virtual disc and beneath the transport.
 // This is a field of reflected light, independent of the images in the library.
-fn canvas(w: usize, h: usize, tone: Tone, layout: u8) -> ColorImage {
+fn canvas(w: usize, h: usize, tone: Tone) -> ColorImage {
     let (key, secondary) = match tone {
         Tone::Mint => ([23., 187., 166.], [69., 68., 164.]),
         Tone::Lagoon => ([60., 144., 229.], [106., 56., 184.]),
@@ -54,13 +51,7 @@ fn canvas(w: usize, h: usize, tone: Tone, layout: u8) -> ColorImage {
             let left = spot((u + 0.025) * 2.9, (v - 0.08) * 1.64);
             let foot = spot((u - 0.25) * 2.9, (v - 1.08) * 3.15);
             let right = spot((u - 0.98) * 2.9, (v - 1.04) * 3.1);
-            let mut main = spot((u - 0.83) * 1.98, (v - 0.19) * 1.62);
-            if layout == 1 || layout == 2 {
-                main *= 0.5;
-            }
-            if layout == 3 {
-                main = spot((u - 0.38) * 1.4, (v - 0.34) * 1.7) * 0.6;
-            }
+            let main = spot((u - 0.38) * 1.4, (v - 0.34) * 1.7) * 0.6;
             let violet = spot((u - 0.52) * 2., (v + 0.05) * 2.) * 0.38 + foot * 0.73;
             let teal = main * 0.60 + left * 0.27 + right * 0.50;
             let grain = (((x * 137 + y * 1117 + x * y * 23) % 79) as f32 / 79. - 0.5) * 2.4;
@@ -148,15 +139,15 @@ fn lens(pic: &mut ColorImage, rect: Rect, radius: f32, density: f32) {
     }
 }
 impl Scene {
-    pub fn paint(&mut self, ui: &Ui, db: &Library, layout: u8) {
+    pub fn paint(&mut self, ui: &Ui, db: &Library) {
         let screen = ui.max_rect();
         let w = screen.width();
         let h = screen.height();
         let scale = (1600. / w).min(1100. / h).min(1.);
         let size = [(w * scale).round() as usize, (h * scale).round() as usize];
-        let key = (size, db.tone, db.density, layout);
+        let key = (size, db.tone, db.density);
         if self.key != Some(key) {
-            let mut pic = canvas(size[0], size[1], db.tone, layout);
+            let mut pic = canvas(size[0], size[1], db.tone);
             let d = db.density.min(100) as f32 / 100.;
             let mut glass = |r: Rect, rad: f32| {
                 lens(
@@ -166,7 +157,7 @@ impl Scene {
                     d,
                 )
             };
-            if layout == 3 {
+            {
                 let z = (w / 1600.).min(h / 1000.);
                 let at = |x: f32, y: f32, width: f32, height: f32| {
                     Rect::from_center_size(
@@ -176,22 +167,6 @@ impl Scene {
                 };
                 glass(at(800., 886., 1388., 128.), 64. * z);
                 glass(at(811., 55., 722., 77.), 39. * z);
-            } else {
-                let r = |x, y, w, h| Rect::from_min_size(pos2(x, y), vec2(w, h));
-                glass(r(16., 16., 198., h - 138.), 30.);
-                glass(r(16., h - 106., w - 32., 90.), 45.);
-                if layout == 1 {
-                    glass(r(232., 180., w - 256., h - 302.), 24.);
-                }
-                let width = if layout == 1 {
-                    (w - 264. - 300.).min(454.)
-                } else {
-                    (w - 248. - 318.).min(478.)
-                };
-                glass(
-                    r(if layout == 1 { 234. } else { 244. }, 22., width, 44.),
-                    22.,
-                );
             }
             let texture = ui
                 .ctx()
@@ -200,39 +175,6 @@ impl Scene {
             self.key = Some(key);
         }
         Image::new(self.surface.as_ref().unwrap()).paint_at(ui, screen);
-    }
-    pub fn vinyl(&mut self, ui: &Ui, r: Rect) {
-        let tex = self.record.get_or_insert_with(|| {
-            let n = 512;
-            let mut pic = ColorImage::new([n, n], Color32::TRANSPARENT);
-            for y in 0..n {
-                for x in 0..n {
-                    let v = vec2(x as f32 - 255.5, y as f32 - 255.5);
-                    let d = v.length();
-                    if d > 256. {
-                        continue;
-                    }
-                    let a = v.y.atan2(v.x);
-                    let light = (a + 0.98).cos().abs().powi(12);
-                    let ring = (d * 2.1).sin() + 0.55 * (d * 0.55).sin();
-                    let l = if d < 82. {
-                        37.
-                    } else if d > 252. {
-                        97.
-                    } else {
-                        11. + light * 67. + (5. + light * 11.) * ring
-                    };
-                    pic.pixels[n * y + x] = Color32::from_rgba_unmultiplied(
-                        (l * 0.68) as u8,
-                        (l * 1.25) as u8,
-                        (l * 1.28 + 7.) as u8,
-                        ((256. - d) * 255.) as u8,
-                    );
-                }
-            }
-            ui.ctx().load_texture("Vinilo", pic, TextureOptions::LINEAR)
-        });
-        Image::new(&*tex).paint_at(ui, r);
     }
 }
 pub fn white(a: u8) -> Color32 {
@@ -282,5 +224,130 @@ pub fn bubble(ui: &Ui, r: Rect, active: bool) {
                 .collect(),
             Stroke::new(1., white(88)),
         ));
+    }
+}
+
+// Closed-form damped oscillator. Time comes from the UI clock, not the frame count.
+#[derive(Clone, Copy)]
+struct Motion {
+    value: f32,
+    speed: f32,
+    target: f32,
+    at: f64,
+}
+impl Motion {
+    fn step(&mut self, dt: f32) {
+        let dx = self.value - self.target;
+        let b = (self.speed + 18. * dx) / 16.;
+        let (sin, cos) = (16. * dt).sin_cos();
+        let fall = (-18. * dt).exp();
+        let d = fall * (dx * cos + b * sin);
+        self.value = self.target + d;
+        self.speed = 16. * fall * (b * cos - dx * sin) - 18. * d;
+    }
+}
+pub fn settle(u: f32) -> f32 {
+    if u >= 1. {
+        return 1.;
+    }
+    let mut m = Motion {
+        value: 0.,
+        speed: 0.,
+        target: 1.,
+        at: 0.,
+    };
+    m.step(u * 0.43);
+    m.value
+}
+pub fn spring(ctx: &Context, id: egui::Id, target: f32, snap: bool) -> f32 {
+    let at = ctx.input(|i| i.time);
+    let mut m = ctx
+        .data_mut(|d| d.get_temp::<Motion>(id))
+        .unwrap_or(Motion {
+            value: target,
+            speed: 0.,
+            target,
+            at,
+        });
+    let dt = if target != m.target {
+        (at - m.at).min(0.016)
+    } else {
+        at - m.at
+    };
+    m.target = target;
+    m.at = at;
+    m.step(dt.clamp(0., 1.) as f32);
+    if snap || ((m.value - target).abs() < 0.002 && m.speed.abs() < 0.03) {
+        m.value = target;
+        m.speed = 0.;
+    } else {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, m));
+    m.value
+}
+
+impl Scene {
+    pub fn dock(&mut self, ui: &Ui, db: &Library, r: Rect) {
+        // Cache one strip. Resizing the window never allocates a full desktop backdrop.
+        let w = r.width().clamp(400., 1920.) as usize;
+        if self
+            .bar
+            .as_ref()
+            .is_none_or(|(n, t, d, _)| (*n, *t, *d) != (w, db.tone, db.density))
+        {
+            let mut pic = ColorImage::new([w, 84], Color32::BLACK);
+            let tone = db.tone.highlight();
+            for (i, pixel) in pic.pixels.iter_mut().enumerate() {
+                let x = (i % w) as f32 / w as f32;
+                let y = (i / w) as f32 / 84.;
+                let light = |u: f32, v: f32| (1. - u * u - v * v).max(0.).powi(3);
+                let teal =
+                    light((x - 0.18) * 3.8, (y - 1.) * 0.87) + light((x - 0.97) * 4.4, y * 1.2);
+                let blue = light((x - 0.65) * 2.5, (y - 1.1) * 0.86);
+                *pixel = mix(
+                    mix(Color32::from_gray(3), tone, 0.21 * teal),
+                    Color32::from_rgb(121, 91, 237),
+                    0.25 * blue,
+                );
+            }
+            let frame = Rect::from_min_max(pos2(7., 6.), pos2(w as f32 - 7., 78.));
+            lens(&mut pic, frame, 20., db.density.min(100) as f32 / 100.);
+            self.bar = Some((
+                w,
+                db.tone,
+                db.density,
+                ui.ctx()
+                    .load_texture("Controles", pic, TextureOptions::LINEAR),
+            ));
+        }
+        if let Some((_, _, _, tex)) = &self.bar {
+            Image::new(tex).paint_at(ui, r);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn spring_is_independent_of_frame_rate() {
+        let mut a = Motion {
+            value: 0.,
+            speed: 0.,
+            target: 200.,
+            at: 0.,
+        };
+        let mut b = a;
+        for _ in 0..10 {
+            a.step(1. / 30.)
+        }
+        for _ in 0..40 {
+            b.step(1. / 120.)
+        }
+        assert!((a.value - b.value).abs() < 0.01);
+        assert!((a.value - 200.).abs() < 1.);
+        assert_eq!(settle(0.), 0.);
+        assert_eq!(settle(1.), 1.);
     }
 }

@@ -83,7 +83,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "windows-0.4.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $tag = "windows-0.5.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           $zip = 'Nextbox-Windows-x64.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path dist).Path, (Join-Path $PWD $zip))
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD $zip))
@@ -94,6 +94,6 @@ jobs:
           } finally { $archive.Dispose() }
           $hash = (Get-FileHash $zip).Hash
           "ZIP | $((Get-Item $zip).Length) bytes | SHA256 $hash"
-          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Nueva interfaz de cristal con cuatro tonos, control de transparencia y portadas de mayor resolución. Adaptador de audio de Android y reproducción nativa con Rust. Conserva la carpeta motor junto a Nextbox.exe. Binario sin firma digital. SHA256 del ZIP $hash"
+          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Biblioteca plegable, búsqueda, cola editable y controles de cristal. Incluye temporizador de pausa y opción para reducir movimiento. Adaptador de audio de Android y reproducción nativa con Rust. Conserva la carpeta motor junto a Nextbox.exe. Binario sin firma digital. SHA256 del ZIP $hash"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets,url
