@@ -126,7 +126,7 @@ fn small_window_controls_and_large_library() {
     );
     click(&ctx, &mut app, pos2(710., 313.));
     assert!(app.db.likes.contains(&0));
-    click(&ctx, &mut app, pos2(55., 278.));
+    click(&ctx, &mut app, pos2(55., 242.));
     assert_eq!(app.visible, [0]);
     click(&ctx, &mut app, pos2(36., 80.));
     assert!(app.db.compact);
@@ -173,7 +173,7 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(100., 431.));
+    click(&ctx, &mut app, pos2(100., 338.));
     assert_eq!(app.visible, [0]);
 }
 #[test]
@@ -277,7 +277,7 @@ fn online_cover_starts_native_queue() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(320., 154.));
+    click(&ctx, &mut app, pos2(670., 182.));
     assert_eq!(app.queue, [0]);
     assert!(!app.gallery.open);
     assert_eq!(app.db.remote[&0].id, "abcdefghijk");
@@ -484,4 +484,150 @@ fn artist_details_are_optional_and_sourced() {
     assert_eq!(profile.albums[0].1, "Día");
     let empty = catalog::artist_profile(&serde_json::Value::Null, "UCdemo", "Sol");
     assert!(empty.subs.is_empty() && empty.bio.is_empty());
+}
+
+#[test]
+fn favorite_and_playlist_survive_restart_without_playing() {
+    let dir = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &dir, 0);
+    app.online.started = true;
+    app.go(Page::Online);
+    app.online.songs.push(catalog::Song {
+        id: "abcdefghijk".into(),
+        name: "Luz".into(),
+        artist: "Mar".into(),
+        channel: "UC123".into(),
+        art: String::new(),
+    });
+    app.db.add_list("Mar");
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    // Featured song: heart and list controls have their own pointer targets.
+    click(&ctx, &mut app, pos2(431., 259.));
+    assert_eq!(app.db.likes.len(), 1);
+    assert!(app.queue.is_empty());
+    click(&ctx, &mut app, pos2(469., 259.));
+    assert_eq!(app.adding, Some(0));
+    for _ in 0..4 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(421., 330.));
+    assert_eq!(app.db.lists[0].ids, [0]);
+    click(&ctx, &mut app, pos2(421., 330.));
+    assert!(app.db.lists[0].ids.is_empty());
+    click(&ctx, &mut app, pos2(421., 330.));
+    click(&ctx, &mut app, pos2(421., 397.));
+    assert!(app.adding.is_none());
+    let mut again = App::new(&Context::default(), app.path.clone(), vec![]);
+    again.go(Page::Likes);
+    assert_eq!(again.visible, [0]);
+    again.go(Page::List(0));
+    assert_eq!(again.visible, [0]);
+    assert_eq!(again.db.remote[&0].id, "abcdefghijk");
+    for _ in 0..2 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(55., 242.));
+    assert!(app.page == Page::Likes);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(710., 313.));
+    assert!(app.visible.is_empty() && app.db.likes.is_empty());
+    assert_eq!(app.db.lists[0].ids, [0]);
+}
+
+#[test]
+fn artwork_is_matched_to_artist_releases() {
+    let root = serde_json::json!({"contents":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Sol"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPRE1"}},"thumbnailRenderer":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"small"},{"url":"large"}]}}}}}]});
+    let info = catalog::artist_profile(&root, "UCtest", "Sol");
+    assert_eq!(info.artwork, vec![("MPRE1".to_owned(), "large".to_owned())]);
+}
+#[test]
+fn personal_image_is_saved_even_when_original_is_moved() {
+    let ctx = Context::default();
+    let dir = Temp::new();
+    let mut app = sample(&ctx, &dir, 0);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(36., 30.));
+    assert!(app.desk.account);
+    let pic = dir.0.join("perfil.png");
+    fs::write(&pic, include_bytes!("../assets/nextbox.png")).unwrap();
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(850., 545.))),
+        dropped_files: vec![DroppedFile {
+            path: Some(pic.clone()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |c| app.draw(c));
+    app.save_db();
+    fs::remove_file(pic).unwrap();
+    assert_eq!(
+        Library::read(app.path.as_ref().unwrap())
+            .unwrap()
+            .avatar
+            .len(),
+        library::AVATAR.pow(2) * 4
+    );
+    assert!(app.loading.is_none());
+}
+
+#[test]
+fn expanded_add_and_like_controls_work_in_both_layouts() {
+    for minimal in [false, true] {
+        let dir = Temp::new();
+        let ctx = Context::default();
+        let mut app = sample(&ctx, &dir, 2);
+        app.db.player.minimal = minimal;
+        app.queue = vec![0, 1];
+        app.now.id = Some(1);
+        app.gallery.open = true;
+        for (i, (x, pressed)) in [
+            (1172., None),
+            (1172., Some(true)),
+            (1172., Some(false)),
+            (1134., None),
+            (1134., Some(true)),
+            (1134., Some(false)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            player_pointer(&ctx, &mut app, pos2(x, 33.), pressed, 0.1 * i as f64);
+        }
+        assert!(app.db.likes.contains(&1));
+        assert_eq!(app.adding, Some(1));
+        assert!(app.gallery.open);
+        assert_eq!(app.queue, [0, 1]);
+    }
+}
+#[test]
+fn mini_controls_work_for_a_suggestion_before_playback() {
+    let dir = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &dir, 0);
+    app.online.started = true;
+    app.online.songs = vec![catalog::Song {
+        id: "abcdefghijk".into(),
+        name: "Arena".into(),
+        artist: "Costa".into(),
+        channel: "UC123".into(),
+        art: String::new(),
+    }];
+    app.go(Page::Online);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(560., 488.));
+    assert!(app.db.likes.contains(&0));
+    click(&ctx, &mut app, pos2(290., 488.));
+    assert_eq!(app.adding, Some(0));
+    assert!(app.queue.is_empty());
+    assert_eq!(app.db.tracks.len(), 1);
 }

@@ -60,7 +60,7 @@ impl Raster {
             if !clip.is_positive() {
                 continue;
             }
-            for ix in mesh.indices.chunks_exact(3) {
+            for ix in mesh.indices.as_chunks::<3>().0 {
                 let vs = [0, 1, 2].map(|i| {
                     let mut v = mesh.vertices[ix[i] as usize];
                     v.pos = v.pos * scale;
@@ -300,7 +300,7 @@ mod tests {
         };
         render(false);
         render(true);
-        for (y, row) in target.chunks_exact(64).enumerate() {
+        for (y, row) in target.as_chunks::<64>().0.iter().enumerate() {
             let opacity = 25 + y as u32 * 50;
             for (x, &v) in row.iter().enumerate() {
                 let base = if (2..32).contains(&x) {

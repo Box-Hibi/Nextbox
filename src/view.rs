@@ -1,10 +1,14 @@
 use super::*;
+mod controls;
+mod explore;
+use controls::*;
+const PINK: Color32 = Color32::from_rgb(255, 115, 151);
 
 use catalog::Feed;
 use egui_phosphor::regular as ic;
 use std::sync::Arc;
 const BG: Color32 = Color32::from_rgb(10, 11, 14);
-const PANEL: Color32 = Color32::from_gray(23);
+const PANEL: Color32 = Color32::from_rgb(17, 19, 25);
 const SIDE: Color32 = Color32::from_gray(39);
 const TILE: Color32 = Color32::from_gray(45);
 const WHITE: Color32 = Color32::WHITE;
@@ -68,7 +72,7 @@ pub fn configure(ctx: &Context) {
         ..Default::default()
     };
     style.visuals.window_fill = SIDE;
-    style.visuals.window_stroke = Stroke::new(1., glass::white(20));
+    style.visuals.window_stroke = Stroke::new(1_f32, glass::white(20));
     style.visuals.widgets.inactive.bg_fill = TILE;
     style.visuals.widgets.inactive.weak_bg_fill = TILE;
     style.visuals.widgets.noninteractive.fg_stroke.color = WHITE;
@@ -204,7 +208,7 @@ fn picture(ui: &Ui, r: Rect, img: Option<&TextureHandle>, radius: u8) {
     ui.painter().rect_stroke(
         r,
         radius,
-        Stroke::new(1., glass::white(12)),
+        Stroke::new(1_f32, glass::white(12)),
         StrokeKind::Inside,
     );
 }
@@ -215,26 +219,6 @@ fn panel(ui: &mut Ui, r: Rect) -> Ui {
     child.spacing_mut().item_spacing.y = 0.;
     child
 }
-fn wash(ui: &Ui, r: Rect, a: Color32, b: Color32) {
-    let mut mesh = Mesh::default();
-    for (p, c) in [
-        (r.left_top(), a),
-        (r.right_top(), a),
-        (r.left_bottom(), b),
-        (r.right_bottom(), b),
-    ] {
-        mesh.colored_vertex(p, c)
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 2, 3);
-    ui.painter().add(mesh);
-}
-fn backdrop(ui: &Ui, r: Rect, c: Color32) {
-    block(ui, r, 8, PANEL);
-    let end = r.top() + r.height().min(345.);
-    block(ui, r.with_max_y(r.top() + 20.), 8, c);
-    wash(ui, r.with_min_y(r.top() + 9.).with_max_y(end), c, PANEL);
-}
 fn btn(ui: &mut Ui, x: f32, y: f32, icon: &str, label: &str, c: Color32) -> bool {
     let p = pos2(x, y);
     let res = hit(
@@ -244,7 +228,7 @@ fn btn(ui: &mut Ui, x: f32, y: f32, icon: &str, label: &str, c: Color32) -> bool
     );
     let col = if res.hovered() && c == DIM { WHITE } else { c };
     let size = if res.hovered() { 22. } else { 20. };
-    if (icon == ic::HEART && c == GREEN)
+    if (icon == ic::HEART && (c == GREEN || c == PINK))
         || [ic::SKIP_FORWARD, ic::SKIP_BACK, ic::PLAY, ic::PAUSE].contains(&icon)
     {
         glyph(ui, p, icon, size, col)
@@ -363,6 +347,11 @@ pub(super) struct Desktop {
     filter: String,
     find: bool,
     thumbs: Vec<Id>,
+    pub(super) account: bool,
+    pub(super) avatar_error: bool,
+    avatar: Option<TextureHandle>,
+    rename: Option<usize>,
+    featured: usize,
 }
 impl App {
     fn location(&self) -> Location {
@@ -394,6 +383,7 @@ impl App {
             };
             if self.online.feed != feed || !self.online.started {
                 self.scene.focus = 0;
+                self.desk.featured = 0;
                 self.online.request(feed);
             }
         }
@@ -455,7 +445,7 @@ impl App {
             } else {
                 "Guardar en Favoritas"
             },
-            if saved { GREEN } else { DIM },
+            if saved { PINK } else { DIM },
         ) {
             self.like(id)
         }
@@ -532,81 +522,9 @@ impl App {
                     );
                 }
             });
+        self.account_dialog(ctx);
         self.dialog(ctx);
         self.options(ctx);
-    }
-    fn dialog(&mut self, ctx: &Context) {
-        if self.new_list.is_none() && self.adding.is_none() {
-            return;
-        }
-        let mut close = false;
-        let res = Modal::new("playlist_editor".into())
-            .frame(
-                Frame::window(&ctx.style())
-                    .inner_margin(22)
-                    .corner_radius(12),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(314.);
-                ui.spacing_mut().item_spacing.y = 12.;
-                if let Some(name) = &mut self.new_list {
-                    ui.heading("Nueva playlist");
-                    let resp = ui.add_sized(
-                        [312., 32.],
-                        TextEdit::singleline(name)
-                            .char_limit(64)
-                            .hint_text("Nombre"),
-                    );
-                    resp.request_focus();
-                    let accept = ui.button("Crear playlist").clicked()
-                        || ui.input(|i| i.key_pressed(Key::Enter));
-                    if accept {
-                        if let Some(i) = self.db.add_list(name) {
-                            if let Some(id) = self.adding {
-                                self.db.lists[i].ids.push(id);
-                            } else {
-                                self.go(Page::List(i));
-                            }
-                            self.changed();
-                            close = true;
-                        } else {
-                            ui.colored_label(GREEN, "Elige un nombre nuevo.");
-                        }
-                    }
-                } else if let Some(id) = self.adding {
-                    ui.heading("Guardar en playlists");
-                    ui.label(&self.db.tracks[id].title);
-                    ScrollArea::vertical()
-                        .auto_shrink([false, true])
-                        .drag_to_scroll(false)
-                        .max_height(230.)
-                        .show(ui, |ui| {
-                            for i in 0..self.db.lists.len() {
-                                let list = &mut self.db.lists[i];
-                                let mut has = list.ids.contains(&id);
-                                if ui.checkbox(&mut has, &list.name).changed() {
-                                    if has {
-                                        list.ids.push(id)
-                                    } else {
-                                        list.ids.retain(|x| *x != id);
-                                    }
-                                    self.changed();
-                                    self.filter();
-                                }
-                            }
-                        });
-                    if ui.button("+  Nueva playlist").clicked() {
-                        self.new_list = Some(String::new());
-                    }
-                }
-                if ui.button("Cerrar").clicked() {
-                    close = true;
-                }
-            });
-        if close || res.should_close() {
-            self.new_list = None;
-            self.adding = None;
-        }
     }
 }
 
@@ -711,7 +629,7 @@ fn sample(
     );
     if active {
         ui.painter()
-            .rect_stroke(r, 10, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+            .rect_stroke(r, 10, Stroke::new(1.5_f32, ACCENT), StrokeKind::Inside);
     }
 }
 impl App {
@@ -872,8 +790,15 @@ impl App {
 
 impl App {
     fn header(&mut self, ui: &mut Ui, w: f32) {
-        let small = self.db.compact;
-        let mid = if small { 74. } else { 83. };
+        self.avatar(ui, rect(18., 12., 36., 36.));
+        if hit(ui, rect(14., 8., 44., 44.), Sense::click())
+            .on_hover_text("Mi perfil · Historial")
+            .clicked()
+        {
+            self.desk.account = true;
+            self.desk.avatar_error = false;
+        }
+        let mid = 136.;
         Image::new(&self.logo).paint_at(ui, rect(mid - 17., 13., 34., 34.));
         if hit(ui, rect(mid - 20., 10., 40., 40.), Sense::click())
             .on_hover_text("Nextbox · Inicio")
@@ -883,14 +808,14 @@ impl App {
         }
         for (x, forward, icon, tip, enabled) in [
             (
-                mid - 46.,
+                mid - 42.,
                 false,
                 ic::CARET_LEFT,
                 "Atrás",
                 !self.desk.back.is_empty(),
             ),
             (
-                mid + 46.,
+                mid + 42.,
                 true,
                 ic::CARET_RIGHT,
                 "Adelante",
@@ -923,7 +848,7 @@ impl App {
             FontId::new(14., FontFamily::Name("strong".into())),
             DIM,
         );
-        let width = g.size().x.min(w - 368.);
+        let width = g.size().x.min(w - 410.);
         title(ui, (w - width) / 2., 30., &caption, 14., DIM, width + 1.);
         if self.now.id.is_some()
             && hit(ui, rect((w - width) / 2., 12., width, 36.), Sense::click()).clicked()
@@ -969,6 +894,7 @@ impl App {
             title(ui, x + 46., y + 17., "Biblioteca", 17., WHITE, w - 55.);
         }
         let shortcut = !self.scene.settings
+            && !self.desk.account
             && self.new_list.is_none()
             && self.adding.is_none()
             && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::K));
@@ -985,7 +911,7 @@ impl App {
             ui.painter().rect_stroke(
                 area,
                 8,
-                Stroke::new(1., glass::white(26)),
+                Stroke::new(1_f32, glass::white(26)),
                 StrokeKind::Inside,
             );
             let input = field(
@@ -1038,12 +964,9 @@ impl App {
                 let start = ui.cursor().top();
                 let mut top = start;
                 for (page, label, icon) in [
-                    (Page::Online, "Inicio", ic::HOUSE),
-                    (Page::Artists, "Artistas", ic::MICROPHONE_STAGE),
-                    (Page::Library, "Canciones", ic::MUSIC_NOTES),
+                    (Page::Online, "Inicio", ic::COMPASS),
+                    (Page::Artists, "Artistas", ic::USERS),
                     (Page::Likes, "Favoritas", ic::HEART),
-                    (Page::History, "Historial", ic::CLOCK_COUNTER_CLOCKWISE),
-                    (Page::Queue, "Cola", ic::QUEUE),
                 ] {
                     let pitch = if r.height() < 470. { 34. } else { 42. };
                     let row = rect(x, top, w, pitch - 2.);
@@ -1058,8 +981,19 @@ impl App {
                     } else {
                         Color32::from_gray(209)
                     };
-                    if on {
-                        glyph(ui, pos2(x + 20., top + 19.), icon, 19., c)
+                    if page == Page::Likes {
+                        love_cat(ui, pos2(x + 20., row.center().y), 24.);
+                        if !small {
+                            center(
+                                ui,
+                                pos2(right - 20., row.center().y),
+                                &self.db.likes.len().to_string(),
+                                12.,
+                                PINK,
+                            );
+                        }
+                    } else if on {
+                        glyph(ui, pos2(x + 20., top + 19.), icon, 19., GREEN)
                     } else {
                         center(ui, pos2(x + 20., top + 19.), icon, 19., c)
                     }
@@ -1114,12 +1048,12 @@ impl App {
                 }
                 let q = self.desk.filter.trim().to_lowercase();
                 for i in (0..self.db.lists.len()).rev() {
-                    let name = &self.db.lists[i].name;
+                    let name = self.db.lists[i].name.clone();
                     if !q.is_empty() && !small && !name.to_lowercase().contains(&q) {
                         continue;
                     }
-                    let row = rect(x, top, w, 37.);
-                    top += 39.;
+                    let row = rect(x, top, w, 47.);
+                    top += 50.;
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
@@ -1127,9 +1061,17 @@ impl App {
                     if res.hovered() || self.page == Page::List(i) {
                         block(ui, row, 7, glass::white(22))
                     }
-                    center(ui, pos2(x + 20., row.center().y), ic::PLAYLIST, 18., DIM);
+                    self.emblem(ui, Page::List(i), rect(x + 4., top - 43., 34., 34.));
                     if !small {
-                        title(ui, x + 41., row.center().y, name, 14., WHITE, w - 49.)
+                        title(ui, x + 49., row.center().y - 8., &name, 14., WHITE, w - 56.);
+                        text(
+                            ui,
+                            x + 49.,
+                            row.center().y + 10.,
+                            &quantity(self.db.lists[i].ids.len()),
+                            12.,
+                            DIM,
+                        );
                     }
                     if res.on_hover_text(name).clicked() {
                         self.go(Page::List(i))
@@ -1140,7 +1082,11 @@ impl App {
     }
     fn emblem(&mut self, ui: &Ui, page: Page, r: Rect) {
         let (c, icon) = match page {
-            Page::Likes => (Color32::from_rgb(83, 29, 222), ic::HEART),
+            Page::Likes => {
+                block(ui, r, 16, Color32::from_rgb(60, 25, 48));
+                love_cat(ui, r.center(), r.width() * 0.76);
+                return;
+            }
             Page::Library => (Color32::from_rgb(0, 97, 74), ic::MUSIC_NOTES),
             Page::History => (Color32::from_rgb(57, 48, 96), ic::CLOCK_COUNTER_CLOCKWISE),
             Page::Queue => (TILE, ic::QUEUE),
@@ -1173,20 +1119,6 @@ impl App {
             _ => return,
         };
         block(ui, r, 5, c);
-        if page == Page::Likes {
-            let mut mesh = Mesh::default();
-            for (p, col) in [
-                (r.left_top(), c),
-                (r.right_top(), Color32::from_rgb(114, 85, 225)),
-                (r.left_bottom(), Color32::from_rgb(136, 121, 231)),
-                (r.right_bottom(), Color32::from_rgb(181, 225, 218)),
-            ] {
-                mesh.colored_vertex(p, col)
-            }
-            mesh.add_triangle(0, 1, 3);
-            mesh.add_triangle(0, 3, 2);
-            ui.painter().add(mesh);
-        }
         glyph(
             ui,
             r.center(),
@@ -1258,106 +1190,15 @@ impl App {
             Action::Play => self.play_online(i),
             Action::Artist => self.feed(Feed::Artist(s.channel.clone(), s.artist.clone())),
             _ => {
-                let id = self.db.register(s);
+                let id = self.db.register_in_feed(s, &self.online.feed);
                 self.changed();
                 self.perform(id, action)
             }
         }
     }
     fn menu(&self, res: &Response, i: usize) -> Option<(usize, Action)> {
-        let saved = self.db.likes.iter().any(|id| {
-            self.db
-                .remote
-                .get(id)
-                .is_some_and(|s| s.id == self.online.songs[i].id)
-        });
+        let saved = self.saved(i);
         track_menu(res, true, false, saved).map(|a| (i, a))
-    }
-    fn song_card(&self, ui: &mut Ui, r: Rect, i: usize, short: bool) -> Option<(usize, Action)> {
-        let song = &self.online.songs[i];
-        let res = hit(ui, if short { r } else { r.expand(8.) }, Sense::click());
-        let active = self
-            .now
-            .id
-            .and_then(|id| self.db.remote.get(&id))
-            .is_some_and(|s| s.id == song.id);
-        let color = if active { GREEN } else { WHITE };
-        let pic = self.online.pics.get(&song.id);
-        let lift = glass::spring(
-            ui.ctx(),
-            res.id.with("lift"),
-            if res.hovered() { 1. } else { 0. },
-            self.db.reduce_motion,
-        )
-        .clamp(0., 1.05);
-        if short {
-            block(ui, r, 5, glass::white((28. + 33. * lift) as u8));
-            picture(
-                ui,
-                Rect::from_min_size(r.min, Vec2::splat(r.height())),
-                pic,
-                4,
-            );
-            let x = r.left() + r.height() + 11.;
-            title(
-                ui,
-                x,
-                r.center().y,
-                &song.name,
-                14.,
-                color,
-                r.right() - x - if res.hovered() { 48. } else { 9. },
-            );
-            if lift > 0.03 {
-                play_dot(
-                    ui,
-                    r.right_center() - vec2(23., 0.),
-                    34. * lift,
-                    true,
-                    GREEN,
-                );
-            }
-        } else {
-            if lift > 0.03 {
-                block(ui, r.expand(8.), 7, glass::white((18. * lift) as u8));
-            }
-            let art =
-                Rect::from_min_size(r.min, Vec2::splat(r.width())).translate(vec2(0., -4. * lift));
-            picture(ui, art, pic, 6);
-            title(
-                ui,
-                r.left(),
-                art.bottom() + 20.,
-                &song.name,
-                15.,
-                color,
-                r.width(),
-            );
-            title(
-                ui,
-                r.left(),
-                art.bottom() + 41.,
-                &song.artist,
-                13.5,
-                DIM,
-                r.width(),
-            );
-            if lift > 0.03 {
-                let dot = art.right_bottom() - vec2(30., 18. + 12. * lift);
-                ui.painter().circle_filled(
-                    dot + vec2(0., 4.),
-                    22. * lift,
-                    Color32::from_black_alpha(95),
-                );
-                play_dot(ui, dot, 44. * lift, true, GREEN);
-            }
-        }
-        let choice = self.menu(&res, i);
-        res.on_hover_text(format!(
-            "{} · {}\nClic derecho para más opciones",
-            song.name, song.artist
-        ));
-        choice
     }
     fn discover(&mut self, ui: &mut Ui, r: Rect) {
         if !self.online.started {
@@ -1367,291 +1208,11 @@ impl App {
             self.profile(ui, r, info);
             return;
         }
-        let home = self.online.feed == Feed::Home;
-        let charts = self.online.feed == Feed::Charts;
-        backdrop(
-            ui,
-            r,
-            if home {
-                Color32::from_rgb(31, 49, 60)
-            } else if charts {
-                Color32::from_rgb(10, 97, 80)
-            } else {
-                Color32::from_gray(35)
-            },
-        );
-        let x = r.left() + 22.;
-        let w = r.width() - 44.;
-        let y = r.top() + 16.;
-        if chip(ui, rect(x, y, 66., 32.), "Inicio", home && !self.desk.all) {
-            self.feed(Feed::Home)
-        }
-        if chip(
-            ui,
-            rect(x + 71., y, 86., 32.),
-            "Canciones",
-            home && self.desk.all,
-        ) {
-            self.feed(Feed::Home);
-            self.desk.all = true;
-        }
-        if chip(ui, rect(x + 165., y, 112., 32.), "Top Ecuador", charts) {
-            self.feed(Feed::Charts)
-        }
-        if chip(ui, rect(x + 285., y, 95., 32.), "Recientes", false) {
-            self.go(Page::History);
-            return;
-        }
-        if btn(
-            ui,
-            r.right() - 35.,
-            y + 16.,
-            ic::ARROW_CLOCKWISE,
-            "Actualizar",
-            WHITE,
-        ) {
-            self.online.request(self.online.feed.clone());
-        }
-        if let Feed::Search(q) = &self.online.feed {
-            if w > 563. && chip(ui, rect(x + w - 166., y, 117., 32.), "Ver artista", false) {
-                let name = q.clone();
-                let exact = self.online.songs.iter().find(|s| {
-                    s.artist.to_lowercase() == name.to_lowercase() && !s.channel.is_empty()
-                });
-                self.feed(Feed::Artist(
-                    exact.map(|s| s.channel.clone()).unwrap_or_default(),
-                    name,
-                ));
-                return;
-            }
-        }
-        let count = self.online.songs.len();
-        if count == 0 {
-            let msg = if self.online.loading {
-                "Cargando canciones…"
-            } else if self.online.failed && matches!(self.online.feed, Feed::Artist(_, _)) {
-                "No se encontró una ficha para este artista."
-            } else if self.online.failed {
-                "No se pudo conectar con el catálogo."
-            } else {
-                "No se encontraron canciones."
-            };
-            center(ui, r.center(), msg, 16., WHITE);
-            if !self.online.loading
-                && chip(
-                    ui,
-                    Rect::from_center_size(r.center() + vec2(0., 53.), vec2(160., 34.)),
-                    "Volver a intentar",
-                    true,
-                )
-            {
-                self.online.request(self.online.feed.clone());
-            }
-            return;
-        }
-        self.scene.focus = self.scene.focus.min(count - 1);
-        let mut pane = panel(ui, r.with_min_y(y + 46.));
-        let mut action = None;
-        let salt = (self.online.feed.title(), self.desk.all);
-        ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .id_salt(salt)
-            .drag_to_scroll(false)
-            .show(&mut pane, |ui| {
-                let mut top = ui.cursor().top() + 4.;
-                let mut start = 0;
-                let cols = ((w + 18.) / 153.).round().clamp(3., 10.) as usize;
-                let size = (w + 18.) / cols as f32 - 18.;
-                if home && !self.desk.all {
-                    let short_cols = if w > 1060. {
-                        5
-                    } else if w > 745. {
-                        4
-                    } else {
-                        3
-                    };
-                    let width = (w + 8.) / short_cols as f32 - 8.;
-                    let d = if w < 640. { 48. } else { 56. };
-                    start = if count > short_cols * 2 + cols {
-                        short_cols * 2
-                    } else {
-                        short_cols.min(count)
-                    };
-                    for i in 0..start {
-                        let area = rect(
-                            x + (i % short_cols) as f32 * (width + 8.),
-                            top + (i / short_cols) as f32 * (d + 8.),
-                            width,
-                            d,
-                        );
-                        if ui.is_rect_visible(area) {
-                            action = action.or_else(|| self.song_card(ui, area, i, true));
-                        }
-                    }
-                    top += start.div_ceil(short_cols) as f32 * (d + 8.) + 31.;
-                } else if matches!(self.online.feed, Feed::Search(_)) && count > 1 {
-                    let span = (w * 0.41).min(365.);
-                    let sx = x + span + 22.;
-                    title(
-                        ui,
-                        x,
-                        top + 18.,
-                        "Resultado principal",
-                        if span < 235. { 19. } else { 22. },
-                        WHITE,
-                        span,
-                    );
-                    title(ui, sx, top + 18., "Canciones", 22., WHITE, w - span - 22.);
-                    let feature = rect(x, top + 45., span, 222.);
-                    let res = hit(ui, feature, Sense::click());
-                    block(
-                        ui,
-                        feature,
-                        8,
-                        if res.hovered() {
-                            TILE
-                        } else {
-                            Color32::from_gray(28)
-                        },
-                    );
-                    let s = &self.online.songs[0];
-                    picture(
-                        ui,
-                        rect(x + 19., top + 64., 105., 105.),
-                        self.online.pics.get(&s.id),
-                        6,
-                    );
-                    title(ui, x + 19., top + 204., &s.name, 25., WHITE, span - 35.);
-                    title(ui, x + 19., top + 236., &s.artist, 13.5, DIM, span - 35.);
-                    if res.hovered() {
-                        play_dot(ui, pos2(x + span - 38., top + 139.), 46., true, GREEN);
-                    }
-                    action = self.menu(&res, 0);
-                    start = count.min(4);
-                    for i in 0..start {
-                        let y = top + 72. + i as f32 * 56.;
-                        let item = rect(sx, y - 26., x + w - sx, 52.);
-                        let s = &self.online.songs[i];
-                        let res = hit(ui, item.with_max_x(x + w - 35.), Sense::click());
-                        if res.hovered() {
-                            block(ui, item, 5, glass::white(22));
-                        }
-                        picture(
-                            ui,
-                            rect(sx + 6., y - 20., 40., 40.),
-                            self.online.pics.get(&s.id),
-                            4,
-                        );
-                        title(
-                            ui,
-                            sx + 58.,
-                            y - 9.,
-                            &s.name,
-                            14.,
-                            WHITE,
-                            item.width() - 98.,
-                        );
-                        title(
-                            ui,
-                            sx + 58.,
-                            y + 10.,
-                            &s.artist,
-                            13.,
-                            DIM,
-                            item.width() - 98.,
-                        );
-                        action = action.or_else(|| self.menu(&res, i));
-                        if btn(
-                            ui,
-                            x + w - 16.,
-                            y,
-                            ic::BROADCAST,
-                            "Ir a la radio de la canción",
-                            DIM,
-                        ) {
-                            action = Some((i, Action::Radio));
-                        }
-                    }
-                    top += 307.;
-                } else {
-                    title(
-                        ui,
-                        x,
-                        top + 22.,
-                        &if home {
-                            "Todas las canciones".into()
-                        } else {
-                            self.online.feed.title()
-                        },
-                        29.,
-                        WHITE,
-                        w,
-                    );
-                    top += 60.;
-                }
-                let mut row = 0;
-                while start < count {
-                    if home && !self.desk.all && row < 2 {
-                        title(
-                            ui,
-                            x,
-                            top,
-                            if row == 0 {
-                                "Para ti"
-                            } else {
-                                "Más para explorar"
-                            },
-                            24.,
-                            WHITE,
-                            w - 120.,
-                        );
-                        if row == 0 {
-                            let a = rect(x + w - 97., top - 14., 97., 32.);
-                            let h = hit(ui, a, Sense::click());
-                            title(
-                                ui,
-                                a.left() + 7.,
-                                top + 3.,
-                                "Mostrar todo",
-                                14.,
-                                if h.hovered() { WHITE } else { DIM },
-                                97.,
-                            );
-                            if h.clicked() {
-                                self.desk.back.push(self.location());
-                                self.desk.forward.clear();
-                                self.desk.all = true;
-                            }
-                        }
-                        top += 30.;
-                    } else if row == 0 && matches!(self.online.feed, Feed::Search(_)) {
-                        title(ui, x, top, "Más resultados", 23., WHITE, w);
-                        top += 30.;
-                    }
-                    for j in 0..cols.min(count - start) {
-                        let tile = rect(x + j as f32 * (size + 18.), top, size, size + 54.);
-                        if ui.is_rect_visible(tile) {
-                            action = action.or_else(|| self.song_card(ui, tile, start + j, false));
-                        }
-                    }
-                    start += cols;
-                    top += size
-                        + if row == 0 && home && !self.desk.all {
-                            92.
-                        } else {
-                            76.
-                        };
-                    row += 1;
-                }
-                ui.allocate_space(vec2(w, (top - ui.cursor().top()).max(1.)));
-            });
-        if let Some((i, act)) = action {
-            self.song_action(i, act);
-        }
+        self.explore(ui, r);
     }
     fn collection(&mut self, ui: &mut Ui, r: Rect) {
         let (name, color) = match self.page {
-            Page::Likes => ("Favoritas", Color32::from_rgb(80, 56, 153)),
+            Page::Likes => ("Favoritas", Color32::from_rgb(161, 48, 92)),
             Page::Library => ("Canciones", Color32::from_rgb(22, 90, 75)),
             Page::History => ("Historial", Color32::from_rgb(59, 55, 101)),
             Page::List(i) => (
@@ -1712,7 +1273,15 @@ impl App {
             ui,
             tx,
             top + d - 11.,
-            &format!("Nextbox  •  {}", quantity(self.visible.len())),
+            &format!(
+                "{}  •  {}",
+                if self.db.nickname.trim().is_empty() {
+                    "Nextbox"
+                } else {
+                    self.db.nickname.trim()
+                },
+                quantity(self.visible.len())
+            ),
             14.,
             WHITE,
         );
@@ -1721,6 +1290,12 @@ impl App {
         }
         if btn(ui, x + 81., y, ic::SHUFFLE, "Reproducción aleatoria", DIM) {
             self.play(0, true)
+        }
+        if let Page::List(i) = self.page {
+            if btn(ui, x + 123., y, ic::PENCIL_SIMPLE, "Editar nombre", DIM) {
+                self.desk.rename = Some(i);
+                self.new_list = Some(name.clone());
+            }
         }
         let width = (w * 0.45).min(241.);
         block(
@@ -1762,7 +1337,7 @@ impl App {
             } else {
                 match self.page {
                     Page::Library => "Arrastra canciones a esta ventana.",
-                    Page::Likes => "Usa el botón + de una canción para guardarla.",
+                    Page::Likes => "Pulsa el corazón de una canción para guardarla aquí.",
                     Page::List(_) => "Usa el icono de lista para añadir canciones.",
                     _ => "Reproduce una canción para verla aquí.",
                 }
@@ -1847,7 +1422,7 @@ impl App {
                         cy,
                         ic::HEART,
                         "Favoritas",
-                        if saved { GREEN } else { DIM },
+                        if saved { PINK } else { DIM },
                     ) {
                         fav = Some(id)
                     }
@@ -1957,10 +1532,12 @@ impl App {
             end - 13.,
             cy + 10.,
             ic::HEART,
-            "Guardar en Favoritas",
-            DIM,
+            "Favoritas",
+            if self.saved(focus) { PINK } else { DIM },
         ) {
-            let id = self.db.register(&self.online.songs[focus]);
+            let id = self
+                .db
+                .register_in_feed(&self.online.songs[focus], &self.online.feed);
             self.like(id)
         }
         let top = cy + 60.;
@@ -2067,7 +1644,7 @@ impl App {
                 .online
                 .songs
                 .iter()
-                .map(|s| self.db.register(s))
+                .map(|s| self.db.register_in_feed(s, &self.online.feed))
                 .collect();
             fastrand::shuffle(&mut self.queue);
             self.changed();
@@ -2105,7 +1682,7 @@ impl App {
                 self.gallery.open = true;
             }
             let t = &self.db.tracks[id];
-            let width = left - 146.;
+            let width = left - 98.;
             title(ui, 86., cy - 9., &t.title, 15., WHITE, width);
             title(
                 ui,
@@ -2149,6 +1726,21 @@ impl App {
                 self.adding = Some(id);
             }
             self.save_button(ui, pos2(mid + 135., row), id);
+        } else if self.page == Page::Online && self.scene.focus < self.online.songs.len() {
+            let i = self.scene.focus;
+            if btn(ui, mid - 135., row, ic::LIST_PLUS, "Añadir a playlist", DIM) {
+                self.song_action(i, Action::Playlist)
+            }
+            if btn(
+                ui,
+                mid + 135.,
+                row,
+                ic::HEART,
+                "Favoritas",
+                if self.saved(i) { PINK } else { DIM },
+            ) {
+                self.song_action(i, Action::Save)
+            }
         }
         if btn(
             ui,
@@ -2360,84 +1952,7 @@ impl App {
                 ))
             }
         }
-        let x = r.left() + 25.;
-        let w = r.width() - 50.;
-        title(&pane, x, r.top() + 43., "Artistas", 34., WHITE, w - 165.);
-        title(
-            &pane,
-            x + w - 135.,
-            r.top() + 46.,
-            &format!("Siguiendo · {}", self.db.follows.len()),
-            14.,
-            DIM,
-            136.,
-        );
-        if items.is_empty() {
-            center(
-                &pane,
-                r.center(),
-                "Busca un artista por su nombre en la barra lateral.",
-                15.,
-                DIM,
-            );
-        }
-        pane.set_clip_rect(pane.clip_rect().with_min_y(r.top() + 83.));
-        let mut list = panel(&mut pane, r.shrink(18.).with_min_y(r.top() + 83.));
-        ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .id_salt("artists")
-            .drag_to_scroll(false)
-            .show_rows(&mut list, 73., items.len(), |ui, range| {
-                for i in range {
-                    let (id, name, on) = &items[i];
-                    let (row, _) = ui.allocate_exact_size(vec2(w, 73.), Sense::hover());
-                    let cy = row.center().y;
-                    let area = rect(x, cy - 33., w, 66.);
-                    let res = hit(ui, area.with_max_x(x + w - 129.), Sense::click());
-                    if res.hovered() {
-                        block(ui, area, 8, glass::white(17))
-                    }
-                    let art = self
-                        .online
-                        .songs
-                        .iter()
-                        .find(|s| s.artist == *name)
-                        .and_then(|s| self.online.pics.get(&s.id))
-                        .or_else(|| {
-                            self.db
-                                .history
-                                .iter()
-                                .find(|&&j| self.db.tracks[j].artist == *name)
-                                .and_then(|i| self.texture(*i))
-                        });
-                    if let Some(pic) = art {
-                        Image::new(pic)
-                            .corner_radius(25)
-                            .paint_at(ui, rect(x + 8., cy - 25., 50., 50.))
-                    } else {
-                        ui.painter().circle_filled(pos2(x + 33., cy), 25., TILE);
-                        center(
-                            ui,
-                            pos2(x + 33., cy),
-                            &name.chars().take(1).collect::<String>(),
-                            22.,
-                            WHITE,
-                        );
-                    }
-                    title(ui, x + 76., cy, name, 17., WHITE, w - 209.);
-                    if res.clicked() {
-                        select = Some(Feed::Artist(id.clone(), name.clone()))
-                    }
-                    if chip(
-                        ui,
-                        rect(x + w - 112., cy - 16., 106., 32.),
-                        if *on { "Siguiendo" } else { "Seguir" },
-                        *on,
-                    ) {
-                        toggle = Some((id.clone(), name.clone()));
-                    }
-                }
-            });
+        self.bubbles(&mut pane, r, &items, &mut select, &mut toggle);
         if let Some((id, name)) = toggle {
             self.follow(id, name)
         }
@@ -2471,41 +1986,7 @@ impl App {
                             .copied()
                     })
                     .unwrap_or(glass::DEFAULT);
-                glass::field(ui, rect(r.left(), top, r.width(), 248.), palette, 1.6, true);
-                let d = (w * 0.22).clamp(118., 174.);
-                let photo = self.online.pics.get("portrait").or_else(|| {
-                    self.online
-                        .songs
-                        .first()
-                        .and_then(|s| self.online.pics.get(&s.id))
-                });
-                picture(ui, rect(x, top + 24., d, d), photo, 9);
-                let tx = x + d + 23.;
-                let span = w - d - 23.;
-                text(ui, tx, top + 38., "Artista", 13., WHITE);
-                title(
-                    ui,
-                    tx,
-                    top + 35. + d * 0.34,
-                    &info.name,
-                    (span / 7.5).clamp(29., 54.),
-                    WHITE,
-                    span,
-                );
-                let stats = [
-                    info.monthly.clone(),
-                    if info.subs.is_empty() {
-                        String::new()
-                    } else {
-                        format!("{} suscriptores", info.subs)
-                    },
-                ]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("   ·   ");
-                title(ui, tx, top + d + 6., &stats, 13.5, WHITE, span);
-                let mut y = top + d + 70.;
+                let mut y = self.artist_banner(ui, r, top, &info, palette);
                 let on = self.db.follows.iter().any(|(k, n)| {
                     *k == info.channel
                         || k.is_empty() && n.to_lowercase() == info.name.to_lowercase()
@@ -2537,87 +2018,15 @@ impl App {
                 if !self.online.songs.is_empty() {
                     title(ui, x, y, "Populares", 22., WHITE, w);
                     y += 28.;
-                    for (i, s) in self.online.songs.iter().enumerate() {
+                    for i in 0..self.online.songs.len() {
                         let row = rect(x, y, w, 54.);
                         if ui.is_rect_visible(row) {
-                            let res = hit(ui, row.with_max_x(x + w - 48.), Sense::click());
-                            if res.hovered() {
-                                block(ui, row, 6, glass::white(17))
-                            }
-                            center(ui, pos2(x + 14., y + 27.), &(i + 1).to_string(), 14., DIM);
-                            picture(
-                                ui,
-                                rect(x + 40., y + 6., 42., 42.),
-                                self.online.pics.get(&s.id),
-                                4,
-                            );
-                            title(ui, x + 100., y + 27., &s.name, 15., WHITE, w - 170.);
-                            if btn(
-                                ui,
-                                x + w - 20.,
-                                y + 27.,
-                                ic::BROADCAST,
-                                "Mix de la canción",
-                                DIM,
-                            ) {
-                                action = Some((i, Action::Radio))
-                            }
-                            action = action.or_else(|| self.menu(&res, i));
+                            action = action.or_else(|| self.song_line(ui, row, i));
                         }
                         y += 56.;
                     }
                 }
-                for (label, links) in [
-                    ("Álbumes y sencillos", &info.albums),
-                    ("Artistas relacionados", &info.related),
-                ] {
-                    if links.is_empty() {
-                        continue;
-                    }
-                    y += 28.;
-                    title(ui, x, y, label, 21., WHITE, w);
-                    y += 22.;
-                    let cols = (w / 220.).floor().max(2.) as usize;
-                    let width = (w + 10.) / cols as f32;
-                    for (i, (key, name)) in links.iter().enumerate() {
-                        let row = rect(
-                            x + (i % cols) as f32 * width,
-                            y + (i / cols) as f32 * 47.,
-                            width - 10.,
-                            40.,
-                        );
-                        let h = hit(ui, row, Sense::click());
-                        block(ui, row, 6, glass::white(if h.hovered() { 33 } else { 14 }));
-                        center(
-                            ui,
-                            row.left_center() + vec2(20., 0.),
-                            if key.starts_with("UC") {
-                                ic::USER_SOUND
-                            } else {
-                                ic::DISC
-                            },
-                            19.,
-                            DIM,
-                        );
-                        title(
-                            ui,
-                            row.left() + 40.,
-                            row.center().y,
-                            name,
-                            14.,
-                            WHITE,
-                            row.width() - 50.,
-                        );
-                        if h.on_hover_text(name).clicked() {
-                            go = Some(if key.starts_with("UC") {
-                                Feed::Artist(key.clone(), name.clone())
-                            } else {
-                                Feed::Album(key.clone(), name.clone())
-                            });
-                        }
-                    }
-                    y += links.len().div_ceil(cols) as f32 * 47.;
-                }
+                self.releases(ui, rect(x, y, w, 0.), &info, &mut y, &mut go);
                 if !info.bio.is_empty() {
                     y += 30.;
                     title(ui, x, y, "Biografía", 21., WHITE, w);

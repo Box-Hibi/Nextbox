@@ -124,6 +124,7 @@ impl App {
             message: None,
             muted: false,
         };
+        app.load_avatar(ctx);
         app.filter();
         app.import(ctx, files);
         app
@@ -201,7 +202,7 @@ impl App {
             .online
             .songs
             .iter()
-            .map(|s| self.db.register(s))
+            .map(|s| self.db.register_in_feed(s, &self.online.feed))
             .collect();
         self.changed();
         self.start_queue(index);
@@ -239,8 +240,11 @@ impl App {
         }
     }
     fn like(&mut self, id: Id) {
-        if !self.db.likes.insert(id) {
+        if self.db.likes.insert(id) {
+            self.note("Guardada en Favoritas");
+        } else {
             self.db.likes.remove(&id);
+            self.note("Eliminada de Favoritas");
         }
         self.changed();
         if self.page == Page::Likes {
@@ -344,6 +348,17 @@ impl App {
         });
         let mut audio = vec![];
         for file in drops {
+            if self.desk.account {
+                if let Some(bytes) = library::profile_image(&file) {
+                    self.db.avatar = bytes;
+                    self.load_avatar(ctx);
+                    self.desk.avatar_error = false;
+                    self.changed();
+                } else {
+                    self.desk.avatar_error = true;
+                }
+                continue;
+            }
             let ext = file
                 .extension()
                 .and_then(|p| p.to_str())
@@ -368,7 +383,12 @@ impl App {
             }
         }
         self.import(ctx, audio);
-        if self.gallery.open && !self.scene.settings && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.gallery.open
+            && self.adding.is_none()
+            && self.new_list.is_none()
+            && !self.scene.settings
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
             if self.gallery.edit.is_some() {
                 self.gallery.edit = None;
             } else {
@@ -377,6 +397,7 @@ impl App {
         }
         if self.now.id.is_some()
             && !self.scene.settings
+            && !self.desk.account
             && self.adding.is_none()
             && self.new_list.is_none()
             && self.gallery.edit.is_none()
@@ -388,6 +409,7 @@ impl App {
         if !self.scene.settings
             && self.gallery.edit.is_none()
             && !ctx.wants_keyboard_input()
+            && !self.desk.account
             && self.adding.is_none()
             && self.new_list.is_none()
         {

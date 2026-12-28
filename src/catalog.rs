@@ -187,6 +187,7 @@ pub struct Profile {
     pub monthly: String,
     pub subs: String,
     pub image: String,
+    pub artwork: Vec<(String, String)>,
     pub albums: Vec<(String, String)>,
     pub related: Vec<(String, String)>,
 }
@@ -207,7 +208,14 @@ fn links(v: &Value, info: &mut Profile) {
                     return;
                 };
                 if group.len() < 12 && !group.iter().any(|(id, _)| id == key) {
-                    group.push((key.into(), title.into()))
+                    group.push((key.into(), title.into()));
+                    if let Some(url) = find(t, "thumbnails")
+                        .and_then(Value::as_array)
+                        .and_then(|a| a.last())
+                        .and_then(|i| i["url"].as_str())
+                    {
+                        info.artwork.push((key.into(), url.into()));
+                    }
                 }
             } else {
                 for value in m.values() {
@@ -264,6 +272,36 @@ pub fn artist_profile(root: &Value, channel: &str, name: &str) -> Profile {
     info
 }
 type PageData = (Vec<Song>, Option<Profile>);
+fn album_songs(root: &Value) -> Vec<Song> {
+    let page = &root["contents"];
+    let header = find(page, "musicResponsiveHeaderRenderer");
+    let cover = header
+        .and_then(|h| find(&h["thumbnail"], "thumbnails"))
+        .and_then(Value::as_array)
+        .and_then(|a| a.last())
+        .and_then(|v| v["url"].as_str());
+    let performer = header.map(|h| &h["straplineTextOne"]["runs"][0]);
+    let mut tracks = vec![];
+    // Do not mix recommendations under the album into its playback queue.
+    if let Some(shelf) =
+        find(page, "musicShelfRenderer").or_else(|| find(page, "musicPlaylistShelfRenderer"))
+    {
+        collect(shelf, &mut HashSet::new(), &mut tracks);
+    }
+    for song in &mut tracks {
+        if let Some(url) = cover {
+            song.art = url.to_owned();
+        }
+        if let Some(run) = performer.filter(|_| song.channel.is_empty()) {
+            if let Some(artist) = run["text"].as_str() {
+                song.artist = artist.into();
+            }
+            song.channel = channel(run).into();
+        }
+    }
+    tracks
+}
+
 fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData> {
     if version.is_empty() {
         let html = String::from_utf8(read(a.get(HOME).call()?, 4_000_000)?)?;
@@ -338,6 +376,9 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
             }
         }
         Some(info)
+    } else if matches!(feed, Feed::Album(..)) {
+        result = album_songs(&root);
+        None
     } else {
         collect(&root["contents"], &mut seen, &mut result);
         None
@@ -408,6 +449,7 @@ pub struct Online {
     pub pics: HashMap<String, TextureHandle>,
     pub colors: HashMap<String, [Color32; 2]>,
     pub profile: Option<Profile>,
+    pub portraits: HashMap<String, TextureHandle>,
     pub input: String,
     pub loading: bool,
     pub failed: bool,
@@ -440,10 +482,20 @@ impl Online {
                     wake.request_repaint();
                     continue;
                 };
-                let portrait = profile
-                    .as_ref()
-                    .map(|s| s.image.clone())
-                    .filter(|s| !s.is_empty());
+                let mut batch: Vec<_> = songs
+                    .iter()
+                    .map(|s| (s.id.clone(), s.art.clone()))
+                    .collect();
+                if matches!(feed, Feed::Album(..)) {
+                    let mut unique = HashSet::new();
+                    batch.retain(|(_, url)| unique.insert(url.clone()));
+                }
+                if let Some(info) = &profile {
+                    if !info.image.is_empty() {
+                        batch.insert(0, ("portrait".to_owned(), info.image.clone()));
+                    }
+                    batch.extend(info.artwork.iter().cloned());
+                }
                 if output
                     .send((n, Answer::Songs(songs.clone(), profile.map(Box::new))))
                     .is_err()
@@ -492,30 +544,17 @@ impl Online {
                         }
                     });
                 }
-                let mut batch = songs;
-                if let Some(art) = portrait {
-                    batch.insert(
-                        0,
-                        Song {
-                            id: "portrait".into(),
-                            name: String::new(),
-                            artist: String::new(),
-                            channel: String::new(),
-                            art,
-                        },
-                    )
-                }
                 for lane in 0..3 {
                     let (a, wake, active, out) =
                         (a.clone(), wake.clone(), active.clone(), output.clone());
                     let group: Vec<_> = batch.iter().skip(lane).step_by(3).cloned().collect();
                     thread::spawn(move || {
-                        for song in group {
+                        for (id, art) in group {
                             if active.load(Ordering::Relaxed) != n {
                                 break;
                             }
-                            if let Some(pic) = cover(&a, &song.art) {
-                                if out.send((n, Answer::Photo(song.id, pic))).is_err() {
+                            if let Some(pic) = cover(&a, &art) {
+                                if out.send((n, Answer::Photo(id, pic))).is_err() {
                                     break;
                                 }
                                 wake.request_repaint();
@@ -531,6 +570,7 @@ impl Online {
             pics: HashMap::new(),
             colors: HashMap::new(),
             profile: None,
+            portraits: HashMap::new(),
             loading: false,
             failed: false,
             input: String::new(),
@@ -575,11 +615,33 @@ impl Online {
                         .retain(|id, _| self.songs.iter().any(|s| s.id == *id));
                 }
                 Answer::Photo(id, img) => {
-                    self.colors.insert(id.clone(), media::palette(&img));
-                    self.pics.insert(
-                        id,
-                        ctx.load_texture("Carátula", img, TextureOptions::LINEAR),
-                    );
+                    let palette = media::palette(&img);
+                    let tex = ctx.load_texture("Carátula", img, TextureOptions::LINEAR);
+                    if id == "portrait" || id.starts_with("UC") && id.len() > 11 {
+                        let key = if id == "portrait" {
+                            self.profile
+                                .as_ref()
+                                .map(|p| p.channel.clone())
+                                .unwrap_or_default()
+                        } else {
+                            id.clone()
+                        };
+                        if self.portraits.len() >= 24 {
+                            self.portraits.clear();
+                        }
+                        self.portraits.insert(key, tex.clone());
+                    }
+                    if matches!(self.feed, Feed::Album(..)) {
+                        if let Some(source) = self.songs.iter().find(|t| t.id == id) {
+                            for t in self.songs.iter().filter(|t| t.art == source.art) {
+                                self.colors.insert(t.id.clone(), palette);
+                                self.pics.insert(t.id.clone(), tex.clone());
+                            }
+                        }
+                    } else {
+                        self.colors.insert(id.clone(), palette);
+                        self.pics.insert(id, tex);
+                    }
                 }
             }
         }
@@ -588,6 +650,16 @@ impl Online {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn album_uses_its_cover_and_excludes_suggestions() {
+        let item = json!({"musicResponsiveListItemRenderer":{"title":{"runs":[{"text":"Luz"}]},"playlistItemData":{"videoId":"abcdefghijk"}}});
+        let root = json!({"contents":{"musicResponsiveHeaderRenderer":{"thumbnail":{"thumbnails":[{"url":"cover"}]},"straplineTextOne":{"runs":[{"text":"Mar","navigationEndpoint":{"browseEndpoint":{"browseId":"UCtest"}}}]}},"musicShelfRenderer":{"contents":[item]},"other":{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Extra"}]},"videoId":"12345678901"}}}});
+        let result = album_songs(&root);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].art, "cover");
+        assert_eq!(result[0].artist, "Mar");
+        assert_eq!(result[0].channel, "UCtest");
+    }
     #[test]
     fn check_collection() {
         let fixture = json!({"musicResponsiveListItemRenderer":{"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Noche"}]}}}],"playlistItemData":{"videoId":"abcdefghijk"}}});
@@ -606,6 +678,25 @@ mod tests {
             "Inicio {} / miniatura {}",
             songs.len(),
             cover(&a, &songs[0].art).is_some()
+        );
+        let (_, profile) = load(
+            &a,
+            &Feed::Artist("UCDaQK4nrsvz27YzufrhJfgg".into(), "Aventura".into()),
+            &mut ver,
+        )
+        .unwrap();
+        let info = profile.unwrap();
+        let (id, name) = info.albums.first().unwrap().clone();
+        let (album, _) = load(&a, &Feed::Album(id, name.clone()), &mut ver).unwrap();
+        assert!(album.iter().all(|s| !s.art.is_empty()));
+        assert!(cover(&a, &album[0].art).is_some());
+        println!(
+            "{} · {} portadas · {} · {} canciones · {}",
+            info.name,
+            info.artwork.len(),
+            name,
+            album.len(),
+            album[0].artist
         );
         for f in [
             Feed::Artist(songs[0].channel.clone(), songs[0].artist.clone()),

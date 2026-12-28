@@ -540,7 +540,7 @@ impl App {
             pen.rect_stroke(
                 area,
                 12,
-                Stroke::new(1., glass::white(92)),
+                Stroke::new(1_f32, glass::white(92)),
                 StrokeKind::Inside,
             );
         }
@@ -851,7 +851,7 @@ impl App {
         ui.painter().rect_stroke(
             active,
             19,
-            Stroke::new(1., glass::white(31)),
+            Stroke::new(1_f32, glass::white(31)),
             StrokeKind::Inside,
         );
         for (n, (tab, icon, tip)) in tabs.iter().enumerate() {
@@ -910,9 +910,17 @@ impl App {
         ) {
             self.like(id)
         }
+        if icon(
+            right - 144. * s,
+            "Añadir a playlist",
+            ic::LIST_PLUS,
+            self.db.lists.iter().any(|l| l.ids.contains(&id)),
+        ) {
+            self.adding = Some(id);
+        }
         if mode == Mode::Video
             && icon(
-                right - 144. * s,
+                right - 192. * s,
                 "Letra sobre el video",
                 ic::SUBTITLES,
                 self.db.player.subtitles,
@@ -1085,6 +1093,7 @@ impl App {
                 self.tools(ui, &l, id);
             });
         self.editor(ctx);
+        self.dialog(ctx);
         self.options(ctx);
     }
 }

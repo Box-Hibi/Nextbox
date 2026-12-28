@@ -41,6 +41,8 @@ pub struct Library {
     pub lists: Vec<Playlist>,
     pub history: Vec<Id>,
     pub volumes: [f32; 2],
+    pub avatar: Vec<u8>,
+    pub nickname: String,
     pub follows: Vec<(String, String)>,
     pub player: crate::gallery::Preferences,
     pub extras: std::collections::HashMap<Id, crate::media::Extras>,
@@ -58,6 +60,8 @@ impl Default for Library {
             lists: vec![],
             history: vec![],
             volumes: [0.65, 0.25],
+            avatar: vec![],
+            nickname: String::new(),
             follows: vec![],
             player: Default::default(),
             extras: Default::default(),
@@ -72,6 +76,18 @@ pub fn location() -> Option<PathBuf> {
     ProjectDirs::from("", "Box-Hibi", "Nextbox").map(|d| d.data_local_dir().join("library.json"))
 }
 impl Library {
+    pub fn register_in_feed(
+        &mut self,
+        song: &crate::catalog::Song,
+        feed: &crate::catalog::Feed,
+    ) -> Id {
+        let id = self.register(song);
+        if let crate::catalog::Feed::Album(_, title) = feed {
+            self.tracks[id].album = title.clone();
+            self.tracks[id].artist = song.artist.clone();
+        }
+        id
+    }
     pub fn register(&mut self, song: &crate::catalog::Song) -> Id {
         let id = self
             .remote
@@ -104,6 +120,9 @@ impl Library {
             other => other?,
         };
         let mut db: Self = serde_json::from_reader(io::BufReader::new(f))?;
+        if db.avatar.len() != AVATAR * AVATAR * 4 {
+            db.avatar.clear();
+        }
         let n = db.tracks.len();
         db.remote
             .retain(|id, s| *id < n && crate::catalog::valid_id(&s.id));
@@ -284,4 +303,13 @@ fn decode(data: &[u8], side: u32) -> Option<ColorImage> {
         [side as usize, side as usize],
         img.as_raw(),
     ))
+}
+
+pub const AVATAR: usize = 128;
+pub fn profile_image(path: &Path) -> Option<Vec<u8>> {
+    if fs::metadata(path).ok()?.len() > 6 * 1024 * 1024 {
+        return None;
+    }
+    let img = decode(&fs::read(path).ok()?, AVATAR as u32)?;
+    Some(img.pixels.iter().flat_map(|p| p.to_array()).collect())
 }

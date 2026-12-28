@@ -83,7 +83,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "windows-0.6.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $tag = "windows-0.7.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           $zip = 'Nextbox-Windows-x64.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path dist).Path, (Join-Path $PWD $zip))
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD $zip))
@@ -94,6 +94,6 @@ jobs:
           } finally { $archive.Dispose() }
           $hash = (Get-FileHash $zip).Hash
           "ZIP | $((Get-Item $zip).Length) bytes | SHA256 $hash"
-          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Carrusel e Hikiwi con fondos animados, letras móviles y ajuste del video. Nuevas fichas de artistas y recomendaciones. Adaptador de audio de Android y reproducción nativa con Rust. Conserva la carpeta motor junto a Nextbox.exe. Binario sin firma digital. SHA256 del ZIP $hash"
+          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Nuevo Inicio, perfil local, Favoritas y playlists desde ambos reproductores. Artistas en círculos, métricas separadas y portadas de álbumes. Adaptador de audio de Android y reproducción nativa con Rust. Conserva la carpeta motor junto a Nextbox.exe. Binario sin firma digital. SHA256 del ZIP $hash"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets,url

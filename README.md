@@ -1,6 +1,6 @@
 # Nextbox para Windows
 
-Versión 0.6.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.7.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Probar la versión portable
 
@@ -18,11 +18,23 @@ Arrastra un **MP4 H.264** o un archivo de letras **LRC o TXT** sobre el reproduc
 
 Arrastra la letra para moverla. Haz doble clic sobre ella para ajustar su tamaño. Un clic en una línea sincronizada del LRC salta a ese momento. Haz doble clic sobre el video para encajar la imagen, llenar la pantalla, cambiar el zoom o restablecer el encuadre. Arrastra el video para desplazarlo.
 
+## Inicio y perfil
+
+La portada junto al vinilo es la canción destacada. Usa las flechas de la franja para cambiarla o pulsa el artista para ver su ficha. El buscador está en la barra lateral. **Ver todo** abre las recomendaciones en forma de lista. Los accesos a **Cola** están en el reproductor inferior y en el ampliado.
+
+Pulsa el avatar de la esquina superior izquierda para consultar la versión, el historial y la música local. Allí puedes escribir tu nombre y arrastrar una foto PNG o JPG de hasta 6 MB y 4096 píxeles por lado. Nextbox guarda una miniatura cuadrada local. No hay que mantener el archivo original.
+
+## Favoritas y playlists
+
+El corazón guarda o quita una canción en **Favoritas**, identificada por el gato con ojos de corazón. Los corazones rosas representan canciones guardadas. El icono de lista con un signo más permite añadir la misma canción a varias playlists. Pulsa una lista marcada para quitarla de esa lista. Cada cambio se aplica al pulsar. **Listo** cierra el panel. También puedes elegir **Nueva playlist** y escribir el nombre para crearla directamente con la canción seleccionada.
+
+El botón **+** de la barra lateral crea una playlist vacía. El lápiz dentro de una playlist permite cambiarle el nombre. Las portadas provienen de sus primeras canciones. Al eliminar una canción de Favoritas se conservan sus demás listas.
+
 ## Biblioteca y artistas
 
 El gato entre las flechas abre Inicio. Usa **Ctrl + K** o **/** para buscar. En **Artistas** encontrarás los perfiles que sigues y sugerencias. Para consultar uno, pulsa el nombre del artista en el reproductor o haz clic derecho sobre una pista y elige **Ver artista**. Cada ficha muestra los datos que entregue el catálogo, como canciones populares, álbumes, biografía, suscriptores y oyentes mensuales. **Seguir** guarda el perfil en este equipo. No modifica cuentas externas.
 
-El corazón guarda favoritos y el botón de lista añade canciones a las playlists. El menú contextual permite colocar pistas al principio o al final de la cola. Para añadir música propia arrastra archivos o carpetas a la biblioteca. Se conservan las rutas originales. Se admiten MP3, FLAC, WAV, OGG Vorbis, MP4 y M4A compatibles, AAC y AIFF sin protección según los códecs disponibles en Symphonia.
+El menú contextual permite colocar pistas al principio o al final de la cola. Para añadir música propia arrastra archivos o carpetas a la biblioteca. Se conservan las rutas originales. Se admiten MP3, FLAC, WAV, OGG Vorbis, MP4 y M4A compatibles, AAC y AIFF sin protección según los códecs disponibles en Symphonia.
 
 Usa **Espacio** para reproducir o pausar y **Ctrl + izquierda o derecha** para cambiar de pista. **Ctrl + M** silencia el audio y **Ctrl + arriba o abajo** cambia el volumen de Nextbox. Los datos se guardan en `%LOCALAPPDATA%\Box-Hibi\Nextbox\data\library.json`.
 
