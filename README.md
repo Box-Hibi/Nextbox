@@ -4,7 +4,7 @@ Versión 0.1.0 para Windows 10 y 11 de 64 bits. Reproductor local escrito en Rus
 
 ## Probar la versión portable
 
-En [Actions](https://github.com/Box-Hibi/Nextbox/actions/workflows/windows.yml) abre una ejecución correcta y descarga **Nextbox-Windows-x64** desde Artifacts. Extrae el ZIP y abre **Nextbox.exe**. Esta compilación privada carece de firma digital.
+En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última prueba privada. Extrae el ZIP y abre **Nextbox.exe**. Esta compilación privada carece de firma digital.
 
 Arrastra canciones o carpetas a la ventana o usa **Añadir música**. La biblioteca conserva las rutas de los originales. Si mueves una canción, vuelve a importarla desde la nueva ubicación. Se admiten MP3, FLAC, WAV, OGG Vorbis, M4A compatible, AAC y AIFF sin protección. Los códecs concretos dependen de Symphonia.
 

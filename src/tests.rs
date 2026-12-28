@@ -138,3 +138,41 @@ fn small_window_controls_and_large_library() {
     app.filter();
     assert_eq!(app.visible, [9999]);
 }
+#[test]
+fn volume_repeat_and_playlist_controls() {
+    let dir = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &dir, 30);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(740., 486.));
+    assert!(app.db.volume() > 0.44 && app.db.volume() < 0.47);
+    click(&ctx, &mut app, pos2(516., 484.));
+    assert_eq!(app.repeat, Repeat::All);
+    click(&ctx, &mut app, pos2(797., 255.));
+    assert_eq!(app.adding, Some(0));
+    app.new_list = Some("Prueba".to_owned());
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    frame(
+        &ctx,
+        &mut app,
+        850.,
+        545.,
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert_eq!(app.db.lists[0].ids, [0]);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(100., 345.));
+    assert_eq!(app.visible, [0]);
+}

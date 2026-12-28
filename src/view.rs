@@ -26,8 +26,10 @@ pub fn configure(ctx: &Context) {
     fonts.families.insert(face, names);
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     ctx.set_fonts(fonts);
-    let mut style = Style::default();
-    style.visuals = Visuals::dark();
+    let mut style = Style {
+        visuals: Visuals::dark(),
+        ..Default::default()
+    };
     style.visuals.window_fill = SIDE;
     style.visuals.selection.bg_fill = SELECT;
     style.visuals.selection.stroke = Stroke::new(1., LILAC);
@@ -256,18 +258,19 @@ impl App {
         let mut list =
             ui.new_child(UiBuilder::new().max_rect(rect(12., 329., 180., bottom - 395.)));
         ScrollArea::vertical()
+            .drag_to_scroll(false)
             .id_salt("playlists")
             .show(&mut list, |ui| {
-                if self.db.lists.is_empty() {
-                    if pill(
+                if self.db.lists.is_empty()
+                    && pill(
                         ui,
                         rect(16., 332., 168., 36.),
                         ic::PLUS,
                         "Crear playlist",
                         false,
-                    ) {
-                        self.new_list = Some(String::new());
-                    }
+                    )
+                {
+                    self.new_list = Some(String::new());
                 }
                 for i in 0..self.db.lists.len() {
                     let (r, res) = ui.allocate_exact_size(vec2(172., 34.), Sense::click());
@@ -486,6 +489,7 @@ impl App {
         let mut like = None;
         let mut add = None;
         ScrollArea::vertical()
+            .drag_to_scroll(false)
             .id_salt(("songs", self.page, &self.query))
             .auto_shrink([false, false])
             .show_rows(&mut list, 58., count, |ui, range| {
@@ -800,21 +804,24 @@ impl App {
                 } else if let Some(id) = self.adding {
                     ui.heading("Guardar en playlists");
                     ui.label(&self.db.tracks[id].title);
-                    ScrollArea::vertical().max_height(230.).show(ui, |ui| {
-                        for i in 0..self.db.lists.len() {
-                            let list = &mut self.db.lists[i];
-                            let mut has = list.ids.contains(&id);
-                            if ui.checkbox(&mut has, &list.name).changed() {
-                                if has {
-                                    list.ids.push(id)
-                                } else {
-                                    list.ids.retain(|x| *x != id);
+                    ScrollArea::vertical()
+                        .drag_to_scroll(false)
+                        .max_height(230.)
+                        .show(ui, |ui| {
+                            for i in 0..self.db.lists.len() {
+                                let list = &mut self.db.lists[i];
+                                let mut has = list.ids.contains(&id);
+                                if ui.checkbox(&mut has, &list.name).changed() {
+                                    if has {
+                                        list.ids.push(id)
+                                    } else {
+                                        list.ids.retain(|x| *x != id);
+                                    }
+                                    self.changed();
+                                    self.filter();
                                 }
-                                self.changed();
-                                self.filter();
                             }
-                        }
-                    });
+                        });
                     if ui.button("+  Nueva playlist").clicked() {
                         self.new_list = Some(String::new());
                     }

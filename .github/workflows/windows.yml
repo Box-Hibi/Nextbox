@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
@@ -22,6 +22,19 @@ jobs:
           cargo fmt --check
       - name: Probar biblioteca, motor e interfaz
         run: cargo test --release --locked
+      - name: Medir el proceso de prueba con 10000 registros sin ventana
+        shell: pwsh
+        run: |
+          $test = Get-ChildItem target/release/deps/nextbox-*.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $test.FullName -ArgumentList @('tests::small_window_controls_and_large_library','--exact') -NoNewWindow -PassThru
+          $peak = 0
+          while (!$p.HasExited) {
+            try { $p.Refresh(); $peak = [math]::Max([long]$peak,[long]$p.PeakWorkingSet64) } catch { break }
+            Start-Sleep -Milliseconds 2
+          }
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw 'Error en la prueba de biblioteca' }
+          if ($peak -gt 0) { "Pico observado sin ventana | {0:N1} MiB" -f ($peak / 1MB) }
       - name: Compilar Nextbox x64
         run: cargo build --release --locked
       - name: Preparar paquete portable
@@ -31,9 +44,37 @@ jobs:
           Copy-Item target/release/nextbox.exe dist/Nextbox.exe
           Copy-Item scripts/medir.ps1, README.md dist/
           Get-FileHash dist/Nextbox.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Nextbox-Windows-x64
-          path: dist/
-          if-no-files-found: error
-          retention-days: 14
+      - name: Comprobar arranque y memoria de la ventana
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/Nextbox.exe -PassThru -RedirectStandardError "$env:RUNNER_TEMP/nextbox.log"
+          try {
+            Start-Sleep -Seconds 7
+            $p.Refresh()
+            if ($p.HasExited -or !$p.MainWindowHandle -or !$p.Responding -or $p.MainWindowTitle -ne 'Nextbox') {
+              Write-Warning "La sesión virtual no confirmó una ventana operativa. No hay medición de RAM de escritorio."
+              Get-Content "$env:RUNNER_TEMP/nextbox.log" -Tail 10 -ErrorAction SilentlyContinue
+            } else {
+              "Ventana activa | RAM inicial {0:N1} MiB | pico {1:N1} MiB" -f ($p.WorkingSet64/1MB),($p.PeakWorkingSet64/1MB)
+              ./dist/medir.ps1 -Segundos 6
+            }
+          } finally {
+            if (!$p.HasExited) {
+              $null = $p.CloseMainWindow()
+              if (!$p.WaitForExit(2000)) { $p.Kill() }
+            }
+          }
+      - name: Guardar la beta en el repositorio privado
+        if: github.event.repository.private && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "windows-0.1.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $zip = 'Nextbox-Windows-x64.zip'
+          Compress-Archive -Path dist/* -DestinationPath $zip
+          $hash = (Get-FileHash $zip).Hash
+          "ZIP | $((Get-Item $zip).Length) bytes | SHA256 $hash"
+          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64. Extrae el ZIP y abre Nextbox.exe. Reproduce archivos locales. Binario sin firma digital. SHA256 del ZIP $hash"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets,url
