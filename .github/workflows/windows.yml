@@ -58,7 +58,11 @@ jobs:
               Get-Content "$env:RUNNER_TEMP/nextbox.log" -Tail 10 -ErrorAction SilentlyContinue
             } else {
               "Ventana activa | RAM inicial {0:N1} MiB | pico {1:N1} MiB" -f ($p.WorkingSet64/1MB),($p.PeakWorkingSet64/1MB)
-              ./dist/medir.ps1 -Segundos 6
+              $wall = [Diagnostics.Stopwatch]::StartNew()
+              $cpu = $p.TotalProcessorTime.TotalSeconds
+              ./dist/medir.ps1 -Segundos 10
+              $p.Refresh()
+              "CPU media en reposo | {0:N2} %" -f (100 * ($p.TotalProcessorTime.TotalSeconds - $cpu) / $wall.Elapsed.TotalSeconds / [Environment]::ProcessorCount)
             }
           } finally {
             if (!$p.HasExited) {
@@ -77,6 +81,6 @@ jobs:
           Compress-Archive -Path dist/* -DestinationPath $zip
           $hash = (Get-FileHash $zip).Hash
           "ZIP | $((Get-Item $zip).Length) bytes | SHA256 $hash"
-          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64. Extrae el ZIP y abre Nextbox.exe. Reproduce archivos locales. Binario sin firma digital. SHA256 del ZIP $hash"
+          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Reproduce archivos locales. Binario sin firma digital. SHA256 del ZIP $hash"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets,url

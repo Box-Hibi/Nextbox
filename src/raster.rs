@@ -1,0 +1,130 @@
+// Rasterize egui meshes directly to the window's XRGB buffer. No graphics driver API
+// or extra full-size texture is required. Solid spans take the fast path.
+use egui::{
+    epaint::{Primitive, Vertex},
+    *,
+};
+use std::collections::HashMap;
+#[derive(Default)]
+pub struct Raster {
+    textures: HashMap<TextureId, ColorImage>,
+}
+
+fn cross(a: Vec2, b: Vec2) -> f32 {
+    a.x * b.y - a.y * b.x
+}
+fn packed(color: Color32) -> u32 {
+    u32::from_be_bytes([0, color.r(), color.g(), color.b()])
+}
+// Inputs are premultiplied sRGBA.
+fn blend(dest: u32, src: [u32; 4]) -> u32 {
+    let inv = 255 - src[3].min(255);
+    let mix =
+        |i: usize, shift: u32| (src[i] + (((dest >> shift) & 255) * inv + 127) / 255).min(255);
+    (mix(0, 16) << 16) | (mix(1, 8) << 8) | mix(2, 0)
+}
+impl Raster {
+    pub fn paint(&mut self, target: &mut [u32], width: usize, ctx: &Context, out: FullOutput) {
+        let scale = out.pixels_per_point;
+        for (id, delta) in out.textures_delta.set {
+            let size = delta.image.size();
+            let pixels = match delta.image {
+                ImageData::Font(f) => f.srgba_pixels(None).collect::<Vec<_>>(),
+                ImageData::Color(img) => img.pixels.clone(),
+            };
+            if let Some([x, y]) = delta.pos {
+                let Some(texture) = self.textures.get_mut(&id) else {
+                    continue;
+                };
+                for (row, line) in pixels.chunks_exact(size[0]).enumerate() {
+                    let offset = (y + row) * texture.width() + x;
+                    texture.pixels[offset..offset + size[0]].copy_from_slice(line);
+                }
+            } else {
+                self.textures.insert(id, ColorImage { size, pixels });
+            }
+        }
+        let bounds = Rect::from_min_size(
+            Pos2::ZERO,
+            vec2(width as f32, (target.len() / width) as f32),
+        );
+        for cmd in ctx.tessellate(out.shapes, scale) {
+            let Primitive::Mesh(mesh) = cmd.primitive else {
+                continue;
+            };
+            let Some(tex) = self.textures.get(&mesh.texture_id) else {
+                continue;
+            };
+            let clip = Rect::from_min_max(cmd.clip_rect.min * scale, cmd.clip_rect.max * scale)
+                .intersect(bounds);
+            if !clip.is_positive() {
+                continue;
+            }
+            for ix in mesh.indices.chunks_exact(3) {
+                let vs = [0, 1, 2].map(|i| {
+                    let mut v = mesh.vertices[ix[i] as usize];
+                    v.pos = v.pos * scale;
+                    v
+                });
+                triangle(target, width, tex, clip, vs);
+            }
+        }
+        for id in out.textures_delta.free {
+            self.textures.remove(&id);
+        }
+    }
+}
+
+fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut vs: [Vertex; 3]) {
+    vs.sort_unstable_by(|a, b| a.pos.y.total_cmp(&b.pos.y));
+    let [a, b, c] = vs;
+    let ab = b.pos - a.pos;
+    let ac = c.pos - a.pos;
+    let det = cross(ab, ac);
+    if det.abs() < 0.00001 {
+        return;
+    }
+    let solid = a.uv == Pos2::ZERO
+        && b.uv == a.uv
+        && c.uv == a.uv
+        && a.color == b.color
+        && b.color == c.color
+        && a.color.a() == 255;
+    let intersect = |u: Pos2, v: Pos2, y: f32| u.x + (v.x - u.x) * (y - u.y) / (v.y - u.y);
+    let pixel = |v: f32| (v - 0.5).ceil() as usize;
+    for y in pixel(a.pos.y.max(clip.top()))..pixel(c.pos.y.min(clip.bottom())) {
+        let fy = y as f32 + 0.5;
+        let s = intersect(a.pos, c.pos, fy);
+        let t = if fy < b.pos.y {
+            intersect(a.pos, b.pos, fy)
+        } else {
+            intersect(b.pos, c.pos, fy)
+        };
+        let x0 = pixel(s.min(t).max(clip.left()));
+        let x1 = pixel(s.max(t).min(clip.right()));
+        if x1 <= x0 {
+            continue;
+        }
+        let span = &mut target[y * width + x0..y * width + x1];
+        if solid {
+            span.fill(packed(a.color));
+            continue;
+        }
+        for (x, dest) in span.iter_mut().enumerate() {
+            let delta = pos2((x0 + x) as f32 + 0.5, fy) - a.pos;
+            let u = cross(delta, ac) / det;
+            let v = cross(ab, delta) / det;
+            let uv = a.uv + (b.uv - a.uv) * u + (c.uv - a.uv) * v;
+            let tx = ((uv.x * tex.width() as f32) as usize).min(tex.width() - 1);
+            let ty = ((uv.y * tex.height() as f32) as usize).min(tex.height() - 1);
+            let sample = tex.pixels[ty * tex.width() + tx];
+            let rgba = [0, 1, 2, 3].map(|i| {
+                let tint = a.color[i] as f32 * (1. - u - v)
+                    + b.color[i] as f32 * u
+                    + c.color[i] as f32 * v;
+                (tint * sample[i] as f32 / 255. + 0.5) as u32
+            });
+            *dest = blend(*dest, rgba);
+        }
+    }
+}

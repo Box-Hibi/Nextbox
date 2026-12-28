@@ -176,3 +176,23 @@ fn volume_repeat_and_playlist_controls() {
     click(&ctx, &mut app, pos2(100., 345.));
     assert_eq!(app.visible, [0]);
 }
+#[test]
+fn desktop_paints_and_sleeps_without_opengl() {
+    let dir = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &dir, 0);
+    let mut renderer = raster::Raster::default();
+    let mut buffer = vec![0; 850 * 545];
+    for i in 0..4 {
+        let out = frame(&ctx, &mut app, 850., 545., vec![]);
+        if i == 3 {
+            assert_eq!(
+                out.viewport_output[&ViewportId::ROOT].repaint_delay,
+                Duration::MAX
+            );
+        }
+        renderer.paint(&mut buffer, 850, &ctx, out);
+        assert_eq!(buffer[0], 0x15151b);
+        assert!(buffer.contains(&0xc8adff));
+    }
+}

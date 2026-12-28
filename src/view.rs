@@ -32,7 +32,7 @@ pub fn configure(ctx: &Context) {
     };
     style.visuals.window_fill = SIDE;
     style.visuals.selection.bg_fill = SELECT;
-    style.visuals.selection.stroke = Stroke::new(1., LILAC);
+    style.visuals.selection.stroke = Stroke::new(1_f32, LILAC);
     style.visuals.override_text_color = Some(WHITE);
     style.animation_time = 0.;
     ctx.set_style(style);
@@ -155,7 +155,7 @@ fn vinyl(ui: &Ui, r: Rect) {
         p.circle_stroke(
             c,
             56. + i as f32 * 4.,
-            Stroke::new(1., Color32::from_rgb(53, 47, 70)),
+            Stroke::new(1_f32, Color32::from_rgb(53, 47, 70)),
         );
     }
     p.circle_filled(c, 49., LILAC);

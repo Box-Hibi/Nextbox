@@ -1,5 +1,5 @@
 use directories::ProjectDirs;
-use eframe::egui::{ColorImage, Context};
+use egui::{ColorImage, Context};
 use lofty::{
     config::ParseOptions,
     file::{AudioFile, TaggedFileExt},

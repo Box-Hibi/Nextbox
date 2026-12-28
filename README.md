@@ -18,7 +18,7 @@ Los datos se guardan localmente en `%LOCALAPPDATA%\Box-Hibi\Nextbox\data\library
 
 ## Consumo
 
-La ventana usa OpenGL y responde a eventos. Durante la reproducción solicita una actualización del progreso por segundo mientras está visible. El motor cambia de pista en un hilo independiente. Se dibujan solo las filas visibles y la importación usa lotes limitados.
+La ventana dibuja directamente en memoria con la CPU y responde a eventos. Funciona sin OpenGL. Windows puede usar la GPU para componer el escritorio. Durante la reproducción solicita una actualización del progreso por segundo mientras está visible. El motor cambia de pista en un hilo independiente. Se dibujan solo las filas visibles y la importación usa lotes limitados.
 
 La meta es mantenerse por debajo de 300 MB de RAM, con 400 MB como límite deseado, y alrededor del 2–3 % de GPU o menos. Son objetivos que requieren medición en el equipo de uso.
 

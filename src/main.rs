@@ -5,7 +5,7 @@ mod library;
 mod tests;
 mod view;
 
-use eframe::egui::*;
+use egui::*;
 use engine::{Command, Engine, Repeat, Status};
 use library::{Id, Library, Track};
 use std::{
@@ -57,30 +57,10 @@ fn icon() -> IconData {
         rgba: img.into_raw(),
     }
 }
-fn main() -> eframe::Result {
-    let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_title("Nextbox")
-            .with_icon(icon())
-            .with_inner_size([1130., 730.])
-            .with_min_inner_size([850., 545.])
-            .with_drag_and_drop(true),
-        renderer: eframe::Renderer::Glow,
-        vsync: true,
-        multisampling: 0,
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Nextbox",
-        options,
-        Box::new(|cc| {
-            Ok(Box::new(App::new(
-                &cc.egui_ctx,
-                library::location(),
-                std::env::args_os().skip(1).map(PathBuf::from).collect(),
-            )))
-        }),
-    )
+mod desktop;
+mod raster;
+fn main() -> Result<(), winit::error::EventLoopError> {
+    desktop::run()
 }
 impl App {
     fn new(ctx: &Context, mut path: Option<PathBuf>, files: Vec<PathBuf>) -> Self {
@@ -353,13 +333,5 @@ impl App {
             }
         }
         self.window(ctx);
-    }
-}
-impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        self.draw(ctx);
-    }
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        self.save_db();
     }
 }

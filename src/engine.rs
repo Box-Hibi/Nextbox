@@ -1,6 +1,6 @@
 // Playback and end-of-track transitions live outside the window event loop.
 use crate::library::Id;
-use eframe::egui::Context;
+use egui::Context;
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
 use std::{
     fs::File,
