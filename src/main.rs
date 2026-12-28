@@ -25,6 +25,7 @@ use std::{
 enum Page {
     Online,
     Library,
+    Artists,
     Likes,
     History,
     Queue,
@@ -159,26 +160,6 @@ impl App {
             self.db.tracks.iter().map(|t| t.path.clone()).collect(),
         ));
     }
-    #[cfg(windows)]
-    fn pick(&mut self, ctx: &Context, folder: bool) {
-        if self.loading.is_some() {
-            return;
-        }
-        let dialog = rfd::FileDialog::new();
-        let paths = if folder {
-            dialog.pick_folder().into_iter().collect()
-        } else {
-            dialog
-                .add_filter("Música", library::TYPES)
-                .pick_files()
-                .unwrap_or_default()
-        };
-        self.import(ctx, paths)
-    }
-    #[cfg(not(windows))]
-    fn pick(&mut self, _: &Context, _: bool) {
-        self.note("Arrastra los archivos a la ventana.")
-    }
     fn go(&mut self, page: Page) {
         self.navigate(page, None);
     }
@@ -190,7 +171,7 @@ impl App {
     fn filter(&mut self) {
         let db = &self.db;
         self.visible = match self.page {
-            Page::Online => vec![],
+            Page::Online | Page::Artists => vec![],
             Page::Library => (0..db.tracks.len())
                 .filter(|i| !db.remote.contains_key(i))
                 .collect(),
@@ -297,6 +278,9 @@ impl App {
             if let Some(song) = self.db.remote.get(id) {
                 if let Some(tex) = self.online.pics.get(&song.id) {
                     item.texture = Some(tex.clone());
+                    if let Some(palette) = self.online.colors.get(&song.id) {
+                        item.palette = *palette;
+                    }
                 }
             }
         }
@@ -351,27 +335,58 @@ impl App {
     }
     fn draw(&mut self, ctx: &Context) {
         self.poll(ctx);
-        let drops = ctx.input(|i| {
+        let drops: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
                 .iter()
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
-        self.import(ctx, drops);
-        if self.gallery.open && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.gallery.open = false;
+        let mut audio = vec![];
+        for file in drops {
+            let ext = file
+                .extension()
+                .and_then(|p| p.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if let Some(id) = self
+                .now
+                .id
+                .filter(|_| self.gallery.open && matches!(ext.as_str(), "lrc" | "txt" | "mp4"))
+            {
+                let extra = self.db.extras.entry(id).or_default();
+                if ext == "mp4" {
+                    extra.clip = Some(file)
+                } else {
+                    extra.lyric = Some(file)
+                }
+                self.cache.items.remove(&id);
+                self.cache.plan(&self.db, &self.gallery.neighbors);
+                self.changed();
+            } else {
+                audio.push(file)
+            }
+        }
+        self.import(ctx, audio);
+        if self.gallery.open && !self.scene.settings && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.gallery.edit.is_some() {
+                self.gallery.edit = None;
+            } else {
+                self.gallery.open = false;
+            }
         }
         if self.now.id.is_some()
             && !self.scene.settings
             && self.adding.is_none()
             && self.new_list.is_none()
+            && self.gallery.edit.is_none()
             && !ctx.wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(Key::F11))
         {
             self.gallery.open = !self.gallery.open;
         }
         if !self.scene.settings
+            && self.gallery.edit.is_none()
             && !ctx.wants_keyboard_input()
             && self.adding.is_none()
             && self.new_list.is_none()
@@ -383,8 +398,7 @@ impl App {
             for (key, delta) in [(Key::ArrowUp, 0.05), (Key::ArrowDown, -0.05)] {
                 if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(key)) {
                     self.muted = false;
-                    self.db.volumes[self.db.game as usize] =
-                        (self.db.volume() + delta).clamp(0., 1.);
+                    self.db.volumes[0] = (self.db.volume() + delta).clamp(0., 1.);
                     self.adjust();
                 }
             }

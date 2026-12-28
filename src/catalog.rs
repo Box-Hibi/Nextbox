@@ -20,10 +20,13 @@ pub enum Feed {
     Charts,
     Search(String),
     Radio(String, String),
+    Artist(String, String),
+    Album(String, String),
 }
 impl Feed {
     pub fn title(&self) -> String {
         match self {
+            Self::Artist(_, s) | Self::Album(_, s) => s.clone(),
             Self::Home => "Descubre".into(),
             Self::Charts => "Top Ecuador".into(),
             Self::Search(q) => format!("Resultados para «{q}»"),
@@ -36,6 +39,8 @@ pub struct Song {
     pub id: String,
     pub name: String,
     pub artist: String,
+    #[serde(default)]
+    pub channel: String,
     pub art: String,
 }
 pub fn valid_id(s: &str) -> bool {
@@ -70,25 +75,21 @@ fn parse_song(v: &Value) -> Option<Song> {
     if name.is_empty() {
         return None;
     }
-    let artist = [
+    let sources = [
         col(1),
         &v["longBylineText"],
         &v["shortBylineText"],
         &v["subtitle"],
-    ]
-    .into_iter()
-    .find_map(|x| {
-        let r = x["runs"].as_array()?;
-        r.iter()
-            .find(|a| {
-                a["navigationEndpoint"]["browseEndpoint"]["browseId"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("UC"))
-            })
-            .and_then(|a| a["text"].as_str())
-            .or_else(|| r.first()?["text"].as_str())
-    })
-    .unwrap_or("YouTube Music");
+    ];
+    let run = sources
+        .iter()
+        .filter_map(|x| x["runs"].as_array())
+        .flatten()
+        .find(|r| channel(r).starts_with("UC"));
+    let artist = run
+        .and_then(|r| r["text"].as_str())
+        .or_else(|| sources.iter().map(|x| label(x)).find(|s| !s.is_empty()))
+        .unwrap_or("YouTube Music");
     let art = [
         "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails",
         "/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails",
@@ -101,12 +102,13 @@ fn parse_song(v: &Value) -> Option<Song> {
     Some(Song {
         id: id.into(),
         name: name.chars().take(128).collect(),
+        channel: run.map(channel).unwrap_or_default().into(),
         artist: artist.chars().take(96).collect(),
         art,
     })
 }
 fn collect(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Song>) {
-    if out.len() >= 32 {
+    if out.len() >= 48 {
         return;
     }
     match v {
@@ -165,7 +167,104 @@ fn playlist(v: &Value) -> Option<&str> {
         _ => None,
     }
 }
-fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<Vec<Song>> {
+fn channel(v: &Value) -> &str {
+    v["navigationEndpoint"]["browseEndpoint"]["browseId"]
+        .as_str()
+        .unwrap_or_default()
+}
+fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|v| find(v, key))),
+        Value::Array(a) => a.iter().find_map(|v| find(v, key)),
+        _ => None,
+    }
+}
+#[derive(Default, Clone)]
+pub struct Profile {
+    pub channel: String,
+    pub name: String,
+    pub bio: String,
+    pub monthly: String,
+    pub subs: String,
+    pub image: String,
+    pub albums: Vec<(String, String)>,
+    pub related: Vec<(String, String)>,
+}
+fn links(v: &Value, info: &mut Profile) {
+    match v {
+        Value::Object(m) => {
+            if let Some(t) = m.get("musicTwoRowItemRenderer") {
+                let key = channel(t);
+                let title = label(&t["title"]);
+                if title.is_empty() {
+                    return;
+                }
+                let group = if key.starts_with("MPRE") {
+                    &mut info.albums
+                } else if key.starts_with("UC") && key != info.channel {
+                    &mut info.related
+                } else {
+                    return;
+                };
+                if group.len() < 12 && !group.iter().any(|(id, _)| id == key) {
+                    group.push((key.into(), title.into()))
+                }
+            } else {
+                for value in m.values() {
+                    links(value, info)
+                }
+            }
+        }
+        Value::Array(a) => {
+            for value in a {
+                links(value, info)
+            }
+        }
+        _ => {}
+    }
+}
+pub fn artist_profile(root: &Value, channel: &str, name: &str) -> Profile {
+    let header = &root["header"];
+    let h = find(header, "musicImmersiveHeaderRenderer")
+        .or_else(|| find(header, "musicVisualHeaderRenderer"))
+        .unwrap_or(header);
+    let desc = find(&root["contents"], "musicDescriptionShelfRenderer")
+        .map(|s| &s["description"])
+        .unwrap_or(&h["description"]);
+    let photo = find(&h["thumbnail"], "thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|a| {
+            a.iter()
+                .rev()
+                .find(|v| v["width"].as_u64().unwrap_or_default() <= 1280)
+                .or_else(|| a.first())
+        });
+    let mut info = Profile {
+        channel: channel.into(),
+        name: h["title"]["runs"][0]["text"]
+            .as_str()
+            .unwrap_or(name)
+            .into(),
+        bio: label(desc).chars().take(2600).collect(),
+        subs: find(header, "subscriberCountText")
+            .map(label)
+            .unwrap_or_default()
+            .into(),
+        monthly: find(header, "monthlyListenerCount")
+            .map(label)
+            .unwrap_or_default()
+            .into(),
+        image: photo
+            .and_then(|v| v["url"].as_str())
+            .unwrap_or_default()
+            .into(),
+        ..Default::default()
+    };
+    links(&root["contents"], &mut info);
+    info
+}
+type PageData = (Vec<Song>, Option<Profile>);
+fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData> {
     if version.is_empty() {
         let html = String::from_utf8(read(a.get(HOME).call()?, 4_000_000)?)?;
         *version = html
@@ -181,6 +280,17 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<Vec<Song
             "browse",
             json!({"browseId":"FEmusic_charts","formData":{"selectedValues":["EC"]}}),
         ),
+        Feed::Artist(id, name) if id.is_empty() => {
+            let (rows, _) = load(a, &Feed::Search(name.clone()), version)?;
+            let Some(s) = rows
+                .iter()
+                .find(|s| !s.channel.is_empty() && s.artist.to_lowercase() == name.to_lowercase())
+            else {
+                return Err("No se encontró un perfil verificado para ese nombre".into());
+            };
+            return load(a, &Feed::Artist(s.channel.clone(), name.clone()), version);
+        }
+        Feed::Artist(id, _) | Feed::Album(id, _) => ("browse", json!({"browseId":id})),
         Feed::Search(q) => ("search", json!({"query":q})),
         Feed::Radio(id, _) => (
             "next",
@@ -213,11 +323,29 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<Vec<Song
     if let Feed::Radio(id, _) = feed {
         seen.insert(id.clone());
     }
-    collect(&root["contents"], &mut seen, &mut result);
-    if result.is_empty() {
+    let profile = if let Feed::Artist(id, name) = feed {
+        let info = artist_profile(&root, id, name);
+        if let Some(shelf) = find(&root["contents"], "musicShelfRenderer") {
+            collect(shelf, &mut seen, &mut result)
+        }
+        if result.is_empty() {
+            collect(&root["contents"], &mut seen, &mut result);
+        }
+        for s in &mut result {
+            if s.channel.is_empty() {
+                s.artist = info.name.clone();
+                s.channel = id.clone();
+            }
+        }
+        Some(info)
+    } else {
+        collect(&root["contents"], &mut seen, &mut result);
+        None
+    };
+    if result.is_empty() && profile.is_none() {
         return Err("No hay pistas".into());
     }
-    Ok(result)
+    Ok((result, profile))
 }
 pub fn cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
     // Album tiles may be supplied as tiny list thumbnails.
@@ -269,7 +397,8 @@ fn read_cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
     ))
 }
 enum Answer {
-    Songs(Vec<Song>),
+    Songs(Vec<Song>, Option<Box<Profile>>),
+    More(Vec<Song>),
     Photo(String, ColorImage),
     Failed,
 }
@@ -277,6 +406,8 @@ pub struct Online {
     pub feed: Feed,
     pub songs: Vec<Song>,
     pub pics: HashMap<String, TextureHandle>,
+    pub colors: HashMap<String, [Color32; 2]>,
+    pub profile: Option<Profile>,
     pub input: String,
     pub loading: bool,
     pub failed: bool,
@@ -303,20 +434,81 @@ impl Online {
                 if n != active.load(Ordering::Relaxed) {
                     continue;
                 }
-                let Ok((a, songs)) = result else {
+                let Ok((a, (songs, profile))) = result else {
                     ver.clear();
                     let _ = output.send((n, Answer::Failed));
                     wake.request_repaint();
                     continue;
                 };
-                if output.send((n, Answer::Songs(songs.clone()))).is_err() {
+                let portrait = profile
+                    .as_ref()
+                    .map(|s| s.image.clone())
+                    .filter(|s| !s.is_empty());
+                if output
+                    .send((n, Answer::Songs(songs.clone(), profile.map(Box::new))))
+                    .is_err()
+                {
                     break;
                 }
                 wake.request_repaint();
+                if feed == Feed::Home && songs.len() < 48 && !songs.is_empty() {
+                    let (out, a, active, wake, mut version) = (
+                        output.clone(),
+                        a.clone(),
+                        active.clone(),
+                        wake.clone(),
+                        ver.clone(),
+                    );
+                    let seed = songs[0].id.clone();
+                    let mut seen: HashSet<_> = songs.iter().map(|s| s.id.clone()).collect();
+                    thread::spawn(move || {
+                        let Ok((rows, _)) =
+                            load(&a, &Feed::Radio(seed, String::new()), &mut version)
+                        else {
+                            return;
+                        };
+                        let count = 48 - seen.len();
+                        let more: Vec<_> = rows
+                            .into_iter()
+                            .filter(|s| seen.insert(s.id.clone()))
+                            .take(count)
+                            .collect();
+                        if active.load(Ordering::Relaxed) != n
+                            || out.send((n, Answer::More(more.clone()))).is_err()
+                        {
+                            return;
+                        }
+                        wake.request_repaint();
+                        for song in more {
+                            if active.load(Ordering::Relaxed) != n {
+                                break;
+                            }
+                            if let Some(pic) = cover(&a, &song.art) {
+                                if out.send((n, Answer::Photo(song.id, pic))).is_err() {
+                                    break;
+                                }
+                                wake.request_repaint();
+                            }
+                        }
+                    });
+                }
+                let mut batch = songs;
+                if let Some(art) = portrait {
+                    batch.insert(
+                        0,
+                        Song {
+                            id: "portrait".into(),
+                            name: String::new(),
+                            artist: String::new(),
+                            channel: String::new(),
+                            art,
+                        },
+                    )
+                }
                 for lane in 0..3 {
                     let (a, wake, active, out) =
                         (a.clone(), wake.clone(), active.clone(), output.clone());
-                    let group: Vec<_> = songs.iter().skip(lane).step_by(3).cloned().collect();
+                    let group: Vec<_> = batch.iter().skip(lane).step_by(3).cloned().collect();
                     thread::spawn(move || {
                         for song in group {
                             if active.load(Ordering::Relaxed) != n {
@@ -337,6 +529,8 @@ impl Online {
             feed: Feed::Home,
             songs: vec![],
             pics: HashMap::new(),
+            colors: HashMap::new(),
+            profile: None,
             loading: false,
             failed: false,
             input: String::new(),
@@ -353,6 +547,8 @@ impl Online {
         self.loading = true;
         if self.feed != feed {
             self.pics.clear();
+            self.colors.clear();
+            self.profile = None;
             self.songs.clear()
         }
         self.feed = feed;
@@ -368,13 +564,18 @@ impl Online {
                     self.failed = true;
                     self.loading = false
                 }
-                Answer::Songs(items) => {
+                Answer::More(items) => self.songs.extend(items),
+                Answer::Songs(items, profile) => {
+                    self.profile = profile.map(|p| *p);
                     self.songs = items;
                     self.loading = false;
+                    self.colors
+                        .retain(|id, _| self.songs.iter().any(|s| s.id == *id));
                     self.pics
                         .retain(|id, _| self.songs.iter().any(|s| s.id == *id));
                 }
                 Answer::Photo(id, img) => {
+                    self.colors.insert(id.clone(), media::palette(&img));
                     self.pics.insert(
                         id,
                         ctx.load_texture("Carátula", img, TextureOptions::LINEAR),
@@ -400,19 +601,20 @@ mod tests {
     fn live_metadata() {
         let a = agent().unwrap();
         let mut ver = String::new();
-        let songs = load(&a, &Feed::Home, &mut ver).unwrap();
+        let (songs, _) = load(&a, &Feed::Home, &mut ver).unwrap();
         println!(
             "Inicio {} / miniatura {}",
             songs.len(),
             cover(&a, &songs[0].art).is_some()
         );
         for f in [
+            Feed::Artist(songs[0].channel.clone(), songs[0].artist.clone()),
             Feed::Charts,
             Feed::Search("Música electrónica".into()),
             Feed::Radio(songs[0].id.clone(), songs[0].name.clone()),
         ] {
             let rows = load(&a, &f, &mut ver);
-            println!("{} {:?}", f.title(), rows.as_ref().map(|v| v.len()));
+            println!("{} {:?}", f.title(), rows.as_ref().map(|v| v.0.len()));
             assert!(rows.is_ok());
         }
     }

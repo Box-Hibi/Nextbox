@@ -113,6 +113,24 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         && [a, b, c].iter().all(|v| {
             v.pos.x == v.uv.x * tex.width() as f32 && v.pos.y == v.uv.y * tex.height() as f32
         });
+    let field = a.uv == Pos2::ZERO
+        && b.uv == a.uv
+        && c.uv == a.uv
+        && a.color.a() == 255
+        && b.color.a() == 255
+        && c.color.a() == 255
+        && !solid
+        && !vertical;
+    // Per-channel slopes across the ambient field are constant for a triangle.
+    let slope = if field {
+        [0, 1, 2].map(|i| {
+            ((b.color[i] as f32 - a.color[i] as f32) * ac.y
+                - (c.color[i] as f32 - a.color[i] as f32) * ab.y)
+                / det
+        })
+    } else {
+        [0.; 3]
+    };
     let intersect = |u: Pos2, v: Pos2, y: f32| u.x + (v.x - u.x) * (y - u.y) / (v.y - u.y);
     let pixel = |v: f32| (v - 0.5).ceil() as usize;
     for y in pixel(a.pos.y.max(clip.top()))..pixel(c.pos.y.min(clip.bottom())) {
@@ -149,6 +167,24 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
             let [r, g, b] = [0, 1, 2]
                 .map(|i| (a.color[i] as f32 * (1. - t) + c.color[i] as f32 * t + 0.5) as u8);
             span.fill(u32::from_be_bytes([0, r, g, b]));
+            continue;
+        }
+        if field {
+            let d = pos2(x0 as f32 + 0.5, fy) - a.pos;
+            let u = cross(d, ac) / det;
+            let v = cross(ab, d) / det;
+            let mut value = [0, 1, 2].map(|i| {
+                a.color[i] as f32 * (1. - u - v)
+                    + b.color[i] as f32 * u
+                    + c.color[i] as f32 * v
+                    + 0.5
+            });
+            for dest in span {
+                *dest = u32::from_be_bytes([0, value[0] as u8, value[1] as u8, value[2] as u8]);
+                for i in 0..3 {
+                    value[i] += slope[i];
+                }
+            }
             continue;
         }
         if flat {

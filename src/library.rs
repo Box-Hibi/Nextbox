@@ -41,15 +41,12 @@ pub struct Library {
     pub lists: Vec<Playlist>,
     pub history: Vec<Id>,
     pub volumes: [f32; 2],
-    pub game: bool,
+    pub follows: Vec<(String, String)>,
+    pub player: crate::gallery::Preferences,
     pub extras: std::collections::HashMap<Id, crate::media::Extras>,
-    pub density: u8,
-    pub tone: crate::glass::Tone,
-    pub flat: bool,
     pub reduce_motion: bool,
     pub compact: bool,
     pub hide_panel: bool,
-    pub classic: bool,
     pub mode: crate::gallery::Mode,
 }
 impl Default for Library {
@@ -61,15 +58,12 @@ impl Default for Library {
             lists: vec![],
             history: vec![],
             volumes: [0.65, 0.25],
-            game: false,
+            follows: vec![],
+            player: Default::default(),
             extras: Default::default(),
-            density: 15,
-            tone: Default::default(),
-            flat: false,
             reduce_motion: false,
             compact: false,
-            hide_panel: false,
-            classic: false,
+            hide_panel: true,
             mode: Default::default(),
         }
     }
@@ -99,7 +93,7 @@ impl Library {
     }
     pub fn input(&self, id: Id) -> crate::engine::Input {
         match self.remote.get(&id) {
-            Some(s) => crate::engine::Input::Online(s.id.clone(), self.game),
+            Some(s) => crate::engine::Input::Online(s.id.clone(), false),
             None => crate::engine::Input::Local(self.tracks[id].path.clone()),
         }
     }
@@ -121,6 +115,7 @@ impl Library {
         for v in &mut db.volumes {
             *v = v.clamp(0., 1.);
         }
+        db.player.sanitize();
         Ok(db)
     }
     pub fn write(&self, path: &Path) -> io::Result<()> {
@@ -141,7 +136,7 @@ impl Library {
         self.history.truncate(100);
     }
     pub fn volume(&self) -> f32 {
-        self.volumes[self.game as usize]
+        self.volumes[0]
     }
     pub fn add_list(&mut self, name: &str) -> Option<usize> {
         let name = name.trim();

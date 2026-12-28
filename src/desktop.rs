@@ -79,7 +79,7 @@ impl Desktop {
         let _ = buffer.present();
         let now = Instant::now();
         // Include the raster time in the frame budget instead of sleeping after painting.
-        let budget = if self.app.db.game { 33 } else { 16 };
+        let budget = if self.app.db.reduce_motion { 33 } else { 16 };
         self.earliest = started + Duration::from_millis(budget);
         self.next = now.checked_add(delay);
     }

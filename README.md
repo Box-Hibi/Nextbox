@@ -1,18 +1,30 @@
 # Nextbox para Windows
 
-Versión 0.5.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.6.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Probar la versión portable
 
 En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última prueba privada. Extrae el ZIP completo y abre **Nextbox.exe**. Mantén la carpeta **motor** junto al ejecutable. Incluye el entorno que necesita el adaptador y funciona sin instalar Java por separado. Esta compilación privada carece de firma digital.
 
-## Navegación y ajustes
+## Reproductor
 
-La casa abre Inicio. Usa las flechas para volver y avanzar. **Ctrl + K** enfoca el buscador. Pulsa el icono de libros para contraer la biblioteca. **Playlists** filtra las listas y **Archivos** abre la música del equipo. La lupa de la columna izquierda busca playlists. **Recientes** alterna entre las últimas listas creadas y el orden alfabético.
+Pulsa la portada de la barra inferior o **F11** para ampliar el reproductor. La flecha de la esquina superior izquierda y **Esc** vuelven a la biblioteca. Los tres iconos centrales alternan entre portada, video y letras. El engranaje abre **Ajustes**. En las vistas previas puedes elegir el diseño que prefieras.
 
-En ventanas de al menos 1080 puntos, el panel derecho muestra sugerencias o la canción actual y las siguientes. Usa el botón circular de reproducción junto al micrófono para recuperarlo si lo cierras. En cualquier tamaño, el botón de cola de la barra inferior muestra la lista completa.
+- **Carrusel** coloca la canción activa en el centro, con hasta cuatro portadas por lado según la cola y el espacio disponible. Las portadas laterales permiten cambiar de canción.
+- **Hikiwi** centra la portada, la desplaza a la izquierda al mostrar letras y aprovecha la ventana completa para el video.
+- El fondo toma sus tonos de la carátula. Puedes detener el fondo, reducir el movimiento, ocultar la letra sobre el video y compactar la biblioteca. El temporizador pausa la música en la sesión actual.
 
-En el engranaje elige el tono y la transparencia del cristal. Puedes usar una barra negra, reducir el movimiento, contraer la biblioteca o activar el reproductor ampliado en crema. Estas preferencias se guardan en el equipo. El temporizador de pausa de 15, 30, 45 o 60 minutos solo se aplica a la sesión en curso y sigue activo al minimizar la ventana.
+Arrastra un **MP4 H.264** o un archivo de letras **LRC o TXT** sobre el reproductor ampliado para asociarlo a la canción actual, incluso si es del catálogo en línea. El videoclip y las letras se obtienen de archivos propios. Para pistas locales puedes dejar `Tema.mp3`, `Tema.jpg`, `Tema.lrc` y `Tema.mp4` juntos. Se admiten también carátulas integradas y `cover.jpg`. Windows necesita Media Foundation para el video. El audio sigue a cargo de la canción.
+
+Arrastra la letra para moverla. Haz doble clic sobre ella para ajustar su tamaño. Un clic en una línea sincronizada del LRC salta a ese momento. Haz doble clic sobre el video para encajar la imagen, llenar la pantalla, cambiar el zoom o restablecer el encuadre. Arrastra el video para desplazarlo.
+
+## Biblioteca y artistas
+
+El gato entre las flechas abre Inicio. Usa **Ctrl + K** o **/** para buscar. En **Artistas** encontrarás los perfiles que sigues y sugerencias. Para consultar uno, pulsa el nombre del artista en el reproductor o haz clic derecho sobre una pista y elige **Ver artista**. Cada ficha muestra los datos que entregue el catálogo, como canciones populares, álbumes, biografía, suscriptores y oyentes mensuales. **Seguir** guarda el perfil en este equipo. No modifica cuentas externas.
+
+El corazón guarda favoritos y el botón de lista añade canciones a las playlists. El menú contextual permite colocar pistas al principio o al final de la cola. Para añadir música propia arrastra archivos o carpetas a la biblioteca. Se conservan las rutas originales. Se admiten MP3, FLAC, WAV, OGG Vorbis, MP4 y M4A compatibles, AAC y AIFF sin protección según los códecs disponibles en Symphonia.
+
+Usa **Espacio** para reproducir o pausar y **Ctrl + izquierda o derecha** para cambiar de pista. **Ctrl + M** silencia el audio y **Ctrl + arriba o abajo** cambia el volumen de Nextbox. Los datos se guardan en `%LOCALAPPDATA%\Box-Hibi\Nextbox\data\library.json`.
 
 ## Escuchar en línea
 
@@ -22,24 +34,9 @@ Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navega
 
 Usa contenido al que tengas acceso autorizado. El catálogo se consulta sin cuenta. Las búsquedas y los identificadores se envían al proveedor. Las carátulas provienen de sus servidores de imágenes. El programa no inserta publicidad ni abre páginas externas. La disponibilidad depende del proveedor. No guarda los enlaces temporales ni copias del audio en disco. Las fichas de las canciones en cola se guardan localmente para poder usarlas en favoritas, historial y playlists. La biblioteca de Android todavía no se sincroniza.
 
-## Reproductor y archivos locales
-
-Arrastra canciones o carpetas a la ventana o usa el icono de carpeta de la barra superior o el de archivo en **Archivos locales**. La biblioteca conserva las rutas de los originales. Si mueves una canción, vuelve a importarla desde la nueva ubicación. Se admiten MP3, FLAC, WAV, OGG Vorbis, MP4 y M4A compatibles, AAC y AIFF sin protección. Los códecs concretos dependen de Symphonia.
-
-- Selecciona una pista para reproducir desde esa posición en la vista actual. El botón aleatorio de una lista la reproduce mezclada. El botón de mezcla inferior cambia solo las canciones siguientes si hay una pista activa.
-- El signo + dentro de un círculo guarda la canción en **Tus me gusta**. El icono de lista junto a cada pista permite crear playlists y añadir o quitar canciones.
-- El clic derecho en una canción permite guardarla o moverla al principio o al final de las siguientes. Si no hay una pista activa, comienza una cola nueva. En la vista de cola también puedes quitar canciones pendientes.
-- Usa **Espacio** para reproducir o pausar y **Ctrl + flecha izquierda o derecha** para cambiar de pista. **Ctrl + M** silencia el audio. **Ctrl + arriba o abajo** cambia el volumen en pasos del 5 %.
-- **Modo juego** recuerda un volumen independiente que empieza en el 25 %. El control de volumen afecta solo a Nextbox.
-- Pulsa la portada del minirreproductor o **F11**. **Normal** muestra la cola con portadas. **Video** usa un MP4 con H.264 del mismo nombre o uno que elijas con el icono de carpeta. Windows necesita Media Foundation. El sonido siempre lo dirige la canción. **Portada y letras** admite LRC con tiempos o TXT. Pulsa una línea sincronizada para ir a ella. **Esc** vuelve a la biblioteca.
-- Para `Tema.mp3` puedes colocar `Tema.jpg`, `Tema.lrc` y `Tema.mp4` en la misma carpeta. También se leen carátulas integradas y `cover.jpg`. El reproductor limita las dimensiones de las imágenes.
-- Las canciones en línea también usan los controles, la cola y las playlists de Nextbox. Para las letras y los videoclips de estas canciones, elige tus propios archivos con el botón de carpeta.
-
-Los datos se guardan localmente en `%LOCALAPPDATA%\Box-Hibi\Nextbox\data\library.json`. No se copian los audios. Quedan pendientes la radio Hibi, la sincronización y los enlaces entre Android y Windows.
-
 ## Consumo
 
-La escena de cristal se guarda en memoria hasta que cambie la vista, el tamaño o el estilo. La biblioteca prepara miniaturas en segundo plano para las filas visibles. La ventana dibuja directamente en memoria con la CPU y responde a eventos. Funciona sin OpenGL. Windows puede usar la GPU para componer el escritorio. La frecuencia de dibujo se adapta a la vista. Solo se decodifica vídeo en la vista correspondiente y los cálculos del cristal se reutilizan al dibujar el progreso. El motor cambia de pista en un hilo independiente. Se dibujan solo las filas visibles y la importación usa lotes limitados.
+La interfaz se dibuja con la CPU sin OpenGL y adapta la frecuencia de dibujo a la vista. Windows puede usar la GPU para componer el escritorio. La aplicación interpola los colores del fondo a partir de una malla de baja resolución. Las miniaturas se preparan en segundo plano y el video solo se decodifica en su vista. El motor cambia de pista en un hilo independiente.
 
 La meta es mantenerse por debajo de 300 MB de RAM, con 400 MB como límite deseado, y alrededor del 2–3 % de GPU o menos. Son objetivos que requieren medición en el equipo de uso.
 

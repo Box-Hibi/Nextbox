@@ -64,7 +64,7 @@ fn library_round_trip() {
     db.visit(0);
     db.visit(0);
     db.write(&path).unwrap();
-    db.game = true;
+    db.volumes[0] = 0.25;
     db.write(&path).unwrap();
     let db = Library::read(&path).unwrap();
     assert_eq!(db.lists[0].ids, [0]);
@@ -126,10 +126,10 @@ fn small_window_controls_and_large_library() {
     );
     click(&ctx, &mut app, pos2(710., 313.));
     assert!(app.db.likes.contains(&0));
-    click(&ctx, &mut app, pos2(55., 232.));
+    click(&ctx, &mut app, pos2(55., 278.));
     assert_eq!(app.visible, [0]);
-    click(&ctx, &mut app, pos2(751., 32.));
-    assert!(app.db.game);
+    click(&ctx, &mut app, pos2(36., 80.));
+    assert!(app.db.compact);
     app.go(Page::Library);
     app.query = "ÁLBUM 1000".into();
     app.filter();
@@ -173,7 +173,7 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(100., 425.));
+    click(&ctx, &mut app, pos2(100., 431.));
     assert_eq!(app.visible, [0]);
 }
 #[test]
@@ -192,8 +192,8 @@ fn desktop_paints_and_sleeps_without_opengl() {
             );
         }
         renderer.paint(&mut buffer, 850, &ctx, out);
-        assert_ne!(buffer[0], buffer[850 * 201 + 27]);
-        assert!(buffer.contains(&0x1ed760));
+        assert_ne!(buffer[0], buffer[850 * 201 + 251]);
+        assert!(buffer.contains(&0xffffff));
     }
 }
 #[test]
@@ -229,11 +229,11 @@ fn switch_tabs_preserves_local_song_and_clock() {
         ..Default::default()
     };
     app.gallery.transition(&app.queue, None, 5, 0.);
-    assert_eq!(app.gallery.neighbors, [5, 6, 4, 7, 3, 8, 2]);
+    assert_eq!(app.gallery.neighbors, [5, 6, 4, 7, 3, 8, 2, 9, 1]);
     for (x, mode) in [
-        (758., Mode::Video),
-        (1005., Mode::Lyrics),
-        (563., Mode::Normal),
+        (800., Mode::Video),
+        (866., Mode::Lyrics),
+        (734., Mode::Normal),
     ] {
         let pos = pos2(x * 0.6, 33.);
         for click in [None, Some(true), Some(false)] {
@@ -272,6 +272,7 @@ fn online_cover_starts_native_queue() {
         name: "Ejemplo".into(),
         artist: "Prueba".into(),
         art: String::new(),
+        channel: String::new(),
     });
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
@@ -294,15 +295,19 @@ fn style_upgrades_and_persists() {
     let path = dir.0.join("db.json");
     fs::write(&path, r#"{"tracks":[],"game":true,"mode":"Lyrics"}"#).unwrap();
     let mut db = Library::read(&path).unwrap();
-    assert!(db.game && db.tone == glass::Tone::Mint);
-    assert_eq!(db.density, 15);
-    db.tone = glass::Tone::Cherry;
-    db.density = 35;
-    db.classic = true;
+    assert!(!db.player.minimal);
+    db.player.minimal = true;
+    db.player.zoom = 1.6;
+    db.player.lyrics = [0.6, 0.7];
+    db.player.font = 1.4;
+    db.follows.push(("UC1".into(), "Prueba".into()));
     db.write(&path).unwrap();
     let db = Library::read(&path).unwrap();
-    assert!(db.classic && db.tone == glass::Tone::Cherry);
-    assert_eq!(db.density, 35);
+    assert!(db.player.minimal);
+    assert_eq!(db.player.zoom, 1.6);
+    assert_eq!(db.player.lyrics, [0.6, 0.7]);
+    assert_eq!(db.player.font, 1.4);
+    assert_eq!(db.follows[0].1, "Prueba");
     assert_eq!(db.mode, gallery::Mode::Lyrics);
 }
 
@@ -319,6 +324,7 @@ fn browse_and_style_controls_are_interactive() {
             name: format!("Demo {i}"),
             artist: "Intérprete".into(),
             art: String::new(),
+            channel: String::new(),
         });
     }
     for _ in 0..3 {
@@ -341,24 +347,25 @@ fn desktop_preferences_survive_restart() {
     let path = dir.0.join("db.json");
     let db = Library {
         compact: true,
-        flat: true,
+
         reduce_motion: true,
         hide_panel: true,
         ..Default::default()
     };
     db.write(&path).unwrap();
     let read = Library::read(&path).unwrap();
-    assert!(read.compact && read.flat && read.reduce_motion && read.hide_panel);
+    assert!(read.compact && read.reduce_motion && read.hide_panel);
 }
 #[test]
 fn responsive_panel_and_library() {
     let ctx = Context::default();
     let dir = Temp::new();
     let mut app = sample(&ctx, &dir, 60);
+    app.db.hide_panel = false;
     for _ in 0..3 {
         frame(&ctx, &mut app, 1280., 800., vec![]);
     }
-    for pos in [pos2(1244., 93.), pos2(36., 94.)] {
+    for pos in [pos2(1244., 93.), pos2(36., 81.)] {
         for pressed in [true, false] {
             frame(
                 &ctx,
@@ -379,4 +386,102 @@ fn responsive_panel_and_library() {
     }
     assert!(app.db.hide_panel && app.db.compact);
     assert_eq!(app.visible.len(), 60);
+}
+
+fn player_pointer(ctx: &Context, app: &mut App, pos: Pos2, pressed: Option<bool>, time: f64) {
+    let mut events = vec![Event::PointerMoved(pos)];
+    if let Some(pressed) = pressed {
+        events.push(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.))),
+        events,
+        time: Some(time),
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.player(ctx));
+}
+#[test]
+fn lyrics_and_video_hit_targets_are_independent() {
+    for (at, lyrics) in [(pos2(924., 180.), true), (pos2(287., 314.), false)] {
+        let ctx = Context::default();
+        let dir = Temp::new();
+        let mut app = sample(&ctx, &dir, 4);
+        app.queue = vec![0, 1, 2, 3];
+        app.db.mode = gallery::Mode::Video;
+        app.db.player.minimal = true;
+        app.now = Status {
+            id: Some(1),
+            pos: 14.,
+            duration: 120.,
+            ..Default::default()
+        };
+        let art = ctx.load_texture(
+            "demo",
+            ColorImage::new([32, 18], Color32::DARK_RED),
+            TextureOptions::LINEAR,
+        );
+        app.gallery.video.frame = Some(art.clone());
+        app.cache.items.insert(
+            1,
+            media::Art {
+                texture: Some(art),
+                palette: glass::DEFAULT,
+                clip: None,
+                words: media::lyrics("[00:10]Una línea\n[00:15]Otra línea"),
+            },
+        );
+        let dest = at + vec2(42., 36.);
+        for (n, (pos, state)) in [
+            (at, None),
+            (at, None),
+            (at, Some(true)),
+            (dest, None),
+            (dest, Some(false)),
+            (dest, None),
+            (dest, Some(true)),
+            (dest, Some(false)),
+            (dest, Some(true)),
+            (dest, Some(false)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            player_pointer(&ctx, &mut app, pos, state, n as f64 * 0.045);
+        }
+        if lyrics {
+            assert!(app.db.player.captions[1] > 0.29);
+            assert_eq!(app.db.player.offset, [0., 0.]);
+            assert!(app.gallery.edit == Some(gallery::Edit::Text));
+        } else {
+            assert!(app.db.player.offset[0] > 0.);
+            assert_eq!(app.db.player.captions, [0.74, 0.27]);
+            assert!(app.gallery.edit == Some(gallery::Edit::Video));
+        }
+        assert_eq!(app.now.pos, 14.);
+    }
+}
+#[test]
+fn artwork_palette_follows_image_not_track_name() {
+    let a = media::palette(&ColorImage::new([32, 32], Color32::from_rgb(216, 13, 30)));
+    let b = media::palette(&ColorImage::new([32, 32], Color32::from_rgb(20, 70, 210)));
+    assert!(a[0].r() > a[0].b() && b[0].b() > b[0].r());
+    assert_ne!(a, b);
+}
+#[test]
+fn artist_details_are_optional_and_sourced() {
+    let value = serde_json::json!({"header":{"musicImmersiveHeaderRenderer":{"title":{"runs":[{"text":"Sol"}]},"monthlyListenerCount":{"runs":[{"text":"123 al mes"}]},"subscriptionButton":{"subscriberCountText":{"runs":[{"text":"42"}]}}}},"contents":{"musicDescriptionShelfRenderer":{"description":{"runs":[{"text":"Ficha breve"}]}},"albums":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Día"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPRE123"}}}}]}});
+    let profile = catalog::artist_profile(&value, "UCdemo", "Nombre alternativo");
+    assert_eq!(profile.name, "Sol");
+    assert_eq!(profile.monthly, "123 al mes");
+    assert_eq!(profile.subs, "42");
+    assert_eq!(profile.bio, "Ficha breve");
+    assert_eq!(profile.albums[0].1, "Día");
+    let empty = catalog::artist_profile(&serde_json::Value::Null, "UCdemo", "Sol");
+    assert!(empty.subs.is_empty() && empty.bio.is_empty());
 }

@@ -1,17 +1,17 @@
 use super::*;
-use crate::glass::Tone;
+
 use catalog::Feed;
 use egui_phosphor::regular as ic;
 use std::sync::Arc;
-const BG: Color32 = Color32::BLACK;
-const PANEL: Color32 = Color32::from_gray(18);
+const BG: Color32 = Color32::from_rgb(10, 11, 14);
+const PANEL: Color32 = Color32::from_gray(23);
 const SIDE: Color32 = Color32::from_gray(39);
 const TILE: Color32 = Color32::from_gray(45);
 const WHITE: Color32 = Color32::WHITE;
 const DIM: Color32 = Color32::from_gray(179);
-const GREEN: Color32 = Color32::from_rgb(30, 215, 96);
+const GREEN: Color32 = Color32::from_rgb(95, 226, 215);
 const SELECT: Color32 = Color32::from_gray(65);
-const MINT: Color32 = Color32::from_rgb(43, 217, 194);
+const ACCENT: Color32 = Color32::from_rgb(95, 226, 215);
 pub fn configure(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
@@ -31,24 +31,25 @@ pub fn configure(ctx: &Context) {
         .get_mut(&FontFamily::Proportional)
         .unwrap()
         .insert(0, "regular".into());
-    for family in ["heading", "strong", "display"] {
+    if let Some(root) = std::env::var_os("WINDIR") {
+        for file in ["YuGothM.ttc", "meiryo.ttc", "msgothic.ttc", "msyh.ttc"] {
+            let Ok(data) = std::fs::read(PathBuf::from(&root).join("Fonts").join(file)) else {
+                continue;
+            };
+            fonts
+                .font_data
+                .insert("east-asia".into(), Arc::new(FontData::from_owned(data)));
+            fonts
+                .families
+                .get_mut(&FontFamily::Proportional)
+                .unwrap()
+                .push("east-asia".into());
+            break;
+        }
+    }
+    for family in ["heading", "strong"] {
         let mut names = fonts.families[&FontFamily::Proportional].clone();
         names.insert(0, "bold".into());
-        if family == "display" {
-            let file = std::env::var_os("WINDIR")
-                .map(|p| PathBuf::from(p).join("Fonts/georgiab.ttf"))
-                .unwrap_or_else(|| {
-                    PathBuf::from(
-                        "/usr/share/fonts/truetype/artifacts/bodoni-moda/BodoniModa_700Bold.ttf",
-                    )
-                });
-            if let Ok(data) = std::fs::read(file) {
-                fonts
-                    .font_data
-                    .insert("serif".into(), Arc::new(FontData::from_owned(data)));
-                names.insert(0, "serif".into());
-            }
-        }
         fonts
             .families
             .insert(FontFamily::Name(family.into()), names);
@@ -243,14 +244,8 @@ fn btn(ui: &mut Ui, x: f32, y: f32, icon: &str, label: &str, c: Color32) -> bool
     );
     let col = if res.hovered() && c == DIM { WHITE } else { c };
     let size = if res.hovered() { 22. } else { 20. };
-    if [
-        ic::SKIP_FORWARD,
-        ic::SKIP_BACK,
-        ic::PLAY,
-        ic::PAUSE,
-        ic::CHECK_CIRCLE,
-    ]
-    .contains(&icon)
+    if (icon == ic::HEART && c == GREEN)
+        || [ic::SKIP_FORWARD, ic::SKIP_BACK, ic::PLAY, ic::PAUSE].contains(&icon)
     {
         glyph(ui, p, icon, size, col)
     } else {
@@ -320,6 +315,7 @@ enum Action {
     Save,
     Playlist,
     Radio,
+    Artist,
     Remove,
 }
 fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<Action> {
@@ -334,12 +330,13 @@ fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<
             (
                 Action::Save,
                 if saved {
-                    "Quitar de Tus me gusta"
+                    "Quitar de Favoritas"
                 } else {
-                    "Guardar en Tus me gusta"
+                    "Guardar en Favoritas"
                 },
             ),
             (Action::Playlist, "Guardar en playlist"),
+            (Action::Artist, "Ver artista"),
             (Action::Radio, "Ir a la radio de la canción"),
             (Action::Remove, "Quitar de la cola"),
         ] {
@@ -362,7 +359,7 @@ pub(super) struct Desktop {
     sleep: Option<Instant>,
     all: bool,
     playlists: bool,
-    alphabetical: bool,
+    minutes: u64,
     filter: String,
     find: bool,
     thumbs: Vec<Id>,
@@ -452,15 +449,11 @@ impl App {
             ui,
             p.x,
             p.y,
+            ic::HEART,
             if saved {
-                ic::CHECK_CIRCLE
+                "Quitar de Favoritas"
             } else {
-                ic::PLUS_CIRCLE
-            },
-            if saved {
-                "Quitar de Tus me gusta"
-            } else {
-                "Guardar en Tus me gusta"
+                "Guardar en Favoritas"
             },
             if saved { GREEN } else { DIM },
         ) {
@@ -489,7 +482,9 @@ impl App {
                 self.header(ui, w);
                 self.sidebar(ui, rect(8., 64., left, y - 64.));
                 let mid = rect(16. + left, 64., w - left - right - 24., y - 64.);
-                if self.page == Page::Online {
+                if self.page == Page::Artists {
+                    self.artists(ui, mid)
+                } else if self.page == Page::Online {
                     self.discover(ui, mid)
                 } else {
                     self.collection(ui, mid)
@@ -615,109 +610,258 @@ impl App {
     }
 }
 
+fn toggle_row(ui: &mut Ui, label: &str, tip: &str, on: &mut bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 43.), Sense::click());
+    let res = response.on_hover_cursor(CursorIcon::PointingHand);
+    if res.clicked() {
+        *on = !*on
+    }
+    title(
+        ui,
+        r.left(),
+        r.center().y - 7.,
+        label,
+        14.,
+        WHITE,
+        r.width() - 68.,
+    );
+    title(
+        ui,
+        r.left(),
+        r.center().y + 10.,
+        tip,
+        12.,
+        DIM,
+        r.width() - 68.,
+    );
+    let shell = rect(r.right() - 44., r.center().y - 11., 42., 22.);
+    block(
+        ui,
+        shell,
+        12,
+        if *on { ACCENT } else { Color32::from_gray(71) },
+    );
+    ui.painter().circle_filled(
+        pos2(shell.left() + if *on { 31. } else { 11. }, shell.center().y),
+        8.,
+        if *on { BG } else { WHITE },
+    );
+    res.clicked()
+}
+fn sample(
+    ui: &Ui,
+    r: Rect,
+    mini: bool,
+    active: bool,
+    img: Option<&TextureHandle>,
+    palette: [Color32; 2],
+) {
+    block(ui, r, 10, Color32::from_gray(22));
+    let area = r.shrink(4.).with_max_y(r.bottom() - 31.);
+    glass::field(ui, area, palette, 1., false);
+    let x = area.center().x;
+    let y = area.top() + area.height() * 0.4;
+    let side = area.height() * 0.49;
+    if !mini {
+        for i in [-3i32, -2, -1, 1, 2, 3] {
+            let dx = i.signum() as f32 * (side * 0.77 + side * 0.32 * (i.abs() - 1) as f32);
+            let h = side * (0.92 - 0.115 * i.abs() as f32);
+            block(
+                ui,
+                Rect::from_center_size(pos2(x + dx, y), vec2(side * 0.25, h)),
+                3,
+                if i.abs() % 2 == 1 {
+                    palette[0]
+                } else {
+                    palette[1]
+                },
+            );
+        }
+    }
+    picture(
+        ui,
+        Rect::from_center_size(pos2(x, y), Vec2::splat(side)),
+        img,
+        5,
+    );
+    block(ui, rect(x - 18., y + side * 0.5 + 6., 36., 2.), 1, WHITE);
+    let controls = if mini {
+        area.bottom() - 15.
+    } else {
+        area.bottom() - 8.
+    };
+    block(
+        ui,
+        rect(x - 33., controls + if mini { 8. } else { -9. }, 66., 1.),
+        0,
+        glass::white(146),
+    );
+    for d in [-11., 0., 11.] {
+        ui.painter()
+            .circle_filled(pos2(x + d, controls), if d == 0. { 4. } else { 1.8 }, WHITE);
+    }
+    title(
+        ui,
+        r.left() + 12.,
+        r.bottom() - 15.,
+        if mini { "Hikiwi" } else { "Carrusel" },
+        14.,
+        if active { ACCENT } else { WHITE },
+        r.width() - 22.,
+    );
+    if active {
+        ui.painter()
+            .rect_stroke(r, 10, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+    }
+}
 impl App {
-    fn options(&mut self, ctx: &Context) {
+    pub(super) fn options(&mut self, ctx: &Context) {
         if !self.scene.settings {
             return;
         }
         let mut close = false;
         let mut changed = false;
-        let res = Modal::new("style".into())
+        let result = Modal::new("settings".into())
             .frame(
                 Frame::window(&ctx.style())
-                    .inner_margin(25)
-                    .corner_radius(12),
+                    .inner_margin(21)
+                    .corner_radius(18)
+                    .fill(Color32::from_rgb(21, 23, 29)),
             )
             .show(ctx, |ui| {
-                ui.set_width(336.);
-                ui.spacing_mut().item_spacing.y = 10.;
-                ui.horizontal(|ui| {
-                    ui.heading("Ajustes de Nextbox");
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Listo").clicked() {
-                            close = true;
-                        }
-                    });
-                });
-                ui.label(RichText::new("Interfaz").strong().size(16.));
-                changed |= ui
-                    .checkbox(&mut self.db.reduce_motion, "Reducir movimiento")
-                    .changed();
-                changed |= ui
-                    .checkbox(&mut self.db.flat, "Barra de reproducción negra sin cristal")
-                    .changed();
-                changed |= ui
-                    .checkbox(&mut self.db.compact, "Biblioteca compacta")
-                    .changed();
-                ui.separator();
-                ui.label(RichText::new("Liquid Glass").strong().size(16.));
-                ui.horizontal(|ui| {
-                    for (tone, name, color) in [
-                        (Tone::Mint, "Menta", MINT),
-                        (Tone::Lagoon, "Azul", Color32::from_rgb(100, 159, 255)),
-                        (Tone::Cherry, "Cereza", Color32::from_rgb(244, 85, 125)),
-                        (Tone::Graphite, "Grafito", Color32::from_gray(148)),
-                    ] {
-                        let (r, res) = ui.allocate_exact_size(vec2(76., 76.), Sense::click());
-                        let p = r.center() - vec2(0., 11.);
-                        ui.painter().circle_filled(p, 19., color);
-                        if self.db.tone == tone {
-                            ui.painter().circle_stroke(p, 23., Stroke::new(1.5, WHITE));
-                            glyph(ui, p, ic::CHECK, 18., BG);
-                        }
-                        center(ui, p + vec2(0., 41.), name, 13., WHITE);
-                        if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            self.db.tone = tone;
-                            changed = true;
-                        }
+                ui.set_width(472.);
+                ui.spacing_mut().item_spacing.y = 8.;
+                let (bar, _) = ui.allocate_exact_size(vec2(472., 28.), Sense::hover());
+                title(ui, bar.left(), bar.center().y, "Ajustes", 23., WHITE, 320.);
+                if btn(ui, bar.right() - 14., bar.center().y, ic::X, "Cerrar", DIM) {
+                    close = true
+                }
+                let (section, _) = ui.allocate_exact_size(vec2(472., 22.), Sense::hover());
+                title(
+                    ui,
+                    section.left(),
+                    section.center().y,
+                    "Interfaz del reproductor",
+                    15.,
+                    WHITE,
+                    350.,
+                );
+                let (layout, _) = ui.allocate_exact_size(vec2(472., 143.), Sense::hover());
+                for mini in [false, true] {
+                    let r = rect(
+                        layout.left() + if mini { 242. } else { 0. },
+                        layout.top(),
+                        230.,
+                        143.,
+                    );
+                    let hitbox = hit(ui, r, Sense::click());
+                    let img = self
+                        .art
+                        .as_ref()
+                        .or_else(|| {
+                            self.online
+                                .songs
+                                .first()
+                                .and_then(|s| self.online.pics.get(&s.id))
+                        })
+                        .unwrap_or(&self.logo);
+                    let palette = self
+                        .now
+                        .id
+                        .and_then(|i| self.cache.items.get(&i))
+                        .map_or(glass::DEFAULT, |a| a.palette);
+                    sample(
+                        ui,
+                        r,
+                        mini,
+                        mini == self.db.player.minimal,
+                        Some(img),
+                        palette,
+                    );
+                    if hitbox.clicked() {
+                        self.db.player.minimal = mini;
+                        changed = true
                     }
-                });
-                let mut amount = 100 - self.db.density.min(100);
-                ui.label(format!("Transparencia   {amount} %"));
-                ui.spacing_mut().slider_width = 328.;
-                if ui
-                    .add(Slider::new(&mut amount, 0..=100).show_value(false))
-                    .changed()
-                {
-                    self.db.density = 100 - amount;
+                }
+                let mut motion = !self.db.player.still;
+                if toggle_row(
+                    ui,
+                    "Fondo en movimiento",
+                    "Usa los colores de la portada.",
+                    &mut motion,
+                ) {
+                    self.db.player.still = !motion;
                     changed = true;
                 }
-                changed |= ui
-                    .checkbox(&mut self.db.classic, "Reproductor ampliado en crema")
-                    .changed();
-                ui.separator();
-                let now = Instant::now();
-                let remaining = self.desk.sleep.and_then(|t| t.checked_duration_since(now));
-                ui.label(
-                    RichText::new(remaining.map_or("Temporizador de pausa".into(), |d| {
-                        format!("Pausa en {} min", d.as_secs() / 60 + 1)
-                    }))
-                    .strong()
-                    .size(16.),
+                changed |= toggle_row(
+                    ui,
+                    "Letra en video",
+                    "Arrastra para moverla. Doble clic para ajustar.",
+                    &mut self.db.player.subtitles,
                 );
-                ui.horizontal(|ui| {
-                    for n in [0, 15, 30, 45, 60] {
-                        let label = if n == 0 {
-                            "Desactivar".to_string()
+                changed |= toggle_row(
+                    ui,
+                    "Reducir movimiento",
+                    "Pausa el fondo y omite las transiciones.",
+                    &mut self.db.reduce_motion,
+                );
+                changed |= toggle_row(
+                    ui,
+                    "Biblioteca compacta",
+                    "Muestra solo los iconos laterales.",
+                    &mut self.db.compact,
+                );
+                let remaining = self
+                    .desk
+                    .sleep
+                    .and_then(|t| t.checked_duration_since(Instant::now()));
+                let (row, _) = ui.allocate_exact_size(vec2(472., 28.), Sense::hover());
+                title(
+                    ui,
+                    row.left(),
+                    row.center().y,
+                    "Temporizador",
+                    15.,
+                    WHITE,
+                    250.,
+                );
+                if let Some(d) = remaining {
+                    text(
+                        ui,
+                        row.right() - 129.,
+                        row.center().y,
+                        &format!("Pausa en {} min", d.as_secs().div_ceil(60)),
+                        13.,
+                        ACCENT,
+                    );
+                    ctx.request_repaint_after(Duration::from_secs(1));
+                }
+                let (buttons, _) = ui.allocate_exact_size(vec2(472., 32.), Sense::hover());
+                for (i, n) in [0u64, 15, 30, 45, 60].iter().copied().enumerate() {
+                    let message = if n == 0 {
+                        "Apagado".to_string()
+                    } else {
+                        format!("{n} min")
+                    };
+                    if chip(
+                        ui,
+                        rect(buttons.left() + i as f32 * 96., buttons.top(), 88., 32.),
+                        &message,
+                        if n == 0 {
+                            remaining.is_none()
                         } else {
-                            format!("{n} min")
-                        };
-                        if ui
-                            .selectable_label(n == 0 && remaining.is_none(), label)
-                            .clicked()
-                        {
-                            self.desk.sleep = (n != 0).then_some(now + Duration::from_secs(n * 60));
-                            self.engine.send(Command::Sleep(self.desk.sleep));
-                            ui.ctx().request_repaint();
-                        }
+                            remaining.is_some() && self.desk.minutes == n
+                        },
+                    ) {
+                        self.desk.minutes = n;
+                        self.desk.sleep =
+                            (n != 0).then_some(Instant::now() + Duration::from_secs(n * 60));
+                        self.engine.send(Command::Sleep(self.desk.sleep));
                     }
-                });
-                if remaining.is_some() {
-                    ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
             });
-        if close || res.should_close() {
-            self.scene.settings = false;
+        if close || result.should_close() {
+            self.scene.settings = false
         }
         if changed {
             self.changed();
@@ -725,10 +869,13 @@ impl App {
         }
     }
 }
+
 impl App {
     fn header(&mut self, ui: &mut Ui, w: f32) {
-        Image::new(&self.logo).paint_at(ui, rect(19., 13., 38., 38.));
-        if hit(ui, rect(12., 8., 52., 48.), Sense::click())
+        let small = self.db.compact;
+        let mid = if small { 74. } else { 83. };
+        Image::new(&self.logo).paint_at(ui, rect(mid - 17., 13., 34., 34.));
+        if hit(ui, rect(mid - 20., 10., 40., 40.), Sense::click())
             .on_hover_text("Nextbox · Inicio")
             .clicked()
         {
@@ -736,14 +883,14 @@ impl App {
         }
         for (x, forward, icon, tip, enabled) in [
             (
-                93.,
+                mid - 46.,
                 false,
                 ic::CARET_LEFT,
                 "Atrás",
                 !self.desk.back.is_empty(),
             ),
             (
-                133.,
+                mid + 46.,
                 true,
                 ic::CARET_RIGHT,
                 "Adelante",
@@ -753,138 +900,248 @@ impl App {
             if btn(
                 ui,
                 x,
-                32.,
+                30.,
                 icon,
                 tip,
                 if enabled {
                     WHITE
                 } else {
-                    Color32::from_gray(96)
+                    Color32::from_gray(108)
                 },
             ) && enabled
             {
                 self.step(forward)
             }
         }
-        let width = (w - 398.).min(478.);
-        let x = (w - width) * 0.5 + 23.;
-        let h = pos2(x - 36., 32.);
-        let home = hit(
-            ui,
-            Rect::from_center_size(h, Vec2::splat(48.)),
-            Sense::click(),
-        );
-        ui.painter().circle_filled(
-            h,
-            24.,
-            if home.hovered() {
-                TILE
-            } else {
-                Color32::from_gray(31)
-            },
-        );
-        if self.page == Page::Online && self.online.feed == Feed::Home {
-            glyph(ui, h, ic::HOUSE, 25., WHITE)
-        } else {
-            center(ui, h, ic::HOUSE, 25., DIM)
-        }
-        if home.on_hover_text("Inicio").clicked() {
-            self.feed(Feed::Home)
-        }
-        let area = rect(x, 8., width, 48.);
-        block(
-            ui,
-            area,
-            24,
-            if ui.rect_contains_pointer(area) {
-                SIDE
-            } else {
-                Color32::from_gray(31)
-            },
-        );
-        if !self.db.flat {
-            glass::bubble(ui, area, false);
-        }
-        let input = field(
-            ui,
-            rect(x + 50., 19., width - 108., 26.),
-            &mut self.online.input,
-            "¿Qué quieres reproducir?",
-            "music-search",
-        );
-        if !self.scene.settings
-            && self.new_list.is_none()
-            && self.adding.is_none()
-            && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::K))
-        {
-            input.request_focus();
-        }
-        if input.has_focus() {
-            ui.painter()
-                .rect_stroke(area, 24, Stroke::new(2., WHITE), StrokeKind::Inside);
-        }
-        if btn(ui, x + 24., 32., ic::MAGNIFYING_GLASS, "Buscar", DIM)
-            || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
-        {
-            let q = self.online.input.trim().to_string();
-            if q.is_empty() {
-                input.request_focus()
-            } else {
-                self.feed(Feed::Search(q))
-            }
-        }
-        let end = area.right();
-        block(
-            ui,
-            rect(end - 50., 20., 1., 24.),
-            0,
-            Color32::from_gray(117),
-        );
-        if self.online.input.is_empty() {
-            if btn(ui, end - 25., 32., ic::COMPASS, "Explorar Top Ecuador", DIM) {
-                self.feed(Feed::Charts)
-            }
-        } else if btn(ui, end - 25., 32., ic::X, "Borrar búsqueda", DIM) {
-            self.feed(Feed::Home)
-        }
-        if btn(
-            ui,
-            w - 143.,
-            32.,
-            ic::FOLDER_PLUS,
-            "Importar una carpeta",
+        let caption = self
+            .now
+            .id
+            .map(|i| self.db.tracks[i].title.clone())
+            .unwrap_or_else(|| "Nextbox".into());
+        let g = ui.painter().layout_no_wrap(
+            caption.clone(),
+            FontId::new(14., FontFamily::Name("strong".into())),
             DIM,
-        ) {
-            self.pick(ui.ctx(), true)
+        );
+        let width = g.size().x.min(w - 368.);
+        title(ui, (w - width) / 2., 30., &caption, 14., DIM, width + 1.);
+        if self.now.id.is_some()
+            && hit(ui, rect((w - width) / 2., 12., width, 36.), Sense::click()).clicked()
+        {
+            self.gallery.open = true;
         }
         if btn(
             ui,
-            w - 99.,
-            32.,
-            ic::GAME_CONTROLLER,
-            "Modo juego · volumen independiente",
-            if self.db.game { GREEN } else { DIM },
+            w - 84.,
+            30.,
+            ic::USER_SOUND,
+            "Artistas",
+            if self.page == Page::Artists {
+                WHITE
+            } else {
+                DIM
+            },
         ) {
-            self.db.game = !self.db.game;
-            self.adjust();
+            self.go(Page::Artists)
         }
-        ui.painter()
-            .circle_filled(pos2(w - 44., 32.), 22., Color32::from_gray(32));
-        if btn(
-            ui,
-            w - 44.,
-            32.,
-            ic::GEAR_SIX,
-            "Ajustes y temporizador",
-            WHITE,
-        ) {
+        if btn(ui, w - 38., 30., ic::GEAR_SIX, "Ajustes", WHITE) {
             self.scene.settings = true
         }
+    }
+    fn sidebar(&mut self, ui: &mut Ui, r: Rect) {
+        let small = self.db.compact;
+        let x = r.left() + 8.;
+        let w = r.width() - 16.;
+        let right = x + w;
+        let y = r.top();
+        if btn(
+            ui,
+            x + 20.,
+            y + 17.,
+            ic::SIDEBAR_SIMPLE,
+            "Tamaño de la biblioteca",
+            DIM,
+        ) {
+            self.db.compact = !small;
+            self.changed();
+        }
+        if !small {
+            title(ui, x + 46., y + 17., "Biblioteca", 17., WHITE, w - 55.);
+        }
+        let shortcut = !self.scene.settings
+            && self.new_list.is_none()
+            && self.adding.is_none()
+            && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::K));
+        if small {
+            if btn(ui, x + 20., y + 65., ic::MAGNIFYING_GLASS, "Buscar", DIM) || shortcut {
+                self.db.compact = false;
+                self.desk.find = true;
+                self.changed();
+                ui.ctx().request_repaint();
+            }
+        } else {
+            let area = rect(x, y + 44., w, 38.);
+            block(ui, area, 8, glass::white(10));
+            ui.painter().rect_stroke(
+                area,
+                8,
+                Stroke::new(1., glass::white(26)),
+                StrokeKind::Inside,
+            );
+            let input = field(
+                ui,
+                rect(x + 35., y + 51., w - 72., 26.),
+                &mut self.online.input,
+                "Buscar",
+                "music-search",
+            );
+            if self.desk.find || shortcut {
+                input.request_focus();
+                self.desk.find = false;
+            }
+            if btn(
+                ui,
+                x + 17.,
+                y + 63.,
+                ic::MAGNIFYING_GLASS,
+                "Buscar · Ctrl + K",
+                DIM,
+            ) || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+            {
+                let q = self.online.input.trim().to_string();
+                if q.is_empty() {
+                    input.request_focus()
+                } else {
+                    self.feed(Feed::Search(q))
+                }
+            }
+            if !self.online.input.is_empty() {
+                if btn(ui, right - 17., y + 63., ic::X, "Borrar búsqueda", DIM) {
+                    self.feed(Feed::Home)
+                }
+            } else {
+                center(ui, pos2(right - 18., y + 63.), "/", 14., DIM);
+            }
+            if !self.scene.settings
+                && !ui.ctx().wants_keyboard_input()
+                && ui.input(|i| i.key_pressed(Key::Slash))
+            {
+                input.request_focus()
+            }
+        }
+        let mut scroll = panel(ui, r.with_min_y(y + 94.));
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .id_salt("library-links")
+            .drag_to_scroll(false)
+            .show(&mut scroll, |ui| {
+                let start = ui.cursor().top();
+                let mut top = start;
+                for (page, label, icon) in [
+                    (Page::Online, "Inicio", ic::HOUSE),
+                    (Page::Artists, "Artistas", ic::MICROPHONE_STAGE),
+                    (Page::Library, "Canciones", ic::MUSIC_NOTES),
+                    (Page::Likes, "Favoritas", ic::HEART),
+                    (Page::History, "Historial", ic::CLOCK_COUNTER_CLOCKWISE),
+                    (Page::Queue, "Cola", ic::QUEUE),
+                ] {
+                    let pitch = if r.height() < 470. { 34. } else { 42. };
+                    let row = rect(x, top, w, pitch - 2.);
+                    let res = hit(ui, row, Sense::click());
+                    let on = page == self.page
+                        && (page != Page::Online || self.online.feed == Feed::Home);
+                    if res.hovered() || on {
+                        block(ui, row, 7, glass::white(if on { 24 } else { 13 }));
+                    }
+                    let c = if on || res.hovered() {
+                        WHITE
+                    } else {
+                        Color32::from_gray(209)
+                    };
+                    if on {
+                        glyph(ui, pos2(x + 20., top + 19.), icon, 19., c)
+                    } else {
+                        center(ui, pos2(x + 20., top + 19.), icon, 19., c)
+                    }
+                    if !small {
+                        title(ui, x + 42., top + 19., label, 14., c, w - 56.);
+                    }
+                    if res.on_hover_text(label).clicked() {
+                        if page == Page::Online {
+                            self.feed(Feed::Home)
+                        } else {
+                            self.go(page)
+                        }
+                    }
+                    top += pitch;
+                }
+                top += if r.height() < 470. { 6. } else { 20. };
+                if !small {
+                    title(ui, x + 10., top + 17., "Playlists", 17., WHITE, w - 84.);
+                    if btn(
+                        ui,
+                        right - 56.,
+                        top + 17.,
+                        ic::MAGNIFYING_GLASS,
+                        "Filtrar playlists",
+                        DIM,
+                    ) {
+                        self.desk.playlists = !self.desk.playlists;
+                        self.desk.filter.clear();
+                    }
+                }
+                if btn(
+                    ui,
+                    if small { x + 20. } else { right - 18. },
+                    top + 17.,
+                    ic::PLUS,
+                    "Crear playlist",
+                    WHITE,
+                ) {
+                    self.new_list = Some(String::new());
+                }
+                top += 46.;
+                if self.desk.playlists && !small {
+                    block(ui, rect(x, top, w, 34.), 6, TILE);
+                    field(
+                        ui,
+                        rect(x + 6., top + 5., w - 12., 25.),
+                        &mut self.desk.filter,
+                        "Buscar playlist",
+                        "playlist-filter",
+                    );
+                    top += 41.;
+                }
+                let q = self.desk.filter.trim().to_lowercase();
+                for i in (0..self.db.lists.len()).rev() {
+                    let name = &self.db.lists[i].name;
+                    if !q.is_empty() && !small && !name.to_lowercase().contains(&q) {
+                        continue;
+                    }
+                    let row = rect(x, top, w, 37.);
+                    top += 39.;
+                    if !ui.is_rect_visible(row) {
+                        continue;
+                    }
+                    let res = hit(ui, row, Sense::click());
+                    if res.hovered() || self.page == Page::List(i) {
+                        block(ui, row, 7, glass::white(22))
+                    }
+                    center(ui, pos2(x + 20., row.center().y), ic::PLAYLIST, 18., DIM);
+                    if !small {
+                        title(ui, x + 41., row.center().y, name, 14., WHITE, w - 49.)
+                    }
+                    if res.on_hover_text(name).clicked() {
+                        self.go(Page::List(i))
+                    }
+                }
+                ui.allocate_space(vec2(w, top - start + 15.));
+            });
     }
     fn emblem(&mut self, ui: &Ui, page: Page, r: Rect) {
         let (c, icon) = match page {
             Page::Likes => (Color32::from_rgb(83, 29, 222), ic::HEART),
-            Page::Library => (Color32::from_rgb(0, 97, 74), ic::FOLDER),
+            Page::Library => (Color32::from_rgb(0, 97, 74), ic::MUSIC_NOTES),
             Page::History => (Color32::from_rgb(57, 48, 96), ic::CLOCK_COUNTER_CLOCKWISE),
             Page::Queue => (TILE, ic::QUEUE),
             Page::List(i) => {
@@ -938,187 +1195,6 @@ impl App {
             if page == Page::Library { GREEN } else { WHITE },
         );
     }
-    fn sidebar(&mut self, ui: &mut Ui, r: Rect) {
-        block(ui, r, 8, PANEL);
-        let x = r.left();
-        let end = r.right();
-        let small = self.db.compact;
-        if btn(
-            ui,
-            x + if small { 36. } else { 28. },
-            94.,
-            ic::BOOKS,
-            "Expandir o contraer biblioteca",
-            WHITE,
-        ) {
-            self.db.compact = !small;
-            self.changed();
-        }
-        if !small {
-            title(
-                ui,
-                x + 50.,
-                94.,
-                "Tu biblioteca",
-                16.,
-                WHITE,
-                r.width() - 94.,
-            );
-        }
-        let add = pos2(
-            if small { x + 36. } else { end - 30. },
-            if small { 136. } else { 94. },
-        );
-        ui.painter().circle_filled(add, 16., Color32::from_gray(31));
-        if btn(ui, add.x, add.y, ic::PLUS, "Crear playlist", DIM) {
-            self.new_list = Some(String::new())
-        }
-        if !small {
-            if chip(
-                ui,
-                rect(x + 16., 123., 84., 32.),
-                "Playlists",
-                self.desk.playlists,
-            ) {
-                self.desk.playlists = !self.desk.playlists
-            }
-            if chip(
-                ui,
-                rect(x + 107., 123., 92., 32.),
-                "Archivos",
-                self.page == Page::Library,
-            ) {
-                self.go(Page::Library)
-            }
-            if btn(
-                ui,
-                x + 28.,
-                181.,
-                if self.desk.find {
-                    ic::X
-                } else {
-                    ic::MAGNIFYING_GLASS
-                },
-                "Buscar en tu biblioteca",
-                DIM,
-            ) {
-                self.desk.find = !self.desk.find;
-                self.desk.filter.clear();
-            }
-            if self.desk.find {
-                field(
-                    ui,
-                    rect(x + 46., 169., r.width() - 58., 26.),
-                    &mut self.desk.filter,
-                    "Buscar playlist",
-                    "playlist-filter",
-                );
-            } else {
-                text(
-                    ui,
-                    end - 108.,
-                    181.,
-                    if self.desk.alphabetical {
-                        "Nombre"
-                    } else {
-                        "Recientes"
-                    },
-                    13.,
-                    DIM,
-                );
-                center(ui, pos2(end - 28., 181.), ic::LIST, 19., DIM);
-                if hit(ui, rect(end - 114., 164., 102., 34.), Sense::click()).clicked() {
-                    self.desk.alphabetical = !self.desk.alphabetical
-                }
-            }
-        }
-        let mut items = vec![(
-            Page::Likes,
-            "Tus me gusta".to_string(),
-            format!("Playlist · {}", quantity(self.db.likes.len())),
-        )];
-        if !self.desk.playlists || small {
-            items.push((
-                Page::History,
-                "Historial".into(),
-                "Escuchado recientemente".into(),
-            ));
-            items.push((
-                Page::Library,
-                "Archivos locales".into(),
-                quantity(self.db.tracks.len() - self.db.remote.len()),
-            ));
-        }
-        let mut lists: Vec<_> = self
-            .db
-            .lists
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, l)| {
-                (
-                    Page::List(i),
-                    l.name.clone(),
-                    format!("Playlist · {}", quantity(l.ids.len())),
-                )
-            })
-            .collect();
-        if self.desk.alphabetical {
-            lists.sort_by_cached_key(|it| it.1.to_lowercase());
-        }
-        items.extend(lists);
-        let q = self.desk.filter.trim().to_lowercase();
-        if !q.is_empty() && !small {
-            items.retain(|it| it.1.to_lowercase().contains(&q));
-        }
-        let mut list = panel(ui, r.shrink(6.).with_min_y(if small { 161. } else { 202. }));
-        ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .id_salt("side")
-            .drag_to_scroll(false)
-            .show_rows(&mut list, 64., items.len(), |ui, range| {
-                for i in range {
-                    let (page, name, kind) = &items[i];
-                    let (area, _) =
-                        ui.allocate_exact_size(vec2(r.width() - 12., 64.), Sense::hover());
-                    let res = hit(ui, area, Sense::click());
-                    if res.hovered() || self.page == *page {
-                        block(
-                            ui,
-                            area,
-                            6,
-                            glass::white(if res.hovered() { 29 } else { 18 }),
-                        );
-                    }
-                    let y = area.center().y;
-                    self.emblem(
-                        ui,
-                        *page,
-                        rect(x + if small { 12. } else { 14. }, y - 24., 48., 48.),
-                    );
-                    if !small {
-                        title(ui, x + 74., y - 10., name, 15., WHITE, r.width() - 90.);
-                        let pin = *page == Page::Likes;
-                        if pin {
-                            glyph(ui, pos2(x + 81., y + 12.), ic::PUSH_PIN, 15., GREEN);
-                        }
-                        let start = if pin { 92. } else { 74. };
-                        title(
-                            ui,
-                            x + start,
-                            y + 12.,
-                            kind,
-                            13.,
-                            DIM,
-                            r.width() - start - 10.,
-                        );
-                    }
-                    if res.on_hover_text(name).clicked() {
-                        self.go(*page)
-                    }
-                }
-            });
-    }
     fn sync_queue(&mut self, id: Id) {
         self.engine.send(Command::Reorder(
             id,
@@ -1161,6 +1237,7 @@ impl App {
     }
     fn perform(&mut self, id: Id, action: Action) {
         match action {
+            Action::Artist => self.open_artist(id),
             Action::Playlist => self.adding = Some(id),
             Action::Save => self.like(id),
             Action::Radio => {
@@ -1179,6 +1256,7 @@ impl App {
         match action {
             Action::Radio => self.feed(Feed::Radio(s.id.clone(), s.name.clone())),
             Action::Play => self.play_online(i),
+            Action::Artist => self.feed(Feed::Artist(s.channel.clone(), s.artist.clone())),
             _ => {
                 let id = self.db.register(s);
                 self.changed();
@@ -1209,7 +1287,7 @@ impl App {
             ui.ctx(),
             res.id.with("lift"),
             if res.hovered() { 1. } else { 0. },
-            self.db.reduce_motion || self.db.game,
+            self.db.reduce_motion,
         )
         .clamp(0., 1.05);
         if short {
@@ -1285,13 +1363,17 @@ impl App {
         if !self.online.started {
             self.feed(Feed::Home)
         }
+        if let Some(info) = self.online.profile.clone() {
+            self.profile(ui, r, info);
+            return;
+        }
         let home = self.online.feed == Feed::Home;
         let charts = self.online.feed == Feed::Charts;
         backdrop(
             ui,
             r,
             if home {
-                Color32::from_rgb(70, 54, 132)
+                Color32::from_rgb(31, 49, 60)
             } else if charts {
                 Color32::from_rgb(10, 97, 80)
             } else {
@@ -1301,7 +1383,7 @@ impl App {
         let x = r.left() + 22.;
         let w = r.width() - 44.;
         let y = r.top() + 16.;
-        if chip(ui, rect(x, y, 63., 32.), "Todo", home && !self.desk.all) {
+        if chip(ui, rect(x, y, 66., 32.), "Inicio", home && !self.desk.all) {
             self.feed(Feed::Home)
         }
         if chip(
@@ -1330,10 +1412,25 @@ impl App {
         ) {
             self.online.request(self.online.feed.clone());
         }
+        if let Feed::Search(q) = &self.online.feed {
+            if w > 563. && chip(ui, rect(x + w - 166., y, 117., 32.), "Ver artista", false) {
+                let name = q.clone();
+                let exact = self.online.songs.iter().find(|s| {
+                    s.artist.to_lowercase() == name.to_lowercase() && !s.channel.is_empty()
+                });
+                self.feed(Feed::Artist(
+                    exact.map(|s| s.channel.clone()).unwrap_or_default(),
+                    name,
+                ));
+                return;
+            }
+        }
         let count = self.online.songs.len();
         if count == 0 {
             let msg = if self.online.loading {
                 "Cargando canciones…"
+            } else if self.online.failed && matches!(self.online.feed, Feed::Artist(_, _)) {
+                "No se encontró una ficha para este artista."
             } else if self.online.failed {
                 "No se pudo conectar con el catálogo."
             } else {
@@ -1363,10 +1460,16 @@ impl App {
             .show(&mut pane, |ui| {
                 let mut top = ui.cursor().top() + 4.;
                 let mut start = 0;
-                let cols = ((w + 18.) / 167.).round().clamp(3., 8.) as usize;
+                let cols = ((w + 18.) / 153.).round().clamp(3., 10.) as usize;
                 let size = (w + 18.) / cols as f32 - 18.;
                 if home && !self.desk.all {
-                    let short_cols = if w > 755. { 4 } else { 3 };
+                    let short_cols = if w > 1060. {
+                        5
+                    } else if w > 745. {
+                        4
+                    } else {
+                        3
+                    };
                     let width = (w + 8.) / short_cols as f32 - 8.;
                     let d = if w < 640. { 48. } else { 56. };
                     start = if count > short_cols * 2 + cols {
@@ -1548,8 +1651,8 @@ impl App {
     }
     fn collection(&mut self, ui: &mut Ui, r: Rect) {
         let (name, color) = match self.page {
-            Page::Likes => ("Tus me gusta", Color32::from_rgb(80, 56, 153)),
-            Page::Library => ("Archivos locales", Color32::from_rgb(22, 90, 75)),
+            Page::Likes => ("Favoritas", Color32::from_rgb(80, 56, 153)),
+            Page::Library => ("Canciones", Color32::from_rgb(22, 90, 75)),
             Page::History => ("Historial", Color32::from_rgb(59, 55, 101)),
             Page::List(i) => (
                 self.db.lists[i].name.as_str(),
@@ -1558,7 +1661,24 @@ impl App {
             _ => ("Cola de reproducción", Color32::from_gray(59)),
         };
         let name = name.to_string();
-        backdrop(ui, r, color);
+        block(ui, r, 0, PANEL);
+        let palette = self
+            .visible
+            .first()
+            .and_then(|i| {
+                self.cache
+                    .items
+                    .get(i)
+                    .or_else(|| self.thumbnails.items.get(i))
+            })
+            .map_or([color, glass::DEFAULT[1]], |a| a.palette);
+        glass::field(
+            ui,
+            r.with_max_y(r.top() + r.height().min(269.)),
+            palette,
+            2.,
+            true,
+        );
         let x = r.left() + 20.;
         let end = r.right() - 20.;
         let w = end - x;
@@ -1596,19 +1716,11 @@ impl App {
             14.,
             WHITE,
         );
-        if play_button(ui, pos2(x + 24., y), 48., true, GREEN) {
+        if play_button(ui, pos2(x + 24., y), 48., true, WHITE) {
             self.play(0, false)
         }
         if btn(ui, x + 81., y, ic::SHUFFLE, "Reproducción aleatoria", DIM) {
             self.play(0, true)
-        }
-        if self.page == Page::Library {
-            if btn(ui, x + 122., y, ic::FILE_PLUS, "Añadir archivos", DIM) {
-                self.pick(ui.ctx(), false)
-            }
-            if btn(ui, x + 162., y, ic::FOLDER_PLUS, "Añadir carpeta", DIM) {
-                self.pick(ui.ctx(), true)
-            }
         }
         let width = (w * 0.45).min(241.);
         block(
@@ -1649,7 +1761,7 @@ impl App {
                 "No hay coincidencias."
             } else {
                 match self.page {
-                    Page::Library => "Arrastra música aquí o añade una carpeta.",
+                    Page::Library => "Arrastra canciones a esta ventana.",
                     Page::Likes => "Usa el botón + de una canción para guardarla.",
                     Page::List(_) => "Usa el icono de lista para añadir canciones.",
                     _ => "Reproduce una canción para verla aquí.",
@@ -1733,12 +1845,8 @@ impl App {
                         ui,
                         end - 112.,
                         cy,
-                        if saved {
-                            ic::CHECK_CIRCLE
-                        } else {
-                            ic::PLUS_CIRCLE
-                        },
-                        "Tus me gusta",
+                        ic::HEART,
+                        "Favoritas",
                         if saved { GREEN } else { DIM },
                     ) {
                         fav = Some(id)
@@ -1848,8 +1956,8 @@ impl App {
             ui,
             end - 13.,
             cy + 10.,
-            ic::PLUS_CIRCLE,
-            "Guardar en Tus me gusta",
+            ic::HEART,
+            "Guardar en Favoritas",
             DIM,
         ) {
             let id = self.db.register(&self.online.songs[focus]);
@@ -1982,9 +2090,7 @@ impl App {
         }
     }
     fn transport(&mut self, ui: &mut Ui, w: f32, y: f32) {
-        if !self.db.flat {
-            self.scene.dock(ui, &self.db, rect(0., y, w, 84.));
-        }
+        block(ui, rect(0., y, w, 84.), 0, BG);
         let mid = w / 2.;
         let cy = y + 42.;
         let span = (w - 530.).clamp(290., 635.);
@@ -2014,27 +2120,11 @@ impl App {
                 DIM,
                 width,
             );
-            let len = ui
-                .painter()
-                .layout_no_wrap(
-                    t.title.clone(),
-                    FontId::new(15., FontFamily::Name("heading".into())),
-                    WHITE,
-                )
-                .size()
-                .x;
-            self.save_button(ui, pos2(109. + width.min(len), cy), id);
-            if w >= 1010.
-                && btn(
-                    ui,
-                    138. + width.min(len),
-                    cy,
-                    ic::LIST_PLUS,
-                    "Guardar en playlist",
-                    DIM,
-                )
+            if hit(ui, rect(85., cy + 2., width, 22.), Sense::click())
+                .on_hover_text("Ver artista")
+                .clicked()
             {
-                self.adding = Some(id)
+                self.open_artist(id)
             }
         } else if self.page == Page::Online {
             if let Some(s) = self.online.songs.get(self.scene.focus) {
@@ -2047,6 +2137,19 @@ impl App {
             }
         }
         let row = y + 27.;
+        if let Some(id) = self.now.id {
+            if btn(
+                ui,
+                mid - 135.,
+                row,
+                ic::LIST_PLUS,
+                "Guardar en playlist",
+                DIM,
+            ) {
+                self.adding = Some(id);
+            }
+            self.save_button(ui, pos2(mid + 135., row), id);
+        }
         if btn(
             ui,
             mid - 92.,
@@ -2176,7 +2279,7 @@ impl App {
         }
         if let Some(v) = slider(ui, rect(w - 130., cy - 12., 82., 24.), volume) {
             self.muted = false;
-            self.db.volumes[self.db.game as usize] = v;
+            self.db.volumes[0] = v;
             self.adjust();
         }
         if btn(
@@ -2192,6 +2295,347 @@ impl App {
             } else {
                 self.note("Elige una canción para ampliar el reproductor.")
             }
+        }
+    }
+}
+
+impl App {
+    pub(super) fn open_artist(&mut self, id: Id) {
+        let key = self
+            .db
+            .remote
+            .get(&id)
+            .map(|s| s.channel.clone())
+            .unwrap_or_default();
+        self.feed(Feed::Artist(key, self.db.tracks[id].artist.clone()))
+    }
+    fn follow(&mut self, key: String, name: String) {
+        if let Some(i) = self.db.follows.iter().position(|(k, n)| {
+            if k.is_empty() || key.is_empty() {
+                n.to_lowercase() == name.to_lowercase()
+            } else {
+                *k == key
+            }
+        }) {
+            self.db.follows.remove(i);
+        } else {
+            self.db.follows.insert(0, (key, name));
+        }
+        self.changed()
+    }
+    fn artists(&mut self, ui: &mut Ui, r: Rect) {
+        block(ui, r, 0, PANEL);
+        let mut pane = panel(ui, r.shrink(18.));
+        let mut select = None;
+        let mut toggle = None;
+        let mut seen = std::collections::HashSet::new();
+        let mut items = vec![];
+        for (key, name) in &self.db.follows {
+            seen.insert(name.to_lowercase());
+            items.push((key.clone(), name.clone(), true));
+        }
+        for song in self
+            .online
+            .songs
+            .iter()
+            .chain(self.db.history.iter().filter_map(|i| self.db.remote.get(i)))
+        {
+            if !song.channel.is_empty() && seen.insert(song.artist.to_lowercase()) {
+                items.push((song.channel.clone(), song.artist.clone(), false));
+            }
+        }
+        for (i, t) in self.db.tracks.iter().enumerate().take(3000) {
+            if !t.artist.is_empty()
+                && t.artist != "YouTube Music"
+                && seen.insert(t.artist.to_lowercase())
+            {
+                items.push((
+                    self.db
+                        .remote
+                        .get(&i)
+                        .map(|s| s.channel.clone())
+                        .unwrap_or_default(),
+                    t.artist.clone(),
+                    false,
+                ))
+            }
+        }
+        let x = r.left() + 25.;
+        let w = r.width() - 50.;
+        title(&pane, x, r.top() + 43., "Artistas", 34., WHITE, w - 165.);
+        title(
+            &pane,
+            x + w - 135.,
+            r.top() + 46.,
+            &format!("Siguiendo · {}", self.db.follows.len()),
+            14.,
+            DIM,
+            136.,
+        );
+        if items.is_empty() {
+            center(
+                &pane,
+                r.center(),
+                "Busca un artista por su nombre en la barra lateral.",
+                15.,
+                DIM,
+            );
+        }
+        pane.set_clip_rect(pane.clip_rect().with_min_y(r.top() + 83.));
+        let mut list = panel(&mut pane, r.shrink(18.).with_min_y(r.top() + 83.));
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .id_salt("artists")
+            .drag_to_scroll(false)
+            .show_rows(&mut list, 73., items.len(), |ui, range| {
+                for i in range {
+                    let (id, name, on) = &items[i];
+                    let (row, _) = ui.allocate_exact_size(vec2(w, 73.), Sense::hover());
+                    let cy = row.center().y;
+                    let area = rect(x, cy - 33., w, 66.);
+                    let res = hit(ui, area.with_max_x(x + w - 129.), Sense::click());
+                    if res.hovered() {
+                        block(ui, area, 8, glass::white(17))
+                    }
+                    let art = self
+                        .online
+                        .songs
+                        .iter()
+                        .find(|s| s.artist == *name)
+                        .and_then(|s| self.online.pics.get(&s.id))
+                        .or_else(|| {
+                            self.db
+                                .history
+                                .iter()
+                                .find(|&&j| self.db.tracks[j].artist == *name)
+                                .and_then(|i| self.texture(*i))
+                        });
+                    if let Some(pic) = art {
+                        Image::new(pic)
+                            .corner_radius(25)
+                            .paint_at(ui, rect(x + 8., cy - 25., 50., 50.))
+                    } else {
+                        ui.painter().circle_filled(pos2(x + 33., cy), 25., TILE);
+                        center(
+                            ui,
+                            pos2(x + 33., cy),
+                            &name.chars().take(1).collect::<String>(),
+                            22.,
+                            WHITE,
+                        );
+                    }
+                    title(ui, x + 76., cy, name, 17., WHITE, w - 209.);
+                    if res.clicked() {
+                        select = Some(Feed::Artist(id.clone(), name.clone()))
+                    }
+                    if chip(
+                        ui,
+                        rect(x + w - 112., cy - 16., 106., 32.),
+                        if *on { "Siguiendo" } else { "Seguir" },
+                        *on,
+                    ) {
+                        toggle = Some((id.clone(), name.clone()));
+                    }
+                }
+            });
+        if let Some((id, name)) = toggle {
+            self.follow(id, name)
+        }
+        if let Some(feed) = select {
+            self.feed(feed)
+        }
+    }
+    fn profile(&mut self, ui: &mut Ui, r: Rect, info: catalog::Profile) {
+        block(ui, r, 0, PANEL);
+        let mut pane = panel(ui, r);
+        let w = r.width() - 54.;
+        let x = r.left() + 27.;
+        let mut action = None;
+        let mut go = None;
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .id_salt(("profile", &info.channel))
+            .drag_to_scroll(false)
+            .show(&mut pane, |ui| {
+                let top = ui.cursor().top();
+                let palette = self
+                    .online
+                    .colors
+                    .get("portrait")
+                    .copied()
+                    .or_else(|| {
+                        self.online
+                            .songs
+                            .first()
+                            .and_then(|s| self.online.colors.get(&s.id))
+                            .copied()
+                    })
+                    .unwrap_or(glass::DEFAULT);
+                glass::field(ui, rect(r.left(), top, r.width(), 248.), palette, 1.6, true);
+                let d = (w * 0.22).clamp(118., 174.);
+                let photo = self.online.pics.get("portrait").or_else(|| {
+                    self.online
+                        .songs
+                        .first()
+                        .and_then(|s| self.online.pics.get(&s.id))
+                });
+                picture(ui, rect(x, top + 24., d, d), photo, 9);
+                let tx = x + d + 23.;
+                let span = w - d - 23.;
+                text(ui, tx, top + 38., "Artista", 13., WHITE);
+                title(
+                    ui,
+                    tx,
+                    top + 35. + d * 0.34,
+                    &info.name,
+                    (span / 7.5).clamp(29., 54.),
+                    WHITE,
+                    span,
+                );
+                let stats = [
+                    info.monthly.clone(),
+                    if info.subs.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{} suscriptores", info.subs)
+                    },
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("   ·   ");
+                title(ui, tx, top + d + 6., &stats, 13.5, WHITE, span);
+                let mut y = top + d + 70.;
+                let on = self.db.follows.iter().any(|(k, n)| {
+                    *k == info.channel
+                        || k.is_empty() && n.to_lowercase() == info.name.to_lowercase()
+                });
+                if !self.online.songs.is_empty()
+                    && play_button(ui, pos2(x + 22., y), 44., true, WHITE)
+                {
+                    action = Some((0, Action::Play))
+                }
+                if chip(
+                    ui,
+                    rect(x + 65., y - 17., 114., 34.),
+                    if on { "Siguiendo" } else { "Seguir" },
+                    on,
+                ) {
+                    self.follow(info.channel.clone(), info.name.clone())
+                }
+                if let Some(s) = self.online.songs.first() {
+                    if chip(
+                        ui,
+                        rect(x + 189., y - 17., 129., 34.),
+                        "Mix del artista",
+                        false,
+                    ) {
+                        go = Some(Feed::Radio(s.id.clone(), info.name.clone()))
+                    }
+                }
+                y += 61.;
+                if !self.online.songs.is_empty() {
+                    title(ui, x, y, "Populares", 22., WHITE, w);
+                    y += 28.;
+                    for (i, s) in self.online.songs.iter().enumerate() {
+                        let row = rect(x, y, w, 54.);
+                        if ui.is_rect_visible(row) {
+                            let res = hit(ui, row.with_max_x(x + w - 48.), Sense::click());
+                            if res.hovered() {
+                                block(ui, row, 6, glass::white(17))
+                            }
+                            center(ui, pos2(x + 14., y + 27.), &(i + 1).to_string(), 14., DIM);
+                            picture(
+                                ui,
+                                rect(x + 40., y + 6., 42., 42.),
+                                self.online.pics.get(&s.id),
+                                4,
+                            );
+                            title(ui, x + 100., y + 27., &s.name, 15., WHITE, w - 170.);
+                            if btn(
+                                ui,
+                                x + w - 20.,
+                                y + 27.,
+                                ic::BROADCAST,
+                                "Mix de la canción",
+                                DIM,
+                            ) {
+                                action = Some((i, Action::Radio))
+                            }
+                            action = action.or_else(|| self.menu(&res, i));
+                        }
+                        y += 56.;
+                    }
+                }
+                for (label, links) in [
+                    ("Álbumes y sencillos", &info.albums),
+                    ("Artistas relacionados", &info.related),
+                ] {
+                    if links.is_empty() {
+                        continue;
+                    }
+                    y += 28.;
+                    title(ui, x, y, label, 21., WHITE, w);
+                    y += 22.;
+                    let cols = (w / 220.).floor().max(2.) as usize;
+                    let width = (w + 10.) / cols as f32;
+                    for (i, (key, name)) in links.iter().enumerate() {
+                        let row = rect(
+                            x + (i % cols) as f32 * width,
+                            y + (i / cols) as f32 * 47.,
+                            width - 10.,
+                            40.,
+                        );
+                        let h = hit(ui, row, Sense::click());
+                        block(ui, row, 6, glass::white(if h.hovered() { 33 } else { 14 }));
+                        center(
+                            ui,
+                            row.left_center() + vec2(20., 0.),
+                            if key.starts_with("UC") {
+                                ic::USER_SOUND
+                            } else {
+                                ic::DISC
+                            },
+                            19.,
+                            DIM,
+                        );
+                        title(
+                            ui,
+                            row.left() + 40.,
+                            row.center().y,
+                            name,
+                            14.,
+                            WHITE,
+                            row.width() - 50.,
+                        );
+                        if h.on_hover_text(name).clicked() {
+                            go = Some(if key.starts_with("UC") {
+                                Feed::Artist(key.clone(), name.clone())
+                            } else {
+                                Feed::Album(key.clone(), name.clone())
+                            });
+                        }
+                    }
+                    y += links.len().div_ceil(cols) as f32 * 47.;
+                }
+                if !info.bio.is_empty() {
+                    y += 30.;
+                    title(ui, x, y, "Biografía", 21., WHITE, w);
+                    y += 23.;
+                    let galley =
+                        ui.painter()
+                            .layout(info.bio.clone(), FontId::proportional(15.), DIM, w);
+                    let height = galley.size().y;
+                    ui.painter().galley(pos2(x, y), galley, DIM);
+                    y += height + 17.;
+                    text(ui, x, y, "Fuente · YouTube Music", 12., DIM);
+                }
+                ui.allocate_space(vec2(w, y - top + 42.));
+            });
+        if let Some(f) = go {
+            self.feed(f)
+        } else if let Some((i, a)) = action {
+            self.song_action(i, a)
         }
     }
 }

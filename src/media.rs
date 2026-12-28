@@ -65,23 +65,58 @@ pub fn lyrics(s: &str) -> Words {
     lines.sort_by(|a, b| a.at.total_cmp(&b.at));
     Words { lines, timed: true }
 }
-pub fn accent(pic: &ColorImage) -> Color32 {
-    let mut sum = [0.; 3];
-    let mut total = 0.;
-    for p in pic.pixels.iter().step_by(79) {
+// Two cover colours, with more weight for saturated pixels than white margins.
+pub fn palette(pic: &ColorImage) -> [Color32; 2] {
+    let primary = accent(pic);
+    let mut sum = [0f32; 3];
+    let mut weight = 0.;
+    for p in pic.pixels.iter().step_by(67) {
         let rgb = [p.r() as f32, p.g() as f32, p.b() as f32];
         let light = rgb[0].max(rgb[1]).max(rgb[2]);
-        let sat = light - rgb[0].min(rgb[1]).min(rgb[2]);
-        let weight = (sat + 3.).powi(2) * (1. - (light - 160.).abs() / 300.);
+        let chroma = light - rgb[0].min(rgb[1]).min(rgb[2]);
+        let d = (0..3)
+            .map(|i| (primary[i] as f32 - rgb[i]).powi(2))
+            .sum::<f32>();
+        let w = (d + 100.) * (chroma + 15.) * light;
         for i in 0..3 {
-            sum[i] += weight * rgb[i];
+            sum[i] += rgb[i] * w
         }
-        total += weight;
+        weight += w;
     }
-    let f = total.max(1.);
-    let lum = (sum[0] * 0.299 + sum[1] * 0.587 + sum[2] * 0.114) / f;
-    let col = sum.map(|v| ((v / f - lum) * 1.18 + lum.clamp(70., 103.)).clamp(7., 193.) as u8);
-    Color32::from_rgb(col[0], col[1], col[2])
+    let [r, g, b] = sum.map(|v| (v / weight.max(1.)).min(238.) as u8);
+    [primary, Color32::from_rgb(r, g, b)]
+}
+fn accent(pic: &ColorImage) -> Color32 {
+    // Select a hue family before averaging. Complementary highlights should
+    // not turn an ocean or a sunset into an almost grey background.
+    let mut bins = [[0f32; 4]; 7];
+    for p in pic.pixels.iter().step_by(79) {
+        let rgb = [p.r() as f32, p.g() as f32, p.b() as f32];
+        let mut rank = [0, 1, 2];
+        rank.sort_unstable_by_key(|&i| p[i]);
+        let hi = rank[2];
+        let lo = rank[0];
+        let light = rgb[hi];
+        let sat = light - rgb[lo];
+        let bin = if sat < 14. {
+            6
+        } else {
+            hi * 2 + usize::from(lo > rank[1])
+        };
+        let weight = (sat + 5.).powi(2) * (1. - (light - 140.).abs() / 300.);
+        bins[bin][3] += weight;
+        for i in 0..3 {
+            bins[bin][i] += weight * rgb[i];
+        }
+    }
+    let strongest = bins
+        .into_iter()
+        .max_by(|a, b| a[3].total_cmp(&b[3]))
+        .unwrap();
+    let rgb = strongest.map(|n| n / strongest[3].max(1.));
+    let light = rgb[0].max(rgb[1]).max(rgb[2]);
+    let c = |i: usize| ((rgb[i] - light) * 1.2 + light.clamp(103., 174.)).clamp(7., 184.) as u8;
+    Color32::from_rgb(c(0), c(1), c(2))
 }
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Extras {
@@ -90,7 +125,7 @@ pub struct Extras {
 }
 pub struct Art {
     pub texture: Option<TextureHandle>,
-    pub accent: Color32,
+    pub palette: [Color32; 2],
     pub words: Words,
     pub clip: Option<PathBuf>,
 }
@@ -211,11 +246,11 @@ impl Cache {
     }
     pub fn drain(&mut self, ctx: &Context) {
         for r in self.rx.try_iter().filter(|r| r.epoch == self.epoch) {
-            let accent = r
+            let palette = r
                 .photo
                 .as_ref()
-                .map(accent)
-                .unwrap_or(Color32::from_rgb(178, 17, 44));
+                .map(palette)
+                .unwrap_or(crate::glass::DEFAULT);
             let texture = r
                 .photo
                 .map(|img| ctx.load_texture("Portada", img, TextureOptions::LINEAR));
@@ -223,7 +258,7 @@ impl Cache {
                 r.key,
                 Art {
                     texture,
-                    accent,
+                    palette,
                     words: r.words,
                     clip: r.clip,
                 },
