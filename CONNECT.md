@@ -60,3 +60,13 @@ Para publicar una nueva versión, aumenta el número de versión, comprueba las 
 - src/view.rs, src/view/explore.rs, src/view/notices.rs, src/motion.rs, src/imports.rs y src/downloads.rs gestionan acciones, portadas, enlaces y selección múltiple.
 - src/view/radio.rs y assets/land.txt incluyen las costas de [Natural Earth 1:110m](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) con iluminación solar aproximada según UTC.
 - assets/services.txt contiene iconos rasterizados y recoloreados de Simple Icons v14 y Deezer de Font Awesome Free 6.7.2 © 2024 Fonticons, Inc. bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Las marcas pertenecen a sus titulares.
+
+## Resultado de la beta privada 0.13.0 · compilación 18.1
+
+El [trabajo de Windows x64](https://github.com/Box-Hibi/Nextbox/actions/runs/52456246820) compiló el [código de la beta](https://github.com/Box-Hibi/Nextbox/commit/af2fe9a65362ee9e67e63f8e16d20fbfde4e59fd). Se mantuvo main en 0.12.0 a la espera de la prueba física.
+
+- Windows completó 77 pruebas con éxito, 2 omitidas. Se repitió una prueba con 10 000 entradas. Se verificaron el arranque de la ventana y la lectura de fotogramas de un MP4 local de prueba con desplazamientos adelante y atrás.
+- En la máquina virtual, Nextbox mostró 84,4 MiB de RAM inicial y 92,9 MiB de pico al medir el arranque. La CPU media en reposo fue 8,85 %. El controlador no entregó datos de GPU. Estas cifras corresponden al proceso de la ventana, sin evaluar el coste de los procesos auxiliares durante la reproducción.
+- En un ensayo adicional con el mismo cliente JVM se enviaron 99 entradas de prueba con 3 identificadores repetidos, respaldados por archivos locales M4A de silencio. Se probó playList, next y previous, con el cambio de título y estado de reproducción de la PC. Se verificaron las 99 entradas de saveList en una biblioteca aislada en disco. SharePayload.java de Android pudo descomprimir un enlace compartido por la PC con un título acentuado y pistas repetidas.
+- El [ZIP de la beta](https://github.com/Box-Hibi/Nextbox/releases/tag/windows-0.13.0-18.1) tiene 58 195 344 bytes. Se cotejaron el tamaño y el SHA-256 calculado en el runner con los del archivo publicado en GitHub. OpenSSL y la función verify de src/updates.rs verificaron la firma de [windows.sig](windows.sig) con la clave pública de la aplicación.
+- Antes de integrar en main quedan por probar los casos físicos de la tabla anterior, la disponibilidad de clips en línea y una actualización completa entre dos versiones firmadas en Windows.
