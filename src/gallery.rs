@@ -247,6 +247,7 @@ pub enum Edit {
 pub struct Preferences {
     pub minimal: bool,
     pub still: bool,
+    #[serde(skip)]
     pub subtitles: bool,
     pub lyrics: [f32; 2],
     pub captions: [f32; 2],
@@ -261,7 +262,7 @@ impl Default for Preferences {
         Self {
             minimal: false,
             still: false,
-            subtitles: true,
+            subtitles: false,
             lyrics: [0.67, 0.49],
             captions: [0.74, 0.27],
             font: 1.,
@@ -606,7 +607,7 @@ impl App {
             }
         }
         let slide = if words.timed && !self.db.reduce_motion && !video && index > 0 {
-            1. - smooth((t - lines[index].at) / 0.44)
+            1. - smooth((t - lines[index].at) / 0.52)
         } else {
             0.
         };
@@ -665,6 +666,9 @@ impl App {
             - rows[..index - start].iter().map(|x| x.2).sum::<f32>()
             - rows[index - start].1.size().y * 0.5;
         if slide > 0. {
+            if self.now.playing {
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
+            }
             y += slide * (rows[index - start - 1].2 + rows[index - start].2) * 0.5;
         }
         for (i, g, height) in rows {
@@ -950,6 +954,9 @@ impl App {
                 },
             );
             if res.on_hover_text(*tip).clicked() {
+                if mode != *tab {
+                    self.db.player.subtitles = false;
+                }
                 self.db.mode = *tab;
                 self.gallery.moving = false;
                 self.gallery.pending_seek = None;
@@ -1009,14 +1016,14 @@ impl App {
             actions.push((ic::TEXT_T, "Ajustar letra", Tool::Text));
         }
         if self.db.remote.contains_key(&id) {
-            actions.push((ic::DOWNLOAD_SIMPLE, "Sin conexión", Tool::Download));
+            actions.push((ic::DOWNLOAD_SIMPLE, "Descargar / gestionar", Tool::Download));
         }
         actions.push((ic::GEAR_SIX, "Ajustes", Tool::Settings));
         match view::flyout(ui, pos2(right, y), 39. * s, &actions, false) {
             Some(Tool::Mini) => self.desk.mini = true,
             Some(Tool::Download) => {
                 self.offline.notice = None;
-                self.offline.selected = Some(id)
+                self.request_download(id)
             }
             Some(Tool::Queue) => self.show_queue(),
             Some(Tool::List) => self.adding = Some(id),

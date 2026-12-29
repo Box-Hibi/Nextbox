@@ -75,11 +75,68 @@ impl Drop for Job {
 pub struct Manager {
     pub selected: Option<Id>,
     job: Option<Job>,
+    wait: std::collections::VecDeque<Id>,
     pub notice: Option<String>,
 }
 impl App {
     pub fn download_poll(&mut self, ctx: &Context) {
+        if self.offline.job.is_none() {
+            while let Some(id) = self.offline.wait.pop_front() {
+                let Some(key) = self.db.remote.get(&id).map(|x| x.id.clone()) else {
+                    continue;
+                };
+                let Some(p) = path(&key) else {
+                    self.note("Carpeta de descarga no disponible");
+                    continue;
+                };
+                let (tx, rx) = mpsc::channel();
+                let stop = Arc::new(AtomicBool::new(false));
+                let percent = Arc::new(AtomicUsize::new(0));
+                self.offline.job = Some(Job {
+                    id,
+                    stop: stop.clone(),
+                    percent: percent.clone(),
+                    rx,
+                });
+                let wake = ctx.clone();
+                thread::spawn(move || {
+                    let _ = tx.send(write(&p, &key, stop, &percent));
+                    wake.request_repaint();
+                });
+                break;
+            }
+        }
         let Some(job) = &self.offline.job else { return };
+        let pct = job.percent.load(Relaxed);
+        let left = self.offline.wait.len();
+        Area::new("download-strip".into())
+            .order(Order::Foreground)
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-16., -88.))
+            .show(ctx, |ui| {
+                Frame::window(ui.style())
+                    .corner_radius(13)
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.set_width(242.);
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Descargando  {pct}%  ·  {left} en cola"));
+                            if ui
+                                .small_button("×")
+                                .on_hover_text("Cancelar pista")
+                                .clicked()
+                            {
+                                job.stop.store(true, Relaxed);
+                            }
+                            if left > 0 && ui.small_button("Parar").clicked() {
+                                job.stop.store(true, Relaxed);
+                                self.offline.wait.clear();
+                            }
+                        });
+                        ui.add(Label::new(&self.db.tracks[job.id].title).truncate());
+                        ui.add(ProgressBar::new(pct as f32 / 100.).desired_height(4.));
+                    });
+            });
+
         let id = job.id;
         let result = match job.rx.try_recv() {
             Ok(result) => result,
@@ -101,8 +158,23 @@ impl App {
             Err(reason) => reason,
         };
         self.offline.job = None;
+        ctx.request_repaint();
         self.note(note);
         self.offline.notice = Some(note.into());
+    }
+    pub fn request_download(&mut self, id: Id) {
+        if self.db.offline.contains(&id) {
+            self.offline.selected = Some(id);
+            return;
+        }
+        if self.offline.job.as_ref().is_some_and(|j| j.id == id) || self.offline.wait.contains(&id)
+        {
+            self.note("Ya está en la cola");
+            return;
+        }
+        self.offline.wait.push_back(id);
+        self.note("Descarga en cola");
+        self.changed();
     }
     pub fn download_dialog(&mut self, ctx: &Context, id: Id) {
         let Some(song) = self.db.remote.get(&id) else {
@@ -110,46 +182,26 @@ impl App {
             return;
         };
         let key = song.id.clone();
-        let mut done = false;
-        let title = song.name.clone();
-        let result=Modal::new("offline".into()).frame(Frame::window(&ctx.style()).inner_margin(24).corner_radius(18)).show(ctx,|ui|{
-            ui.set_width(365.);
-            ui.spacing_mut().item_spacing.y=13.;
-            ui.heading("Sin conexión");
-            ui.label(RichText::new(&title).size(17.).strong());
-            if let Some(job)=&self.offline.job{
-                if job.id!=id{ui.label(format!("En curso · {}",self.db.tracks[job.id].title));}
-                ui.add(ProgressBar::new(job.percent.load(Relaxed) as f32/100.).show_percentage());
-                if ui.button("Cancelar descarga").clicked(){job.stop.store(true,Relaxed);}
-            }else{
-                if let Some(msg)=&self.offline.notice{ui.label(msg);}
-                if self.db.offline.contains(&id){
-                    ui.label("La canción seguirá disponible en tu biblioteca si borras la copia.");
-                    if ui.button("Eliminar descarga").clicked(){
-                        if existing(&key).is_none_or(|p|fs::remove_file(p).is_ok()){
-                            self.db.offline.remove(&id);self.changed();self.save_db();self.filter();done=true
-                        }else{self.offline.notice=Some("No se pudo borrar. Cierra la pista e inténtalo de nuevo.".into());}
-                    }
-                }else{
-                    ui.label("Solo para audio propio o con permiso de descarga. Hasta 200 MiB por pista y 2 GiB en este equipo.");
-                    if ui.button("Tengo permiso · Descargar").clicked(){
-                        self.offline.notice=None;
-                        if let Some(p)=path(&key){
-                            self.changed();self.save_db();
-                            let(tx,rx)=mpsc::channel();
-                            let stop=Arc::new(AtomicBool::new(false));let percent=Arc::new(AtomicUsize::new(0));
-                            self.offline.job=Some(Job{id,stop:stop.clone(),percent:percent.clone(),rx});
-                            let wake=ctx.clone();
-                            thread::spawn(move||{let _=tx.send(write(&p,&key,stop,&percent));wake.request_repaint();});
-                        }else{self.offline.notice=Some("Ruta de descarga no disponible.".into())}
-                    }
-                }
+        let mut remove = false;
+        let result = Modal::new("offline".into()).show(ctx, |ui| {
+            ui.heading("Descarga guardada");
+            ui.label(&song.name);
+            remove = ui.button("Eliminar copia local").clicked();
+            if ui.button("Cerrar").clicked() {
+                self.offline.selected = None;
             }
-            done|=ui.button(if self.offline.job.is_some(){"Continuar en segundo plano"}else{"Cerrar"}).clicked();
         });
-        if result.should_close() || done {
-            self.offline.selected = None;
-            self.offline.notice = None;
+        if remove {
+            if existing(&key).is_none_or(|p| fs::remove_file(p).is_ok()) {
+                self.db.offline.remove(&id);
+                self.filter();
+                self.note("Copia eliminada")
+            } else {
+                self.note("Cierra la pista e inténtalo de nuevo.")
+            }
+        }
+        if remove || result.should_close() {
+            self.offline.selected = None
         }
     }
 }

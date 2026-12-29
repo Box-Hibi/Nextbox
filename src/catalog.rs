@@ -1091,3 +1091,58 @@ mod tests {
         }
     }
 }
+pub fn playlist_metadata(key: &str) -> Fallible<(String, Vec<Song>)> {
+    let a = agent()?;
+    let mut v = String::new();
+    version_for(&a, &mut v)?;
+    let body = json!({"browseId":format!("VL{key}"),"context":{"client":{"clientName":"WEB_REMIX","clientVersion":v,"hl":"es","gl":"EC"}}});
+    let resp = a
+        .post(&format!(
+            "{BASE}/youtubei/v1/browse?alt=json&prettyPrint=false"
+        ))
+        .set("Origin", BASE)
+        .send_json(body)?;
+    let page: Value = serde_json::from_slice(&read(resp, 12_000_000)?)?;
+    let title = [
+        "musicResponsiveHeaderRenderer",
+        "musicDetailHeaderRenderer",
+        "musicEditablePlaylistDetailHeaderRenderer",
+    ]
+    .iter()
+    .filter_map(|k| find(&page, k))
+    .map(|v| label(&v["title"]))
+    .find(|s| !s.is_empty())
+    .unwrap_or("YouTube Music");
+    let mut songs = vec![];
+    let mut ids = HashSet::new();
+    if let Some(rows) =
+        find(&page["contents"], "musicPlaylistShelfRenderer").and_then(|v| v["contents"].as_array())
+    {
+        for row in rows.iter().take(100) {
+            if let Some(song) = parse_song(&row["musicResponsiveListItemRenderer"]) {
+                if ids.insert(song.id.clone()) {
+                    songs.push(song)
+                }
+            }
+        }
+    }
+    Ok((title.into(), songs))
+}
+pub fn match_title(a: &ureq::Agent, v: &mut String, title: &str, artist: &str) -> Option<Song> {
+    let normalize = |s: &str| {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+    };
+    let t = normalize(title);
+    let artist_key = normalize(artist);
+    let (songs, _) = load(a, &Feed::Search(format!("{title} {artist}")), v).ok()?;
+    songs.into_iter().find(|s| {
+        let x = normalize(&s.artist);
+        !t.is_empty()
+            && normalize(&s.name) == t
+            && (artist_key.is_empty()
+                || !x.is_empty() && (x.contains(&artist_key) || artist_key.contains(&x)))
+    })
+}

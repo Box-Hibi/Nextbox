@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod audio_cache;
 mod catalog;
 mod downloads;
 mod engine;
@@ -8,8 +9,10 @@ mod extractor_budget;
 mod extractor_service;
 mod gallery;
 mod glass;
+mod imports;
 mod library;
 mod media;
+mod opus;
 mod storage;
 mod stream;
 #[cfg(test)]
@@ -107,6 +110,7 @@ impl App {
             });
         let engine = Engine::new(ctx.clone(), db.volume());
         engine.eq.set(&db.eq);
+        audio_cache::ENABLED.store(db.disk_audio, std::sync::atomic::Ordering::Release);
         let mut app = Self {
             db,
             path,
@@ -288,6 +292,7 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.online.poll(ctx);
         self.download_poll(ctx);
+        self.imports_ui(ctx);
         let next = self.engine.status();
         if next.generation != self.now.generation {
             if let Some(i) = next.id {
@@ -301,6 +306,15 @@ impl App {
                 self.gallery
                     .transition(&self.queue, self.now.id, i, ctx.input(|x| x.time));
                 self.cache.plan(&self.db, &self.gallery.neighbors);
+            }
+        }
+        if next.duration > 0. {
+            if let Some(id) = next.id.filter(|id| self.db.remote.contains_key(id)) {
+                let d = next.duration.round() as u64;
+                if self.db.tracks[id].seconds != d {
+                    self.db.tracks[id].seconds = d;
+                    self.changed();
+                }
             }
         }
         self.now = next;
@@ -486,6 +500,7 @@ impl App {
         if self.gallery.open && self.now.id.is_some() {
             self.player(ctx)
         } else {
+            self.db.player.subtitles = false;
             self.gallery.hide();
             self.window(ctx);
         }

@@ -198,7 +198,24 @@ fn picture(ui: &Ui, r: Rect, img: Option<&TextureHandle>, radius: u8) {
             radius + 2,
             Color32::from_black_alpha(32),
         );
-        Image::new(img).corner_radius(radius).paint_at(ui, r);
+        let alpha = if ui.style().animation_time > 0. && ui.is_rect_visible(r) {
+            let key = ui.id().with(("appear", img.id()));
+            let at = ui.input(|i| i.time);
+            let since = ui
+                .ctx()
+                .data_mut(|d| *d.get_temp_mut_or_insert_with(key, || at));
+            let f = ((at - since) / 0.24).clamp(0., 1.);
+            if f < 1. {
+                ui.ctx().request_repaint_after(Duration::from_millis(24));
+            }
+            (120. + 135. * f) as u8
+        } else {
+            255
+        };
+        Image::new(img)
+            .tint(Color32::from_white_alpha(alpha))
+            .corner_radius(radius)
+            .paint_at(ui, r);
     } else {
         block(ui, r, radius, TILE);
         center(
@@ -413,7 +430,11 @@ fn dots(ui: &mut Ui, p: Pos2, radio: bool, saved: bool) -> Option<Action> {
         (ic::USERS, "Ver artista", Action::Artist),
     ];
     if radio {
-        items.push((ic::DOWNLOAD_SIMPLE, "Sin conexión", Action::Download));
+        items.push((
+            ic::DOWNLOAD_SIMPLE,
+            "Descargar / gestionar",
+            Action::Download,
+        ));
         items.push((ic::BROADCAST, "Radio de la canción", Action::Radio))
     }
     flyout(ui, p, 32., &items, saved)
@@ -438,7 +459,7 @@ fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<
             (Action::Playlist, "Guardar en playlist"),
             (Action::Artist, "Ver artista"),
             (Action::Radio, "Ir a la radio de la canción"),
-            (Action::Download, "Sin conexión"),
+            (Action::Download, "Descargar / gestionar"),
             (Action::Remove, "Quitar de la cola"),
         ] {
             if (matches!(item, Action::Radio | Action::Download) && !radio)
@@ -461,7 +482,7 @@ pub(super) struct Desktop {
     forward: Vec<Location>,
     sleep: Option<Instant>,
     all: bool,
-    playlists: bool,
+    pub(super) importer: crate::imports::Importer,
     minutes: u64,
     filter: String,
     custom: u64,
@@ -950,10 +971,10 @@ impl App {
                         &mut motion,
                     ),
                     (
-                        ic::SUBTITLES,
-                        "Letra en video",
-                        "Arrastra la letra o haz doble clic para ajustarla",
-                        &mut self.db.player.subtitles,
+                        ic::DOWNLOAD_SIMPLE,
+                        "Caché de audio",
+                        "Solo con permiso · 256 MiB",
+                        &mut self.db.disk_audio,
                     ),
                     (
                         ic::FEATHER,
@@ -980,6 +1001,8 @@ impl App {
                     changed |= toggle_row(ui, r, icon, name, tip, on, reduce);
                 }
                 self.db.player.still = !motion;
+                audio_cache::ENABLED
+                    .store(self.db.disk_audio, std::sync::atomic::Ordering::Release);
                 let remaining = self
                     .desk
                     .sleep
@@ -1295,11 +1318,11 @@ impl App {
                         ui,
                         right - 56.,
                         top + 17.,
-                        ic::MAGNIFYING_GLASS,
-                        "Filtrar playlists",
+                        ic::ARROW_LINE_DOWN,
+                        "Importar música",
                         DIM,
                     ) {
-                        self.desk.playlists = !self.desk.playlists;
+                        self.desk.importer.open = true;
                         self.desk.filter.clear();
                     }
                 }
@@ -1314,17 +1337,6 @@ impl App {
                     self.new_list = Some(String::new());
                 }
                 top += 46.;
-                if self.desk.playlists && !small {
-                    block(ui, rect(x, top, w, 34.), 6, TILE);
-                    field(
-                        ui,
-                        rect(x + 6., top + 5., w - 12., 25.),
-                        &mut self.desk.filter,
-                        "Buscar playlist",
-                        "playlist-filter",
-                    );
-                    top += 41.;
-                }
                 let q = self.desk.filter.trim().to_lowercase();
                 let mut order = self.db.ordered_lists();
                 if !small {
@@ -1525,7 +1537,7 @@ impl App {
             Action::Save => self.like(id),
             Action::Download => {
                 self.offline.notice = None;
-                self.offline.selected = Some(id)
+                self.request_download(id)
             }
             Action::Radio => {
                 if let Some(s) = self.db.remote.get(&id) {
@@ -1689,7 +1701,11 @@ impl App {
             center(
                 ui,
                 area.left_center() + vec2(18., 0.),
-                ic::SORT_ASCENDING,
+                if self.db.lists[i].descending {
+                    ic::SORT_DESCENDING
+                } else {
+                    ic::SORT_ASCENDING
+                },
                 17.,
                 GREEN,
             );
@@ -1697,6 +1713,7 @@ impl App {
                 text(ui, area.left() + 36., y, labels[order], 13., WHITE);
             }
             if let Some(k) = sort_menu(ui, &trigger, &labels, order) {
+                self.db.lists[i].descending = k != 0 && k == order && !self.db.lists[i].descending;
                 self.db.lists[i].order = k;
                 self.filter();
                 self.changed();
@@ -1742,7 +1759,9 @@ impl App {
             } else {
                 match self.page {
                     Page::Library => "Arrastra canciones a esta ventana.",
-                    Page::Downloads => "Usa los tres puntos de una canción y elige Sin conexión.",
+                    Page::Downloads => {
+                        "Usa los tres puntos de una canción y elige Descargar / gestionar."
+                    }
                     Page::Likes => "Pulsa el corazón de una canción para guardarla aquí.",
                     Page::List(_) => "Usa el icono de lista para añadir canciones.",
                     _ => "Reproduce una canción para verla aquí.",

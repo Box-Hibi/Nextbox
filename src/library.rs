@@ -32,6 +32,7 @@ pub struct Track {
 pub struct Playlist {
     pub art: [u64; 2],
     pub order: usize,
+    pub descending: bool,
     pub pinned: bool,
     pub name: String,
     pub ids: Vec<Id>,
@@ -55,6 +56,7 @@ pub struct Library {
     pub follows: Vec<(String, String)>,
     pub player: crate::gallery::Preferences,
     pub extras: std::collections::HashMap<Id, crate::media::Extras>,
+    pub disk_audio: bool,
     pub reduce_motion: bool,
     pub compact: bool,
     pub seen: Vec<String>,
@@ -82,6 +84,7 @@ impl Default for Library {
             follows: vec![],
             player: Default::default(),
             extras: Default::default(),
+            disk_audio: false,
             reduce_motion: false,
             compact: false,
             seen: vec![],
@@ -219,6 +222,9 @@ impl Library {
             4 => v.sort_by_cached_key(|&k| self.tracks[k].album.to_lowercase()),
             5 => v.sort_by_key(|&k| self.tracks[k].seconds),
             _ => {}
+        }
+        if l.order != 0 && l.descending {
+            v.reverse()
         }
         v
     }

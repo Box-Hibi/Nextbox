@@ -212,7 +212,9 @@ impl Player {
         self.status.loading = false;
         let outcome = result.map_err(str::to_owned).and_then(|audio| {
             self.failed = Some(audio.failed.clone());
+            let start = std::time::Instant::now();
             self.play(audio)?;
+            crate::audio_cache::log("salida", start, "ok");
             if let Some(pos) = self.resume.take() {
                 self.command(Command::Seek(pos));
             }
@@ -333,7 +335,10 @@ impl Player {
             advance(self.index, self.queue.len(), self.repeat, true).and_then(|n| self.queue.get(n))
         {
             self.warmed = Some(*id);
-            if crate::downloads::existing(key).is_some() || crate::stream::recent(key) {
+            if crate::audio_cache::existing(key).is_some()
+                || crate::downloads::existing(key).is_some()
+                || crate::stream::recent(key)
+            {
                 return;
             }
             self.warm = Some(crate::stream::Warm::new(key.clone(), *eco));
@@ -445,7 +450,11 @@ impl Player {
         loop {
             let mut changed = true;
             if self.status.playing || self.pending.is_some() {
-                match rx.recv_timeout(Duration::from_millis(40)) {
+                match rx.recv_timeout(Duration::from_millis(if self.pending.is_some() {
+                    15
+                } else {
+                    24
+                })) {
                     Ok(c) => self.command(c),
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(_) => {

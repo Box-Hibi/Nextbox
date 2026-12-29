@@ -197,7 +197,7 @@ impl App {
         .or(action)
     }
     fn feature(&mut self, ui: &mut Ui, r: Rect) -> Choice {
-        let count = self.online.songs.len().min(3);
+        let count = self.online.songs.len().min(8);
         self.desk.featured %= count;
         let now = ui.input(|i| i.time);
         if self.desk.slide_at <= 0.
@@ -205,19 +205,19 @@ impl App {
             || self.scene.settings
             || self.desk.queue_open
         {
-            self.desk.slide_at = now + 7.;
+            self.desk.slide_at = now + 3.8;
         }
         if count > 1 && !self.db.reduce_motion {
             if now >= self.desk.slide_at {
                 self.desk.slide_start = now;
                 self.desk.featured = (self.desk.featured + 1) % count;
-                self.desk.slide_at = now + 7.;
+                self.desk.slide_at = now + 3.8;
                 if self.now.id.is_none() {
                     self.scene.focus = self.desk.featured;
                 }
             }
             ui.ctx().request_repaint_after(Duration::from_secs_f64(
-                (self.desk.slide_at - now).clamp(0.01, 7.),
+                (self.desk.slide_at - now).clamp(0.01, 3.8),
             ));
         }
         let i = self.desk.featured;
@@ -293,7 +293,7 @@ impl App {
                 if btn(ui, x, r.center().y, icon, label, WHITE) {
                     self.desk.slide_start = now;
                     self.desk.featured = (i + step) % count;
-                    self.desk.slide_at = now + 7.;
+                    self.desk.slide_at = now + 3.8;
                     ui.ctx().request_repaint();
                 }
             }
@@ -319,7 +319,7 @@ impl App {
                 );
                 if resp.on_hover_text(&self.online.songs[k].name).clicked() {
                     self.desk.slide_start = now;
-                    self.desk.slide_at = now + 7.;
+                    self.desk.slide_at = now + 3.8;
                     self.desk.featured = k;
                     ui.ctx().request_repaint();
                 }
@@ -347,7 +347,38 @@ impl App {
             self.online.feed.title()
         };
         block(ui, r, 12, PANEL);
-        title(ui, x, y, &header, 24., WHITE, w - 188.);
+        title(
+            ui,
+            x,
+            y,
+            &header,
+            24.,
+            WHITE,
+            if home { w - 294. } else { w - 188. },
+        );
+        if home
+            && button(
+                ui,
+                rect(x + w - 288., y - 16., 90., 33.),
+                ic::BROADCAST,
+                "Radio",
+                false,
+            )
+        {
+            let seed = self
+                .now
+                .id
+                .and_then(|k| self.db.remote.get(&k))
+                .or_else(|| self.db.history.iter().find_map(|k| self.db.remote.get(k)))
+                .or_else(|| self.online.songs.get(self.desk.featured))
+                .or_else(|| self.online.songs.first());
+            if let Some(s) = seed {
+                self.feed(Feed::Radio(s.id.clone(), s.name.clone()))
+            } else {
+                self.note("Elige una canción para iniciar la radio")
+            }
+            return;
+        }
         if let Feed::Search(q) = &self.online.feed {
             if chip(
                 ui,
@@ -382,6 +413,20 @@ impl App {
             self.online.request(self.online.feed.clone());
         }
         if count == 0 {
+            if self.online.loading {
+                let n = (w / 152.).floor().max(2.) as usize;
+                let side = w / n as f32 - 14.;
+                for i in 0..n * 3 {
+                    let left = x + (i % n) as f32 * (side + 14.);
+                    let top = y + 44. + (i / n) as f32 * (side + 44.);
+                    if top + side > r.bottom() - 28. {
+                        break;
+                    }
+                    block(ui, rect(left, top, side, side), 12, SIDE);
+                    block(ui, rect(left, top + side + 9., side * 0.62, 9.), 5, TILE);
+                }
+                return;
+            }
             let msg = if self.online.loading {
                 "Cargando canciones…"
             } else if self.online.failed && matches!(self.online.feed, Feed::Artist(_, _)) {
@@ -703,20 +748,8 @@ impl App {
                             .corner_radius((art.width() * 0.5).ceil() as u8)
                             .paint_at(ui, art)
                     } else {
-                        let color = [
-                            Color32::from_rgb(61, 55, 100),
-                            Color32::from_rgb(30, 89, 92),
-                            Color32::from_rgb(105, 48, 76),
-                        ][i % 3];
                         ui.painter()
-                            .circle_filled(art.center(), art.width() / 2., color);
-                        center(
-                            ui,
-                            art.center(),
-                            &name.chars().take(1).collect::<String>(),
-                            d * 0.35,
-                            WHITE,
-                        );
+                            .circle_filled(art.center(), art.width() / 2., SIDE);
                     }
                     ui.painter().circle_stroke(
                         art.center(),

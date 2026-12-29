@@ -14,7 +14,9 @@ use std::{
 };
 pub(crate) const UNAVAILABLE: &str = "Audio no disponible. Prueba otra canción.";
 pub(crate) const OFFLINE: &str = "Se agotaron los reintentos de conexión. Revisa tu red.";
-const DENIED: &str = "El proveedor rechazó el acceso a esta pista.";
+const LOGIN: &str = "Esta fuente requiere autorización (401).";
+const RATE: &str = "Demasiadas solicitudes (429). Espera antes de reintentar.";
+const DENIED: &str = "Acceso denegado al audio (403).";
 pub(crate) const FORMAT: &str = "No se encontró audio compatible para esta versión.";
 pub(crate) const MISSING: &str = "Falta el motor de Nextbox. Extrae la carpeta completa del ZIP.";
 type Result<T> = std::result::Result<T, &'static str>;
@@ -132,13 +134,17 @@ pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<String>> {
         .parent()
         .ok_or(MISSING)?
         .join("motor");
-    let url = crate::extractor_service::request(&base, id, mode, stop)?;
+    let t = Instant::now();
+    let result = crate::extractor_service::request(&base, id, mode, stop);
+    crate::audio_cache::log(mode, t, result.as_ref().err().copied().unwrap_or("ok"));
+    let url = result?;
     Ok(vec![url])
 }
 
 const BLOCK: u64 = 256 * 1024;
 const FIRST: u64 = 32 * 1024;
 struct Network {
+    writer: Option<crate::audio_cache::Writer>,
     agent: ureq::Agent,
     url: String,
     pos: u64,
@@ -159,7 +165,12 @@ impl Network {
     fn fill(&mut self) -> io::Result<()> {
         for attempt in 0..=2 {
             match self.fetch() {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    if let Some(w) = &mut self.writer {
+                        w.push(self.base, &self.data, self.len)
+                    }
+                    return Ok(());
+                }
                 Err(e)
                     if self.aborted.load(Ordering::Relaxed)
                         || attempt == 2
@@ -201,7 +212,13 @@ impl Network {
             .set("Accept-Encoding", "identity")
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(401 | 403, _) => {
+                ureq::Error::Status(401, _) => {
+                    io::Error::new(io::ErrorKind::PermissionDenied, LOGIN)
+                }
+                ureq::Error::Status(429, _) => {
+                    io::Error::new(io::ErrorKind::PermissionDenied, RATE)
+                }
+                ureq::Error::Status(403, _) => {
                     io::Error::new(io::ErrorKind::PermissionDenied, DENIED)
                 }
                 ureq::Error::Status(400..=499, _) => error(),
@@ -279,6 +296,14 @@ impl Read for Network {
         Ok(n)
     }
 }
+impl symphonia::core::io::MediaSource for Network {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.len)
+    }
+}
 impl Seek for Network {
     fn seek(&mut self, offset: SeekFrom) -> io::Result<u64> {
         let at = match offset {
@@ -292,6 +317,27 @@ impl Seek for Network {
     }
 }
 fn prepare(id: &str, eco: bool, stop: Cancel, links: Option<Vec<String>>) -> Result<Playback> {
+    let started = Instant::now();
+    if let Some(p) = crate::audio_cache::existing(id) {
+        if let Ok(mut f) = std::fs::File::open(&p) {
+            let mut magic = [0; 4];
+            let _ = f.read_exact(&mut magic);
+            let _ = f.rewind();
+            let result = if magic == [26, 69, 223, 163] {
+                crate::opus::Webm::open(f)
+                    .and_then(|x| Playback::decode(x, Arc::default(), Arc::default()).ok())
+            } else {
+                Decoder::try_from(f)
+                    .ok()
+                    .and_then(|x| Playback::decode(x, Arc::default(), Arc::default()).ok())
+            };
+            if let Some(x) = result {
+                crate::audio_cache::log("cache", started, "ok");
+                return Ok(x);
+            }
+            let _ = std::fs::remove_file(p);
+        }
+    }
     let agent = catalog::agent().map_err(|_| OFFLINE)?;
     let mode = if eco { "eco" } else { "normal" };
     if stop.load(Ordering::Relaxed) {
@@ -301,28 +347,38 @@ fn prepare(id: &str, eco: bool, stop: Cancel, links: Option<Vec<String>>) -> Res
     let cached = links.is_some();
     let play = |v: Vec<String>| {
         let hint = v.first().cloned();
-        let stream = connect(v, stop.clone(), agent.clone())?;
+        let result = connect(v, stop.clone(), agent.clone(), id);
+        crate::audio_cache::log(
+            "inicio",
+            started,
+            result.as_ref().err().copied().unwrap_or("ok"),
+        );
+        let stream = result?;
         if let (Some(url), Ok(mut hints)) = (hint, HINTS.lock()) {
             hints.remember(id, &url);
         }
         Ok(stream)
     };
+    let old = links.as_ref().and_then(|v| v.first().cloned());
     let first = links
         .map(Ok)
         .unwrap_or_else(|| resolve(id, mode, &stop))
         .and_then(play);
     match first {
-        Err(e) if (cached || matches!(e, OFFLINE | DENIED)) && !stop.load(Ordering::Relaxed) => {
+        Err(e) if cached && !matches!(e, LOGIN | RATE) && !stop.load(Ordering::Relaxed) => {
             if let Ok(mut hints) = HINTS.lock() {
                 hints.0.retain(|v| v.0 != id);
             }
             let fresh = resolve(id, mode, &stop)?;
+            if fresh.first() == old.as_ref() {
+                return Err(e);
+            }
             play(fresh)
         }
         other => other,
     }
 }
-fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent) -> Result<Playback> {
+fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent, id: &str) -> Result<Playback> {
     let mut reason = UNAVAILABLE;
     for url in urls {
         if stop.load(Ordering::Relaxed) {
@@ -331,6 +387,7 @@ fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent) -> Result<Playba
         let failed = Arc::new(AtomicBool::new(false));
         let aborted = Arc::new(AtomicBool::new(false));
         let mut network = Network {
+            writer: crate::audio_cache::Writer::start(id),
             agent: agent.clone(),
             url,
             pos: 0,
@@ -341,23 +398,48 @@ fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent) -> Result<Playba
             aborted: aborted.clone(),
             failed: failed.clone(),
         };
+        let first_at = Instant::now();
         if let Err(e) = network.fill() {
             reason = match e.kind() {
-                io::ErrorKind::PermissionDenied => DENIED,
+                io::ErrorKind::PermissionDenied => match e.to_string().as_str() {
+                    LOGIN => LOGIN,
+                    RATE => RATE,
+                    _ => DENIED,
+                },
                 io::ErrorKind::InvalidData => FORMAT,
                 _ => OFFLINE,
             };
             continue;
         }
+        crate::audio_cache::log(
+            "primer_bloque",
+            first_at,
+            if network.data.starts_with(&[26, 69, 223, 163]) {
+                "webm"
+            } else if network.data.get(4..8) == Some(b"ftyp") {
+                "mp4"
+            } else {
+                "otro"
+            },
+        );
         reason = FORMAT;
         let len = network.len;
         if stop.load(Ordering::Relaxed) {
             return Err(OFFLINE);
         }
+        if network.data.starts_with(&[26, 69, 223, 163]) {
+            let dec = crate::opus::Webm::open(network).ok_or(FORMAT)?;
+            return Playback::decode(dec, aborted, failed);
+        }
+        let hint = if network.data.get(4..8) == Some(b"ftyp") {
+            "m4a"
+        } else {
+            "mp3"
+        };
         if let Ok(dec) = Decoder::builder()
             .with_data(network)
             .with_byte_len(len)
-            .with_hint("m4a")
+            .with_hint(hint)
             .with_seekable(true)
             .build()
         {
@@ -390,7 +472,7 @@ impl Playback {
     ) -> Result<Self> {
         let (rate, channels, duration) = (dec.sample_rate(), dec.channels(), dec.total_duration());
         let size = (rate as usize / 10).max(1) * channels as usize;
-        let initial: Vec<_> = dec.by_ref().take(size).collect();
+        let initial: Vec<_> = dec.by_ref().take(size / 2).collect();
         if initial.is_empty() {
             return Err(UNAVAILABLE);
         }
@@ -489,6 +571,7 @@ pub fn save_authorized(
     let url = resolve(id, "offline", &stop)?.pop().ok_or(UNAVAILABLE)?;
     let agent = catalog::agent().map_err(|_| OFFLINE)?;
     let network = Network {
+        writer: None,
         agent,
         url,
         pos: 0,
@@ -569,6 +652,7 @@ mod tests {
             .unwrap();
         let progress = std::sync::atomic::AtomicUsize::new(0);
         let network = Network {
+            writer: None,
             agent,
             url,
             pos: 0,
@@ -589,6 +673,32 @@ mod tests {
         server.join().unwrap();
     }
     fn local_server() -> (String, ureq::Agent, thread::JoinHandle<()>) {
+        serve(include_bytes!("../fixtures/silence.mp4"), 206)
+    }
+    #[test]
+    fn startup_formats_and_denials() {
+        for (name, data) in [
+            ("opus", &include_bytes!("../fixtures/silence.webm")[..]),
+            ("mp3", &include_bytes!("../fixtures/silence.mp3")[..]),
+            ("aac", &include_bytes!("../fixtures/silence.mp4")[..]),
+        ] {
+            let (url, agent, server) = serve(data, 206);
+            let t = Instant::now();
+            let mut stream = connect(vec![url], Arc::default(), agent, "test").unwrap();
+            assert!(stream.next().is_some());
+            println!("{name} first PCM {:?}", t.elapsed());
+            server.join().unwrap();
+        }
+        for (code, error) in [(401, LOGIN), (403, DENIED), (429, RATE)] {
+            let (url, agent, server) = serve(&[], code);
+            assert_eq!(
+                connect(vec![url], Arc::default(), agent, "test").err(),
+                Some(error)
+            );
+            server.join().unwrap();
+        }
+    }
+    fn serve(body: &'static [u8], status: u16) -> (String, ureq::Agent, thread::JoinHandle<()>) {
         use std::io::{BufRead, BufReader, Write};
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/silence.m4a", socket.local_addr().unwrap());
@@ -605,7 +715,14 @@ mod tests {
             assert!(lines
                 .iter()
                 .any(|s| s.to_ascii_lowercase().starts_with("range: bytes=0-")));
-            let body = include_bytes!("../fixtures/silence.mp4");
+            if status != 206 {
+                write!(
+                    client,
+                    "HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                return;
+            }
             write!(client,"HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Range: bytes 0-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()-1,body.len(),body.len()).unwrap();
             client.write_all(body).unwrap();
         });
@@ -618,7 +735,7 @@ mod tests {
     #[test]
     fn range_server_to_native_playback() {
         let (url, agent, server) = local_server();
-        let source = connect(vec![url], Arc::new(AtomicBool::new(false)), agent).unwrap();
+        let source = connect(vec![url], Arc::new(AtomicBool::new(false)), agent, "test").unwrap();
         assert!(source.total_duration().unwrap().as_secs_f32() > 0.8);
         let (sink, mut audio) = rodio::Sink::new();
         sink.append(source);
@@ -645,6 +762,7 @@ mod tests {
             }
         });
         let mut f = Network {
+            writer: None,
             agent: ureq::AgentBuilder::new()
                 .try_proxy_from_env(false)
                 .timeout(Duration::from_secs(3))
@@ -672,6 +790,7 @@ mod tests {
         let len = bytes.len() as u64;
         let flag = || Arc::new(AtomicBool::new(false));
         let data = Network {
+            writer: None,
             agent: catalog::agent().unwrap(),
             url: String::new(),
             pos: 0,

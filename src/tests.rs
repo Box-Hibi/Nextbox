@@ -423,6 +423,8 @@ fn lyrics_and_video_hit_targets_are_independent() {
         let mut app = sample(&ctx, &dir, 4);
         app.queue = vec![0, 1, 2, 3];
         app.db.mode = gallery::Mode::Video;
+        assert!(!app.db.player.subtitles);
+        app.db.player.subtitles = true;
         app.db.player.minimal = true;
         app.now = Status {
             id: Some(1),
@@ -774,4 +776,9 @@ fn mini_buttons_switch_size_and_exit() {
     activate(pos2(394., 42.), 84.);
     activate(pos2(428., 176.), 218.);
     assert!(app.desk.mini_lyrics && !app.desk.mini);
+}
+#[test]
+fn video_does_not_restore_caption_overlay() {
+    let p: gallery::Preferences = serde_json::from_str(r#"{"subtitles":true}"#).unwrap();
+    assert!(!p.subtitles);
 }

@@ -19,7 +19,7 @@ try {
     Install-EngineArchive 'https://nodejs.org/dist/v24.22.1/node-v24.22.1-win-x64.zip' 'd2046d28c2c3dcd211ac5145c0bf30e2047ef9dfb306693c8c6e2eccd8b95fa5' $work
     Copy-Item "$work/node-v24.22.1-win-x64/node.exe" $Destination
     Copy-Item "$work/node-v24.22.1-win-x64/LICENSE" "$Destination/LICENSE-node.txt"
-    Copy-Item bridge/extractor_worker.py,bridge/NOTICE.txt,bridge/COPYING.txt $Destination
+    Copy-Item bridge/extractor_worker.py,bridge/NOTICE.txt,bridge/ruopus-LICENSE.txt,bridge/COPYING.txt $Destination
     & "$Destination/node.exe" --version
     if ($LASTEXITCODE) {throw 'Node no disponible'}
     $reply = '{"op":"ping"}' | & "$runtime/python.exe" -B -u "$Destination/extractor_worker.py"

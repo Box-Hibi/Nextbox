@@ -135,8 +135,8 @@ fn scan(root: &Path, clear: bool) -> (usize, u64, usize) {
 pub struct Storage {
     pub open: bool,
     confirm: bool,
-    stats: Option<(usize, u64, usize)>,
-    rx: Option<Receiver<(usize, u64, usize)>>,
+    stats: Option<(usize, u64, usize, u64, u64)>,
+    rx: Option<Receiver<(usize, u64, usize, u64, u64)>>,
 }
 impl Storage {
     pub fn start(&mut self, ctx: &Context, clear: bool) {
@@ -153,7 +153,21 @@ impl Storage {
             let stats = library::location()
                 .and_then(|p| p.parent().map(|d| scan(d, clear)))
                 .unwrap_or((0, 0, 1));
-            let _ = tx.send(stats);
+            let downloads = library::location()
+                .and_then(|p| fs::read_dir(p.with_file_name("downloads")).ok())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.metadata().ok())
+                .map(|m| m.len())
+                .sum::<u64>();
+            let _ = tx.send((
+                stats.0,
+                stats.1,
+                stats.2,
+                audio_cache::usage(false),
+                downloads,
+            ));
             ctx.request_repaint();
         });
     }
@@ -162,19 +176,108 @@ impl Storage {
             self.stats = Some(message);
             self.rx = None;
         }
-        let result=Modal::new("storage".into()).frame(Frame::window(&ctx.style()).inner_margin(24).corner_radius(18)).show(ctx,|ui|{
-            ui.set_width(364.);ui.spacing_mut().item_spacing.y=14.;
-            ui.heading("Almacenamiento");
-            if let Some((files,bytes,failed))=self.stats{
-                ui.label(format!("{} imágenes   ·   {:.1} MB",files,bytes as f64/1e6));
-                ui.label("Las portadas y fotos permanecen en este equipo hasta que las borres. Las descargas se conservan por separado.");
-                if failed>0{ui.label("No se pudo acceder a algunos archivos.");}
-                if files>0 && ui.button(if self.confirm{"Confirmar borrado de imágenes"}else{"Liberar espacio"}).clicked(){
-                    if self.confirm{self.start(ctx,true)}else{self.confirm=true;}
+        let result = Modal::new("storage".into())
+            .frame(
+                Frame::window(&ctx.style())
+                    .inner_margin(24)
+                    .corner_radius(18),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(364.);
+                ui.spacing_mut().item_spacing.y = 14.;
+                ui.heading("Almacenamiento");
+                if let Some((files, bytes, failed, audio, downloads)) = self.stats {
+                    let total = bytes + audio + downloads;
+                    ui.label(
+                        RichText::new(format!("{:.1} MiB", total as f64 / 1048576.))
+                            .strong()
+                            .size(27.),
+                    );
+                    let bar = ui.allocate_exact_size(vec2(364., 12.), Sense::hover()).0;
+                    ui.painter().rect_filled(bar, 6, Color32::from_gray(49));
+                    let mut left = bar.left();
+                    for (name, value, color) in [
+                        (
+                            format!("Fotos y portadas  ·  {files}"),
+                            bytes,
+                            Color32::from_rgb(102, 226, 210),
+                        ),
+                        (
+                            "Caché de audio".into(),
+                            audio,
+                            Color32::from_rgb(169, 151, 255),
+                        ),
+                        (
+                            "Descargas".into(),
+                            downloads,
+                            Color32::from_rgb(253, 177, 99),
+                        ),
+                    ] {
+                        let w = bar.width() * value as f32 / total.max(1) as f32;
+                        if w > 0. {
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(pos2(left, bar.top()), vec2(w, bar.height())),
+                                3,
+                                color,
+                            );
+                            left += w;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.colored_label(color, "●");
+                            ui.label(name);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(format!("{:.1} MiB", value as f64 / 1048576.));
+                            });
+                        });
+                    }
+                    if audio > 0 && ui.button("Vaciar caché de audio").clicked() {
+                        audio_cache::usage(true);
+                        self.start(ctx, false);
+                    }
+                    if ui.button("Copiar diagnóstico de audio").clicked() {
+                        let report = library::location()
+                            .map(|p| p.with_file_name("audio.log"))
+                            .filter(|p| {
+                                !p.is_symlink() && p.metadata().is_ok_and(|m| m.len() < 70000)
+                            })
+                            .and_then(|p| fs::read_to_string(p).ok())
+                            .unwrap_or_default();
+                        let lines = report
+                            .lines()
+                            .rev()
+                            .take(20)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        ctx.copy_text(format!("Nextbox {}\n{}", env!("CARGO_PKG_VERSION"), lines));
+                    }
+                    if failed > 0 {
+                        ui.label("No se pudo acceder a algunos archivos.");
+                    }
+                    if files > 0
+                        && ui
+                            .button(if self.confirm {
+                                "Confirmar borrado de imágenes"
+                            } else {
+                                "Borrar solo imágenes"
+                            })
+                            .clicked()
+                    {
+                        if self.confirm {
+                            self.start(ctx, true)
+                        } else {
+                            self.confirm = true;
+                        }
+                    }
+                } else {
+                    ui.spinner();
                 }
-            }else{ui.spinner();}
-            if ui.button("Volver").clicked(){self.open=false}
-        });
+                if ui.button("Volver").clicked() {
+                    self.open = false
+                }
+            });
         if result.should_close() {
             self.open = false;
         }

@@ -16,7 +16,11 @@ impl App {
             .get(&id)
             .map_or(glass::DEFAULT, |a| a.palette);
         let area = panel(ui, r);
-        glass::field(&area, r, palette, 1.1, true);
+        if mini {
+            glass::field(&area, r, palette, 1.1, true);
+        } else {
+            block(&area, r, 10, SIDE);
+        }
         block(&area, r, 0, Color32::from_black_alpha(122));
         let Some(words) = self
             .cache
@@ -86,7 +90,7 @@ impl App {
         }
         if self.now.playing && words.timed {
             ui.ctx()
-                .request_repaint_after(Duration::from_millis(if phase < 1. { 32 } else { 150 }));
+                .request_repaint_after(Duration::from_millis(if phase < 1. { 20 } else { 75 }));
         }
     }
     pub(crate) fn miniature(&mut self, ctx: &Context) {

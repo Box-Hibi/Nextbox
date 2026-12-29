@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "nextbox"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "directories",
  "egui",
@@ -1256,9 +1256,11 @@ dependencies = [
  "lofty",
  "native-tls",
  "rodio",
+ "ruopus",
  "serde",
  "serde_json",
  "softbuffer",
+ "symphonia",
  "ureq",
  "url",
  "walkdir",
@@ -1971,6 +1973,12 @@ dependencies = [
  "num-rational",
  "symphonia",
 ]
+
+[[package]]
+name = "ruopus"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8afabea38fd637ea167c84d1e9a05e85774418a93010e39046c1ff7eec0040bd"
 
 [[package]]
 name = "rustc_version"

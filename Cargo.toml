@@ -1,6 +1,6 @@
 [package]
 name = "nextbox"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 publish = false
 description = "Nextbox para Windows"
@@ -12,6 +12,8 @@ winit = {version="0.30",default-features=false,features=["x11","rwh_06"]}
 softbuffer = {version="0.4.6",default-features=false,features=["x11","x11-dlopen"]}
 egui-phosphor = {version="0.9", features=["fill"]}
 rodio = { version = "0.21.1", default-features = false, features = ["playback","symphonia-all"] }
+ruopus={version="0.2",default-features=false,features=["std"]}
+symphonia={version="0.5.5",default-features=false,features=["mkv"]}
 lofty = "0.22.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 serde = { version = "1", features = ["derive"] }
