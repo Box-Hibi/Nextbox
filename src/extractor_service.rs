@@ -101,11 +101,42 @@ impl Drop for Priority {
 pub fn foreground() -> bool {
     FOREGROUND.load(Ordering::SeqCst) > 0
 }
+fn service() -> &'static Mutex<Option<Worker>> {
+    SERVICE.get_or_init(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(45));
+            let Some(s) = SERVICE.get() else { return };
+            if let Ok(mut guard) = s.try_lock() {
+                if guard
+                    .as_ref()
+                    .is_some_and(|w| w.last.elapsed() >= Duration::from_secs(90))
+                {
+                    *guard = None;
+                }
+            }
+        });
+        Mutex::new(None)
+    })
+}
+pub fn prime() {
+    std::thread::spawn(|| {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let Some(dir) = exe.parent() else { return };
+        if let Ok(mut state) = service().try_lock() {
+            if state.is_none() && !foreground() {
+                *state = Worker::start(&dir.join("motor")).ok();
+            }
+        }
+    });
+}
 pub fn request(
     dir: &Path,
     id: &str,
     mode: &str,
     cancel: &AtomicBool,
+    promoted: Option<&AtomicBool>,
 ) -> Result<String, &'static str> {
     use crate::stream::{permitted, FORMAT, MISSING, OFFLINE, UNAVAILABLE};
     if !crate::catalog::valid_id(id) {
@@ -125,7 +156,7 @@ pub fn request(
         VIDEO_WAITING.fetch_add(1, Ordering::Relaxed);
     }
     let budget = Duration::from_secs(if mode == "video" { 12 } else { 45 });
-    let priority = match mode {
+    let mut priority = match mode {
         "warm" | "offline" => 2,
         "video" => 1,
         _ => 0,
@@ -133,28 +164,24 @@ pub fn request(
     if priority == 0 {
         FOREGROUND.fetch_add(1, Ordering::SeqCst);
     }
-    let _request = Priority(priority);
+    let mut _request = Priority(priority);
     let kind = match mode {
         "video" | "offline" => mode,
         _ => "audio",
     };
-    let state = SERVICE.get_or_init(|| {
-        std::thread::spawn(|| loop {
-            std::thread::sleep(Duration::from_secs(45));
-            let Some(s) = SERVICE.get() else { return };
-            if let Ok(mut guard) = s.try_lock() {
-                if guard
-                    .as_ref()
-                    .is_some_and(|w| w.last.elapsed() >= Duration::from_secs(90))
-                {
-                    *guard = None;
-                }
-            }
-        });
-        Mutex::new(None)
-    });
+    let state = service();
     let start = Instant::now();
+    let mut promote = |priority: &mut u8| {
+        if *priority == 2 && promoted.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            FOREGROUND.fetch_add(1, Ordering::SeqCst);
+            _request.0 = 0;
+            *priority = 0;
+            return true;
+        }
+        false
+    };
     let mut guard = loop {
+        promote(&mut priority);
         if cancel.load(Ordering::Relaxed) || start.elapsed() > budget {
             return Err(OFFLINE);
         }
@@ -189,9 +216,13 @@ pub fn request(
         return Err(OFFLINE);
     }
     loop {
+        if promote(&mut priority) {
+            #[cfg(windows)]
+            guard.as_ref().unwrap().budget.set_priority(priority);
+        }
         if cancel.load(Ordering::Relaxed)
             || (priority > 0 && foreground())
-            || (mode == "warm" && VIDEO_WAITING.load(Ordering::Relaxed) > 0)
+            || (priority == 2 && mode == "warm" && VIDEO_WAITING.load(Ordering::Relaxed) > 0)
             || start.elapsed() > budget
         {
             *guard = None;
@@ -201,7 +232,7 @@ pub fn request(
             .as_ref()
             .unwrap()
             .output
-            .recv_timeout(Duration::from_millis(65))
+            .recv_timeout(Duration::from_millis(32))
         {
             Ok(Ok(v)) => {
                 if v["ok"] != true || v["data"]["id"] != id {

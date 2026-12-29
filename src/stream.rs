@@ -26,6 +26,7 @@ pub struct Warm {
     key: String,
     eco: bool,
     since: Instant,
+    promote: Cancel,
     stop: Cancel,
     rx: Receiver<Result<Vec<String>>>,
 }
@@ -35,6 +36,18 @@ impl Drop for Warm {
     }
 }
 impl Warm {
+    fn finish(&self, stop: &Cancel) -> Option<Vec<String>> {
+        self.promote.store(true, Ordering::Release);
+        let t = Instant::now();
+        while !stop.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(9) {
+            match self.rx.recv_timeout(Duration::from_millis(30)) {
+                Ok(r) => return r.ok(),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                _ => {}
+            }
+        }
+        None
+    }
     pub fn matches(&self, id: &str, eco: bool) -> bool {
         self.key == id && self.eco == eco && self.since.elapsed() < Duration::from_secs(240)
     }
@@ -43,13 +56,16 @@ impl Warm {
         let cancel = stop.clone();
         let (tx, rx) = mpsc::channel();
         let id = key.clone();
+        let promote = Cancel::default();
+        let urgent = promote.clone();
         thread::spawn(move || {
-            let _ = tx.send(resolve(&id, "warm", &cancel));
+            let _ = tx.send(resolve_inner(&id, "warm", &cancel, Some(&urgent)));
         });
         Self {
             key,
             eco,
             since: Instant::now(),
+            promote,
             rx,
             stop,
         }
@@ -116,6 +132,14 @@ pub fn recent(id: &str) -> bool {
     HINTS.lock().is_ok_and(|h| h.lookup(id).is_some())
 }
 pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<String>> {
+    resolve_inner(id, mode, stop, None)
+}
+fn resolve_inner(
+    id: &str,
+    mode: &str,
+    stop: &Cancel,
+    promoted: Option<&AtomicBool>,
+) -> Result<Vec<String>> {
     if !catalog::valid_id(id) {
         return Err(UNAVAILABLE);
     }
@@ -125,7 +149,7 @@ pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<String>> {
         .ok_or(MISSING)?
         .join("motor");
     let t = Instant::now();
-    let result = crate::extractor_service::request(&base, id, mode, stop);
+    let result = crate::extractor_service::request(&base, id, mode, stop, promoted);
     crate::audio_cache::log(mode, t, result.as_ref().err().copied().unwrap_or("ok"));
     let url = result?;
     Ok(vec![url])
@@ -340,13 +364,10 @@ fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>) -> Result<Play
         .as_ref()
         .and_then(|w| w.rx.try_recv().ok()?.ok())
         .or_else(|| HINTS.lock().ok()?.lookup(id))
-        .or_else(|| {
-            warm.as_ref()?
-                .rx
-                .recv_timeout(Duration::from_millis(180))
-                .ok()?
-                .ok()
-        });
+        .or_else(|| warm.as_ref()?.finish(&stop));
+    if stop.load(Ordering::Relaxed) {
+        return Err(OFFLINE);
+    }
     drop(warm);
     let cached = links.is_some();
     let play = |v: Vec<String>| {
@@ -962,4 +983,30 @@ fn unseekable_station_decodes_silent_fixture() {
         .build()
         .unwrap();
     assert!(dec.next().is_some());
+}
+
+#[test]
+fn reuse_matching_warm_without_restarting() {
+    let (tx, rx) = mpsc::channel();
+    let w = Warm {
+        since: Instant::now(),
+        rx,
+        key: "abcdefghijkl".into(),
+        eco: false,
+        promote: Default::default(),
+        stop: Default::default(),
+    };
+    let flag = w.promote.clone();
+    let worker = thread::spawn(move || {
+        let t = Instant::now();
+        while !flag.load(Ordering::Acquire) && t.elapsed().as_secs() < 2 {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(flag.load(Ordering::Acquire));
+        thread::sleep(Duration::from_millis(210));
+        tx.send(Ok(vec!["fixture".into()])).unwrap();
+    });
+    assert!(!w.matches("different", false));
+    assert_eq!(w.finish(&Cancel::default()).unwrap()[0], "fixture");
+    worker.join().unwrap();
 }

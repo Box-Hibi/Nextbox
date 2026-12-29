@@ -106,7 +106,7 @@ impl App {
                 if self.updates.available()
                     && ui.button("Nueva versión disponible · Actualizar").clicked()
                 {
-                    self.updates.open = true;
+                    self.desk.section = 5;
                     self.scene.settings = true;
                     close = true;
                 }

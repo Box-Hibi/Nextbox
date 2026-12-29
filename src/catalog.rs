@@ -377,11 +377,18 @@ fn paired(item: &Value, id: &str) -> Option<String> {
             {
                 return Some(id.into());
             }
-            let alt = &v["counterpart"][0]["counterpartRenderer"]["playlistPanelVideoRenderer"];
-            return alt["videoId"]
-                .as_str()
-                .filter(|key| valid_id(key))
-                .map(str::to_owned);
+            return v["counterpart"].as_array()?.iter().find_map(|alt| {
+                let row = &alt["counterpartRenderer"]["playlistPanelVideoRenderer"];
+                if find(row, "musicVideoType").and_then(Value::as_str)
+                    == Some("MUSIC_VIDEO_TYPE_ATV")
+                {
+                    return None;
+                }
+                row["videoId"]
+                    .as_str()
+                    .filter(|k| valid_id(k) && *k != id)
+                    .map(str::to_owned)
+            });
         }
     }
     match item {
@@ -391,6 +398,25 @@ fn paired(item: &Value, id: &str) -> Option<String> {
     }
 }
 
+pub fn clip_choices(title: String, artist: String, ctx: Context) -> Receiver<Vec<Song>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let rows=(|| -> Option<Vec<Song>>{
+            let a=timed_agent(6).ok()?;
+            let mut version=String::new();version_for(&a,&mut version).ok()?;
+            let query=json!({"query":format!("{artist} {title}"),"params":"EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D","context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
+            let reply=a.post(&format!("{BASE}/youtubei/v1/search?prettyPrint=false")).set("Origin",BASE).send_json(query).ok()?;
+            let root:Value=serde_json::from_slice(&read(reply,6_000_000).ok()?).ok()?;
+            let mut rows=vec![];
+            collect(&root["contents"],&mut HashSet::new(),&mut rows);
+            rows.truncate(8);
+            Some(rows)
+        })().unwrap_or_default();
+        let _ = tx.send(rows);
+        ctx.request_repaint();
+    });
+    rx
+}
 fn matching_clip(v: &Value, original: &Song) -> Option<String> {
     if let Some(item) = v
         .get("musicResponsiveListItemRenderer")
@@ -403,43 +429,59 @@ fn matching_clip(v: &Value, original: &Song) -> Option<String> {
         {
             return None;
         }
-        let normalize = |s: &str| {
-            s.to_lowercase()
+        let normalize = |v: &str| {
+            v.to_lowercase()
                 .chars()
                 .filter(|c| c.is_alphanumeric())
+                .map(|c| match c {
+                    'á' => 'a',
+                    'é' => 'e',
+                    'í' => 'i',
+                    'ó' => 'o',
+                    'ú' | 'ü' => 'u',
+                    _ => c,
+                })
                 .collect::<String>()
         };
         let artist = normalize(&original.artist);
-        if artist.is_empty()
-            || (!original.channel.is_empty()
-                && !other.channel.is_empty()
-                && original.channel != other.channel)
-            || normalize(&other.artist).trim_end_matches("vevo") != artist.trim_end_matches("vevo")
-        {
+        let author = normalize(&other.artist);
+        let same_channel = !original.channel.is_empty() && original.channel == other.channel;
+        let exact_artist = !artist.is_empty()
+            && author.trim_end_matches("vevo") == artist.trim_end_matches("vevo");
+        if !(same_channel || (kind == "MUSIC_VIDEO_TYPE_OMV" && exact_artist)) {
             return None;
         }
-        let name = normalize(
-            original
-                .name
-                .split(" (Official Audio)")
-                .next()
-                .unwrap_or(&original.name),
-        );
-        let target = normalize(&other.name);
-        for suffix in [
-            "",
-            "videooficial",
-            "officialvideo",
-            "officialmusicvideo",
-            "videooficialhd",
-            "videoclip",
-            "musicvideo",
-            "officialvideohd",
-            "videoclipoficial",
-        ] {
-            if target == format!("{name}{suffix}") || target == format!("{artist}{name}{suffix}") {
-                return Some(other.id);
+        let base = |mut s: String| {
+            for tag in [
+                "officialmusicvideo",
+                "videoclipoficial",
+                "officialvideohd",
+                "officialvideo",
+                "videooficialhd",
+                "videooficial",
+                "videoclip",
+                "musicvideo",
+                "audiooficial",
+                "officialaudio",
+                "officiallyricvideo",
+                "lyricvideo",
+                "letra",
+            ] {
+                if let Some(rest) = s.strip_suffix(tag).filter(|v| !v.is_empty()) {
+                    s = rest.to_owned();
+                    break;
+                }
             }
+            s
+        };
+        let name = base(normalize(&original.name));
+        let target = base(normalize(&other.name));
+        if !name.is_empty()
+            && (target == name
+                || target == format!("{artist}{name}")
+                || name == format!("{artist}{target}"))
+        {
+            return Some(other.id);
         }
         return None;
     }
@@ -477,10 +519,6 @@ pub fn video_id(id: &str) -> Option<String> {
         return Some(other);
     }
     let main = video_row(&root, id)?;
-    let song = parse_song(main)?;
-    if song.id != id {
-        return None;
-    }
     let kind = find(main, "musicVideoType")
         .and_then(Value::as_str)
         .unwrap_or_default();
@@ -695,6 +733,61 @@ fn portrait(a: &ureq::Agent, id: &str, ver: &mut String) -> Option<ColorImage> {
     let photo = cached_cover(a, &profile?.image, 160)?;
     let _ = crate::storage::save(&path, &photo, epoch);
     Some(photo)
+}
+// A side panel request must never replace the current page or playback queue.
+#[derive(Default)]
+pub struct ArtistCard {
+    target: Option<Feed>,
+    pending: Option<Receiver<Option<Profile>>>,
+    pub info: Option<Profile>,
+}
+impl ArtistCard {
+    pub fn load(
+        &mut self,
+        ctx: &Context,
+        key: &str,
+        name: &str,
+        current: Option<&Profile>,
+    ) -> bool {
+        let target = Feed::Artist(key.into(), name.into());
+        if self.target.as_ref() != Some(&target) {
+            self.target = Some(target.clone());
+            self.info = None;
+            self.pending = None;
+            if let Some(p) = current.filter(|p| {
+                if key.is_empty() {
+                    p.name.eq_ignore_ascii_case(name)
+                } else {
+                    p.channel == key
+                }
+            }) {
+                self.info = Some(p.clone());
+            } else if !name.is_empty() || !key.is_empty() {
+                let (tx, rx) = mpsc::channel();
+                self.pending = Some(rx);
+                let ctx = ctx.clone();
+                thread::spawn(move || {
+                    let profile = timed_agent(5)
+                        .ok()
+                        .and_then(|a| load(&a, &target, &mut String::new()).ok()?.1);
+                    if tx.send(profile).is_ok() {
+                        ctx.request_repaint();
+                    }
+                });
+            }
+        }
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(v) => {
+                    self.info = v;
+                    self.pending = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
+                _ => {}
+            }
+        }
+        self.pending.is_some()
+    }
 }
 type Face = (String, Option<ColorImage>, bool);
 pub struct Online {
@@ -1117,6 +1210,12 @@ mod tests {
         assert!(matching_clip(&make("Cielo - Azul (Video Oficial)", "Cielo"), &source).is_some());
         assert!(matching_clip(&make("Azul (remix)", "Cielo"), &source).is_none());
         assert!(matching_clip(&make("Azul", "Otro"), &source).is_none());
+        assert!(
+            matching_clip(&make("Azul (Official Music Video)", "CíeloVEVO"), &source).is_some()
+        );
+        let mut ugc = make("Azul", "Cielo");
+        ugc["musicResponsiveListItemRenderer"]["musicVideoType"] = "MUSIC_VIDEO_TYPE_UGC".into();
+        assert!(matching_clip(&ugc, &source).is_none());
     }
     #[test]
     fn cleans_credit_and_finds_only_matching_video() {

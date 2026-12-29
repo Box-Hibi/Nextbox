@@ -5,13 +5,17 @@ use std::{
     path::Path,
 };
 #[cfg(windows)]
-fn choose() -> Option<PathBuf> {
+pub(crate) fn choose_media(video: bool) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let mut buf = vec![0u16; 32768];
-    let filter: Vec<u16> = "Imágenes JPG y PNG\0*.jpg;*.jpeg;*.png\0\0"
-        .encode_utf16()
-        .collect();
+    let filter: Vec<u16> = (if video {
+        "Video MP4\0*.mp4\0\0"
+    } else {
+        "Imágenes JPG y PNG\0*.jpg;*.jpeg;*.png\0\0"
+    })
+    .encode_utf16()
+    .collect();
     let mut req = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         lpstrFile: buf.as_mut_ptr(),
@@ -28,10 +32,13 @@ fn choose() -> Option<PathBuf> {
     Some(std::ffi::OsString::from_wide(&buf[..n]).into())
 }
 #[cfg(not(windows))]
-fn choose() -> Option<PathBuf> {
+pub(crate) fn choose_media(_video: bool) -> Option<PathBuf> {
     None
 }
 
+fn choose() -> Option<PathBuf> {
+    choose_media(false)
+}
 fn crop(path: &Path, slot: usize) -> Option<Vec<u8>> {
     let mut data = vec![];
     fs::File::open(path)

@@ -38,6 +38,7 @@ pub enum Input {
     Online(String, bool),
 }
 pub enum Command {
+    Prime,
     Tune(String, String),
     Start(Vec<(Id, Input)>, usize),
     Jump(usize),
@@ -424,6 +425,7 @@ impl Player {
             self.cancel_fade();
         }
         match c {
+            Prime => crate::extractor_service::prime(),
             Tune(name, url) => {
                 self.cancel_fade();
                 self.stop_station();

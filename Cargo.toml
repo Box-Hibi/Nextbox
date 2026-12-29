@@ -1,11 +1,13 @@
 [package]
 name = "nextbox"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2021"
 publish = false
 description = "Nextbox para Windows"
 
 [dependencies]
+chrono = "0.4"
+chrono-tz = "0.10"
 tungstenite = {version="0.26",default-features=false,features=["handshake"]}
 rcgen="0.13"
 rustls={version="0.23",default-features=false,features=["ring","tls12","std"]}

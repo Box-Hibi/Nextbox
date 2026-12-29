@@ -1,4 +1,4 @@
-# Nextbox Connect y distribución de Windows 0.14.0
+# Nextbox Connect y distribución de Windows 0.15.0
 
 ## Primer uso
 
@@ -42,11 +42,11 @@ Se usó un cliente JVM basado en ConnectClient.java, OkHttp 4.12, sustitutos par
 | Catálogo y videoclips comerciales | Sin ensayo de reproducción externa. Las pruebas usan archivos de silencio, metadatos y URLs ficticias |
 | Actualización sobre instalación anterior | Verificación de firma, tamaño, alteraciones y versiones probada. Pendiente actualización completa entre dos versiones firmadas en Windows |
 
-La suite local pasó 78 pruebas con dos ensayos opcionales omitidos. El ensayo JVM se ejecutó por separado. El flujo de Windows comprueba también la lectura del MP4 local con Media Foundation. No integrar en main antes de la validación en equipos reales.
+La suite local pasó 75 pruebas con dos ensayos opcionales omitidos. El ensayo JVM se ejecutó por separado. El flujo de Windows comprueba también la lectura del MP4 local con Media Foundation. No integrar en main antes de la validación en equipos reales.
 
 ## Actualizaciones privadas
 
-En **Ajustes → Actualizaciones** introduce un token de GitHub limitado a Box-Hibi/Nextbox con lectura de Contents. No uses una clave de firma, un token con permisos de escritura ni credenciales de Android. Puedes quitar el acceso cuando quieras. La PC revisa al arrancar y mientras la app está activa cada cuatro horas. La campana permite iniciar la descarga y el reinicio tras confirmación.
+En **Ajustes → Actualizar** introduce un token de GitHub limitado a Box-Hibi/Nextbox con lectura de Contents. No uses una clave de firma, un token con permisos de escritura ni credenciales de Android. Puedes quitar el acceso cuando quieras. La PC revisa al arrancar y mientras la app está activa cada cuatro horas. La campana permite iniciar la descarga y el reinicio tras confirmación.
 
 El canal de publicación es la rama **signed-windows** y el archivo **windows.sig**. La primera línea contiene la firma Ed25519 en base64 y la segunda el JSON exacto UTF-8 sin salto final con version, asset numérico de GitHub Releases, bytes y sha256 hexadecimal del ZIP. La clave pública de assets/actualizaciones.pub no tiene fecha de caducidad. Ante pérdida de la clave privada o una rotación sin puente de confianza habrá que distribuir una nueva base manualmente. Mantén la clave cifrada y su contraseña en lugares separados y fuera del repositorio.
 
@@ -58,7 +58,7 @@ Para publicar una nueva versión, aumenta el número de versión, comprueba las 
 - src/updates.rs, scripts/install.ps1, scripts/sign.py, assets/actualizaciones.pub y .github/workflows/windows.yml gestionan publicación e instalación.
 - src/catalog.rs, src/gallery.rs, src/video.rs y src/media.rs gestionan búsqueda y asociación del clip.
 - src/view.rs, src/view/explore.rs, src/view/notices.rs, src/motion.rs, src/imports.rs y src/downloads.rs gestionan acciones, portadas, enlaces y selección múltiple.
-- src/view/radio.rs y assets/land.txt incluyen las costas de [Natural Earth 1:110m](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) con iluminación solar aproximada según UTC.
+- src/view/radio.rs adapta el diseño Orbe. assets/orbe0.jpg y assets/orbe1.jpg son mosaicos Web Mercator de [NASA GIBS](https://nasa-gibs.github.io/gibs-api-docs/) derivados de BlueMarble_ShadedRelief_Bathymetry y VIIRS_Black_Marble (2016), nivel 3. La posición solar es aproximada. Las luces nocturnas son históricas.
 - assets/services.txt contiene iconos rasterizados y recoloreados de Simple Icons v14 y Deezer de Font Awesome Free 6.7.2 © 2024 Fonticons, Inc. bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Las marcas pertenecen a sus titulares.
 
 ## Cambios de la beta 0.14
@@ -67,10 +67,11 @@ Para publicar una nueva versión, aumenta el número de versión, comprueba las 
 
 La aprobación local pasa a 35 segundos con espera de Android de 55 segundos. Con el cliente anterior, aprueba en los primeros 15 segundos. Si se cambia de IP se necesita un QR nuevo. La firma del instalador y el certificado local de Connect son independientes. No compartas capturas con el QR visible.
 
-## Validación de la versión 0.14.0
+## Pruebas de la beta 0.15.0
 
-En [Windows x64, ejecución 20](https://github.com/Box-Hibi/Nextbox/actions/runs/52550181029) pasaron 80 pruebas, con dos omitidas. Se verificaron la decodificación de un MP4 de prueba, el arranque, la instalación silenciosa, el destino del acceso directo del escritorio, la integridad del ejecutable y la desinstalación. En el entorno virtual se midieron 85,4 MiB al arrancar y 94,1 MiB de pico inicial. La CPU en reposo promedió 10,44 %. El controlador no facilitó medidas de GPU. Estas mediciones del proceso durante el arranque no representan el consumo conjunto con motores externos o vídeo en reproducción. La [beta privada](https://github.com/Box-Hibi/Nextbox/releases/tag/windows-0.14.0-20.1) se construyó desde 3c6773a3505dbc2881b87c775bfa75c03934c908. El instalador se define en scripts/nextbox.iss.
-
-El cliente de [fix/NextQR](https://github.com/Box-Hibi/NyxBox/commit/e1bc146848765a5005aa2173aa7e8508d0d20d76) superó siete pruebas de clasificación de errores en JVM con sustitutos de las API de Android. La prueba de integración en loopback también pasó con aprobación a los 21 segundos y en otro ensayo con fallo de negociación simulado y recuperación con TLS 1.2. Se rechazaron la huella alterada, el QR usado y el permiso revocado. No se instaló el APK en el teléfono.
-
-El actualizador utiliza windows.sig para el ZIP. El manifiesto setup.sig contiene la firma independiente de los metadatos del instalador. Se verificaron las dos firmas con la clave pública habitual. El instalador carece de firma Authenticode.
+- Se mantuvo el protocolo de Connect y se reorganizó su sección dentro de Ajustes. No se modificó Android para esta entrega.
+- Rust en Linux, 80 pruebas aprobadas y dos de integración ejecutadas por separado. La primera consulta en vivo al catálogo no encontró pistas. El segundo intento completó inicio, artista, álbum, búsqueda, Top Ecuador y radio relacionada.
+- Conexión local mediante cliente Java en JVM y servidor Rust. Se comprobó el QR, la validación del certificado, reproducción de un archivo silencioso, pausa, salto, volumen, cola, envío de playlist, cambio de pista, continuidad de reproducción, reconexión y denegación tras revocación. Faltan pruebas físicas de Android, pantalla bloqueada, Ethernet y Wi-Fi.
+- Orbe en Inicio → Radio. Se verificó la representación del globo y los clics en las pestañas, búsqueda, selector, añadir y Mis radios con un entorno de prueba local. La muestra mundial del directorio tenía 7.343 señales MP3 HTTPS distintas y 32 con código EC. La consulta de Ecuador sin exigir coordenadas devolvió 156. Son metadatos variables. Se probó el decodificador de radio con un archivo silencioso. Quedan sin verificar la disponibilidad de cada emisión, los videoclips remotos y los tiempos reales con cada proveedor.
+- La firma Ed25519 de windows.sig autentica la actualización. setup.sig contiene el manifiesto firmado del instalador. El EXE carece de certificado Authenticode.
+- [Windows x64, ejecución 21](https://github.com/Box-Hibi/Nextbox/actions/runs/52572716862). Pasaron 82 pruebas y se omitieron dos de integración. Se comprobó la decodificación de MP4 de prueba, el arranque de la ventana, la instalación silenciosa, el acceso directo y la desinstalación. El proceso de la ventana registró 82,3 MiB al inicio, un pico de 91,6 MiB en el arranque y 10,48 % de CPU media en reposo en el entorno virtual. Sin medición de GPU. Las cifras no cubren reproducción prolongada ni el globo en movimiento.

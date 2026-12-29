@@ -449,6 +449,7 @@ impl App {
             }) {
                 let extra = self.db.extras.entry(id).or_default();
                 if ext == "mp4" {
+                    extra.video_id = None;
                     extra.clip = Some(file)
                 } else {
                     extra.lyric = Some(file)
