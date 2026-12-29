@@ -108,7 +108,6 @@ impl Library {
         let id = self.register(song);
         if let crate::catalog::Feed::Album(_, title) = feed {
             self.tracks[id].album = title.clone();
-            self.tracks[id].artist = song.artist.clone();
         }
         id
     }
@@ -128,7 +127,16 @@ impl Library {
                 });
                 id
             });
-        self.remote.insert(id, song.clone());
+        let mut record = song.clone();
+        if crate::catalog::is_credit(&record.artist) {
+            self.tracks[id].artist.clone_from(&record.artist);
+        } else if crate::catalog::is_credit(&self.tracks[id].artist) {
+            record.artist.clone_from(&self.tracks[id].artist);
+            if let Some(known) = self.remote.get(&id) {
+                record.channel.clone_from(&known.channel);
+            }
+        }
+        self.remote.insert(id, record);
         id
     }
     pub fn input(&self, id: Id) -> crate::engine::Input {

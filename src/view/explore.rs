@@ -197,7 +197,7 @@ impl App {
         .or(action)
     }
     fn feature(&mut self, ui: &mut Ui, r: Rect) -> Choice {
-        let count = self.online.songs.len().min(8);
+        let count = self.online.songs.len().min(3);
         self.desk.featured %= count;
         let now = ui.input(|i| i.time);
         if self.desk.slide_at <= 0.
@@ -297,21 +297,25 @@ impl App {
                     ui.ctx().request_repaint();
                 }
             }
-            for k in 0..count {
+            let dots = count.min(3);
+            let first = i.saturating_sub(1).min(count - dots);
+            for k in first..first + dots {
                 let p = pos2(
-                    r.center().x + (k as f32 - (count - 1) as f32 / 2.) * 21.,
+                    r.center().x + ((k - first) as f32 - (dots - 1) as f32 / 2.) * 16.,
                     r.bottom() - 13.,
                 );
                 let resp = hit(
                     ui,
-                    Rect::from_center_size(p, vec2(20., 20.)),
+                    Rect::from_center_size(p, vec2(15., 20.)),
                     Sense::click(),
                 );
                 block(
                     ui,
-                    Rect::from_center_size(p, vec2(if i == k { 17. } else { 6. }, 6.)),
+                    Rect::from_center_size(p, Vec2::splat(if i == k { 8. } else { 6. })),
                     3,
-                    if i == k || resp.hovered() {
+                    if i == k {
+                        GREEN
+                    } else if resp.hovered() {
                         WHITE
                     } else {
                         glass::white(101)
@@ -360,24 +364,12 @@ impl App {
             && button(
                 ui,
                 rect(x + w - 288., y - 16., 90., 33.),
-                ic::BROADCAST,
+                ic::GLOBE,
                 "Radio",
                 false,
             )
         {
-            let seed = self
-                .now
-                .id
-                .and_then(|k| self.db.remote.get(&k))
-                .or_else(|| self.db.history.iter().find_map(|k| self.db.remote.get(k)))
-                .or_else(|| self.online.songs.get(self.desk.featured))
-                .or_else(|| self.online.songs.first());
-            if let Some(s) = seed {
-                self.feed(Feed::Radio(s.id.clone(), s.name.clone()))
-            } else {
-                self.note("Elige una canción para iniciar la radio")
-            }
-            return;
+            self.desk.radio.open = true;
         }
         if let Feed::Search(q) = &self.online.feed {
             if chip(
@@ -412,24 +404,24 @@ impl App {
         if btn(ui, x + w - 13., y, ic::ARROW_CLOCKWISE, "Actualizar", DIM) {
             self.online.request(self.online.feed.clone());
         }
+        if count > 0 && self.online.loading {
+            motion::skeleton(ui, rect(x, y + 21., w, 3.), 2);
+        }
         if count == 0 {
             if self.online.loading {
-                let n = (w / 152.).floor().max(2.) as usize;
-                let side = w / n as f32 - 14.;
-                for i in 0..n * 3 {
-                    let left = x + (i % n) as f32 * (side + 14.);
-                    let top = y + 44. + (i / n) as f32 * (side + 44.);
-                    if top + side > r.bottom() - 28. {
-                        break;
-                    }
-                    block(ui, rect(left, top, side, side), 12, SIDE);
-                    block(ui, rect(left, top + side + 9., side * 0.62, 9.), 5, TILE);
-                }
+                let mut pane = panel(ui, r.with_min_y(y + 26.));
+                loading_feed(
+                    &mut pane,
+                    x,
+                    w,
+                    y + 26.,
+                    home,
+                    self.desk.all || matches!(self.online.feed, Feed::Search(_)),
+                    r.height(),
+                );
                 return;
             }
-            let msg = if self.online.loading {
-                "Cargando canciones…"
-            } else if self.online.failed && matches!(self.online.feed, Feed::Artist(_, _)) {
+            let msg = if self.online.failed && matches!(self.online.feed, Feed::Artist(_, _)) {
                 "No se encontró una ficha para este artista."
             } else if self.online.failed {
                 "No se pudo conectar con el catálogo."
@@ -437,14 +429,12 @@ impl App {
                 "No se encontraron canciones."
             };
             center(ui, r.center(), msg, 16., WHITE);
-            if !self.online.loading
-                && chip(
-                    ui,
-                    Rect::from_center_size(r.center() + vec2(0., 48.), vec2(152., 34.)),
-                    "Reintentar",
-                    true,
-                )
-            {
+            if chip(
+                ui,
+                Rect::from_center_size(r.center() + vec2(0., 48.), vec2(152., 34.)),
+                "Reintentar",
+                true,
+            ) {
                 self.online.request(self.online.feed.clone());
             }
             return;
@@ -472,7 +462,7 @@ impl App {
                 } else {
                     top += 12.;
                 }
-                if home || self.desk.all {
+                if home || self.desk.all || matches!(self.online.feed, Feed::Search(_)) {
                     let cols = ((w + 18.) / 166.).round().clamp(3., 11.) as usize;
                     let pitch = (w + 18.) / cols as f32;
                     let size = pitch - 18.;
@@ -599,7 +589,16 @@ impl App {
                         }
                         let area = rect(x + (k % cols) as f32 * pitch, top, size, size + 57.);
                         if ui.is_rect_visible(area) {
-                            action = action.or(self.tile(ui, area, i))
+                            let key = ui.id().with(("card", &self.online.songs[i].id));
+                            let f = motion::reveal(ui, key, (k % cols) as f64 * 0.018);
+                            let opacity = ui.opacity();
+                            ui.multiply_opacity(0.15 + 0.85 * f);
+                            action = action.or(self.tile(
+                                ui,
+                                area.translate(vec2(0., (1. - f) * 11.)),
+                                i,
+                            ));
+                            ui.set_opacity(opacity);
                         }
                         if k % cols == cols - 1 || k + 1 == order.len() {
                             top += size + 73.;
@@ -743,14 +742,7 @@ impl App {
                         self.db.reduce_motion,
                     );
                     let art = area.expand(grow);
-                    if let Some(pic) = img {
-                        Image::new(pic)
-                            .corner_radius((art.width() * 0.5).ceil() as u8)
-                            .paint_at(ui, art)
-                    } else {
-                        ui.painter()
-                            .circle_filled(art.center(), art.width() / 2., SIDE);
-                    }
+                    picture(ui, art, img, 100);
                     ui.painter().circle_stroke(
                         art.center(),
                         art.width() / 2. + 3.,
@@ -965,6 +957,62 @@ impl App {
                 }
             }
             *y += links.len().div_ceil(cols) as f32 * (d + 54.);
+        }
+    }
+}
+
+fn loading_feed(ui: &mut Ui, x: f32, w: f32, mut top: f32, home: bool, grid: bool, height: f32) {
+    let bar = |x, y, w, h| motion::skeleton(ui, rect(x, y, w, h), 6);
+    if home {
+        let h = (height * 0.33).clamp(183., 252.);
+        let d = (h - 38.).min(w * 0.3);
+        bar(x + 19., top + h * 0.30, w * 0.42, 29.);
+        bar(x + 19., top + h * 0.55, w * 0.21, 12.);
+        motion::skeleton(ui, rect(x + 19., top + h - 60., 123., 37.), 20);
+        motion::skeleton(
+            ui,
+            rect(x + w - d * 1.54 - 10., top + (h - d) * 0.5, d, d),
+            12,
+        );
+        top += h + 26.;
+    } else {
+        top += 12.;
+    }
+    if home || grid {
+        let cols = ((w + 18.) / 166.).round().clamp(3., 11.) as usize;
+        let pitch = (w + 18.) / cols as f32;
+        let side = pitch - 18.;
+        for row in 0..8 {
+            if top >= ui.clip_rect().bottom() {
+                break;
+            }
+            if home && row < 3 {
+                bar(x, top - 6., if row == 0 { 88. } else { 158. }, 15.);
+                top += 29.;
+            }
+            let round = home && row == 1;
+            let d = if round { side.min(139.) } else { side };
+            for col in 0..cols {
+                let left = x + pitch * col as f32 + (side - d) * 0.5;
+                motion::skeleton(ui, rect(left, top, d, d), if round { 100 } else { 10 });
+                bar(
+                    left + if round { d * 0.2 } else { 0. },
+                    top + d + 12.,
+                    d * if round { 0.6 } else { 0.8 },
+                    11.,
+                );
+                if !round {
+                    bar(left, top + d + 36., d * 0.49, 8.);
+                }
+            }
+            top += d + if round { 63. } else { 73. };
+        }
+    } else {
+        while top < ui.clip_rect().bottom() {
+            motion::skeleton(ui, rect(x + 30., top + 6., 42., 42.), 6);
+            bar(x + 92., top + 10., w * 0.4, 11.);
+            bar(x + 92., top + 32., w * 0.2, 8.);
+            top += 56.;
         }
     }
 }

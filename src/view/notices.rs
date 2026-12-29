@@ -177,7 +177,8 @@ impl App {
                         ui.label("No se pudieron actualizar los avisos.");
                     }
                     if inbox.rx.is_some() {
-                        ui.spinner();
+                        let line = band(ui, 8.);
+                        motion::skeleton(ui, line, 4);
                     }
                 });
                 let r = band(ui, 36.);

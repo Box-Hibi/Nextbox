@@ -1,6 +1,14 @@
 # Nextbox para Windows
 
-Versión 0.11.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.12.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+
+## Cambios de esta versión
+
+Las portadas y los resultados aparecen con una transición breve. El brillo recorre las siluetas visibles mientras carga el contenido. Se detiene tras dos pasadas si falta una imagen. La onda al pulsar dura 420 ms. En **Ajustes → Reducir movimiento** puedes desactivar estos efectos.
+
+En **Inicio → Radio**, arrastra el globo y elige una emisora por su punto o por su nombre. El directorio de [Radio Browser](https://api.radio-browser.info/) muestra una selección mundial y accesos a Ecuador, México y Colombia. Nextbox admite emisoras MP3 con conexión HTTPS directa. El contenido, los anuncios de la emisora y la disponibilidad dependen de quien transmite. La reproducción en directo sustituye la canción actual. Detén la radio con el cuadrado de la barra inferior.
+
+La importación de playlists trabaja en segundo plano. Pulsa el aviso superior para revisar coincidencias. El botón de orden está a la derecha del buscador de la lista.
 
 ## Probar la versión portable
 
@@ -26,7 +34,7 @@ En ventanas de al menos 1080 puntos, abre **En reproducción** desde la barra in
 
 ## Inicio y cola
 
-El gato vuelve al inicio. Busca en la barra superior con **Ctrl + K** o **/**. Los puntos de la franja del vinilo alternan entre canciones destacadas. Las portadas se adaptan al ancho de la ventana. Los tres puntos de una canción permiten guardarla, ponerla a continuación, añadirla al final, consultar el artista o iniciar una radio en línea.
+El gato vuelve al inicio. Busca en la barra superior con **Ctrl + K** o **/**. Los puntos de la franja del vinilo alternan entre canciones destacadas. Las portadas se adaptan al ancho de la ventana. Los tres puntos de una canción permiten guardarla, ponerla a continuación, añadirla al final, consultar el artista o gestionar una descarga.
 
 Pulsa **Cola** en la barra inferior, en el panel lateral o en el menú del reproductor ampliado. Arrastra el asa de una canción o usa las flechas. Pulsa una fila para escucharla y la X para quitar una pista de la cola. Esc vuelve a la vista anterior. El historial y la música local están en Ajustes. No se necesita perfil.
 
@@ -48,7 +56,7 @@ Usa **Espacio** para reproducir o pausar y **Ctrl + izquierda o derecha** para c
 
 ## Escuchar en línea
 
-Al abrir aparece **Inicio**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o la lupa. Cambia el país de **Top** desde Ajustes. El selector afecta las listas nacionales que ofrezca el catálogo. Haz clic derecho sobre una canción en línea y elige **Ir a la radio de la canción** para ver recomendaciones similares. No necesitas importar archivos para usar estas funciones.
+Al abrir aparece **Inicio**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o la lupa. Cambia el país de **Top** desde Ajustes. El selector afecta las listas nacionales que ofrezca el catálogo. No necesitas importar archivos para usar estas funciones.
 
 Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio utiliza el proceso residente de HikibiBox de Box-Hibi/Nextbox-PC, adaptado a Rust y al reproductor de Nextbox. El audio de primer plano tiene prioridad. El modo Video comprueba el clip asociado, el tipo del elemento y coincidencias de título y artista. El motor intenta resolver una fuente H.264 de hasta 720p. Durante la reproducción también se puede preparar en memoria el enlace de la siguiente pista. Se descarta al cambiar la cola o si caduca. El extractor comprueba el formato seleccionado. Nextbox prefiere WebM/Opus, después M4A/AAC y MP3 si están disponibles. Las descargas autorizadas siguen en M4A. El primer bloque solicitado es de 32 KiB. Hay reintentos limitados ante lecturas interrumpidas y un intento de reconexión para retomar la posición si se corta la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
 
@@ -86,8 +94,8 @@ La distribución incluye la licencia de DM Sans en `OFL.txt`.
 
 ## Cambios en 0.11
 
-Inicio muestra hasta ocho destacados cada 3,8 segundos. Radio usa la pista actual o una referencia reciente. En Video activa la letra desde los tres puntos cada vez que entres. En una playlist, pulsa otra vez el criterio para invertir el orden.
+Inicio alterna tres destacados cada 3,8 segundos. En Video activa la letra desde los tres puntos cada vez que entres. En una playlist, pulsa otra vez el criterio para invertir el orden.
 
-La flecha junto a Playlists importa metadatos públicos visibles de YouTube Music, Spotify, Apple Music y Deezer. Límite de 100 elementos de la primera página. Revisa las coincidencias antes de guardar. La aplicación busca por título y artista y permite seleccionar las canciones. La plataforma puede restringir el acceso. Las descargas de audio requieren permiso y se procesan en serie.
+El enlace junto a Playlists importa metadatos públicos visibles de YouTube Music, Spotify, Apple Music y Deezer. Límite de 100 elementos de la primera página. Revisa las coincidencias antes de guardar. La aplicación busca por título y artista y permite seleccionar las canciones. La plataforma puede restringir el acceso. Las descargas de audio requieren permiso y se procesan en serie.
 
 Ajustes > Caché de audio permite guardar pistas autorizadas completadas de hasta 64 MiB en un espacio de 256 MiB. Al desactivarla se dejan de consultar los archivos guardados. Para borrarlos usa Almacenamiento. El registro local audio.log anota tiempos por etapa y errores sin guardar enlaces ni títulos. Copia las últimas 20 entradas desde Almacenamiento. Los tiempos corresponden a la resolución, primera lectura, preparación y envío al dispositivo. No miden cuándo se oye el altavoz.

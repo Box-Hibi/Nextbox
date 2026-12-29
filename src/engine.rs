@@ -38,6 +38,7 @@ pub enum Input {
     Online(String, bool),
 }
 pub enum Command {
+    Tune(String, String),
     Start(Vec<(Id, Input)>, usize),
     Jump(usize),
     Reorder(Id, Vec<(Id, Input)>),
@@ -51,6 +52,7 @@ pub enum Command {
 }
 #[derive(Clone, Default)]
 pub struct Status {
+    pub live: Option<String>,
     pub id: Option<Id>,
     pub playing: bool,
     pub loading: bool,
@@ -221,6 +223,7 @@ impl Player {
             Ok(())
         });
         if let Err(msg) = outcome {
+            self.status.live = None;
             self.status.error = Some(msg);
             self.stream.take();
         }
@@ -328,7 +331,11 @@ impl Player {
         true
     }
     fn preflight(&mut self) {
-        if self.status.pos < 0.65 || self.warmed.is_some() || !self.status.playing {
+        if self.status.live.is_some()
+            || self.status.pos < 0.65
+            || self.warmed.is_some()
+            || !self.status.playing
+        {
             return;
         }
         if let Some((id, Input::Online(key, eco))) =
@@ -381,12 +388,32 @@ impl Player {
             self.status.pos = 0.;
         }
     }
+    fn stop_station(&mut self) {
+        self.pending = None;
+        self.sink = None;
+        self.failed = None;
+        self.stream = None;
+        self.status = Status {
+            generation: self.status.generation + 1,
+            ..Default::default()
+        };
+    }
     fn command(&mut self, c: Command) {
         use Command::*;
         if matches!(c, Toggle | Seek(_) | Repeat(_) | Reorder(..)) {
             self.cancel_fade();
         }
         match c {
+            Tune(name, url) => {
+                self.cancel_fade();
+                self.stop_station();
+                self.warm = None;
+                self.resume = None;
+                self.status.live = Some(name);
+                self.status.loading = true;
+                self.pending = Some(crate::stream::Pending::tune(url));
+            }
+            Toggle if self.status.live.is_some() => self.stop_station(),
             Start(q, i) => {
                 self.queue = q;
                 self.start(i);
@@ -461,7 +488,10 @@ impl Player {
                         if self.pending.is_some() {
                             changed = self.poll_stream();
                         } else if self.sink.as_ref().is_some_and(Sink::empty) {
-                            if self
+                            if self.status.live.is_some() {
+                                self.stop_station();
+                                self.status.error = Some("La emisora dejó de transmitir.".into());
+                            } else if self
                                 .failed
                                 .as_ref()
                                 .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
@@ -480,7 +510,7 @@ impl Player {
                             }
                         } else {
                             self.preflight();
-                            changed = self.overlap()
+                            changed = self.status.live.is_none() && self.overlap()
                         }
                     }
                 }
@@ -501,6 +531,9 @@ impl Player {
             {
                 self.cancel_fade();
                 self.sleep = None;
+                if self.status.live.is_some() {
+                    self.stop_station();
+                }
                 self.pending.take();
                 self.status.loading = false;
                 if let Some(sink) = &self.sink {
@@ -541,4 +574,14 @@ mod tests {
         ));
         assert!(p.status.error.is_some() && !p.status.playing);
     }
+}
+#[test]
+fn stop_radio_preserves_the_music_queue() {
+    let mut player = Player::default();
+    player.queue.push((4, Input::Local("demo.wav".into())));
+    player.status.live = Some("Emisora".to_string());
+    player.status.loading = true;
+    player.command(Command::Toggle);
+    assert!(player.status.live.is_none() && !player.status.loading);
+    assert_eq!(player.queue[0].0, 4);
 }

@@ -65,17 +65,7 @@ impl Pending {
         let work = stop.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let links = warm.filter(|w| w.matches(&id, eco)).and_then(|w| loop {
-                if work.load(Ordering::Relaxed) {
-                    break None;
-                }
-                match w.rx.recv_timeout(Duration::from_millis(60)) {
-                    Ok(x) => break x.ok(),
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break None,
-                    _ => {}
-                }
-            });
-            let result = prepare(&id, eco, work, links);
+            let result = prepare(&id, eco, work, warm);
             let _ = tx.send(result);
         });
         Self { rx, stop }
@@ -316,7 +306,7 @@ impl Seek for Network {
         Ok(at)
     }
 }
-fn prepare(id: &str, eco: bool, stop: Cancel, links: Option<Vec<String>>) -> Result<Playback> {
+fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>) -> Result<Playback> {
     let started = Instant::now();
     if let Some(p) = crate::audio_cache::existing(id) {
         if let Ok(mut f) = std::fs::File::open(&p) {
@@ -343,7 +333,21 @@ fn prepare(id: &str, eco: bool, stop: Cancel, links: Option<Vec<String>>) -> Res
     if stop.load(Ordering::Relaxed) {
         return Err(OFFLINE);
     }
-    let links = links.or_else(|| HINTS.lock().ok()?.lookup(id));
+    // A slow speculative request must never hold up local playback. Prefer
+    // a completed lookup, then a cached hint, then promote to foreground.
+    let warm = warm.filter(|w| w.matches(id, eco));
+    let links = warm
+        .as_ref()
+        .and_then(|w| w.rx.try_recv().ok()?.ok())
+        .or_else(|| HINTS.lock().ok()?.lookup(id))
+        .or_else(|| {
+            warm.as_ref()?
+                .rx
+                .recv_timeout(Duration::from_millis(180))
+                .ok()?
+                .ok()
+        });
+    drop(warm);
     let cached = links.is_some();
     let play = |v: Vec<String>| {
         let hint = v.first().cloned();
@@ -814,4 +818,131 @@ mod tests {
         assert!(audio.by_ref().take(8000).count() >= 8000);
         assert!(!audio.failed.load(Ordering::Relaxed));
     }
+}
+
+// Live radio is explicitly selected by the listener. Do not reuse the song
+// resolver, disk cache or download pipeline for an unbounded stream.
+pub fn station_url(url: &str) -> bool {
+    url.len()<=2048 && url::Url::parse(url).is_ok_and(|u|{
+        u.scheme()=="https" && u.username().is_empty() && u.password().is_none()
+        && matches!(u.host(),Some(url::Host::Domain(name)) if name.contains('.')&&!name.ends_with(".local"))
+        && matches!(u.port_or_known_default(),Some(443|8000..=8999))
+    })
+}
+struct LiveReader(Box<dyn Read + Send + Sync>, Cancel);
+impl Read for LiveReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.1.load(Ordering::Relaxed) {
+            Ok(0)
+        } else {
+            self.0.read(buf)
+        }
+    }
+}
+impl Seek for LiveReader {
+    fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+fn station_reader(url: &str, stop: Cancel) -> Result<Playback> {
+    use std::net::ToSocketAddrs;
+    let error = "Esta emisora no está disponible. Prueba otra señal.";
+    if !station_url(url) {
+        return Err(error);
+    }
+    let agent = ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(
+            native_tls::TlsConnector::new().map_err(|_| error)?,
+        ))
+        .try_proxy_from_env(false)
+        .resolver(|host: &str| {
+            Ok(host
+                .to_socket_addrs()?
+                .filter(|s| match s.ip() {
+                    std::net::IpAddr::V4(a) => {
+                        !a.is_private()
+                            && !a.is_loopback()
+                            && !a.is_link_local()
+                            && !a.is_multicast()
+                            && !a.is_broadcast()
+                            && !matches!(
+                                a.octets(),
+                                [0, ..]
+                                    | [100, 64..=127, ..]
+                                    | [192, 0, 0, _]
+                                    | [198, 18..=19, ..]
+                                    | [224..=255, ..]
+                            )
+                    }
+                    std::net::IpAddr::V6(a) => a.segments()[0] & 0xe000 == 0x2000,
+                })
+                .collect::<Vec<_>>())
+        })
+        .timeout_connect(Duration::from_secs(6))
+        .timeout_read(Duration::from_secs(8))
+        .redirects(0)
+        .build();
+    let response = agent
+        .get(url)
+        .set("Icy-MetaData", "0")
+        .call()
+        .map_err(|_| error)?;
+    if response.status() != 200
+        || !matches!(
+            response.content_type(),
+            "audio/mpeg" | "audio/mp3" | "audio/mpeg3"
+        )
+    {
+        return Err(error);
+    }
+    let active = Arc::new(AtomicBool::new(false));
+    if stop.load(Ordering::Relaxed) {
+        return Err(error);
+    }
+    let decoder = Decoder::builder()
+        .with_data(LiveReader(response.into_reader(), active.clone()))
+        .with_hint("mp3")
+        .with_seekable(false)
+        .build()
+        .map_err(|_| error)?;
+    Playback::decode(decoder, active, Arc::default()).map_err(|_| error)
+}
+impl Pending {
+    pub fn tune(url: String) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel = stop.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(station_reader(&url, cancel));
+        });
+        Self { rx, stop }
+    }
+}
+#[test]
+fn station_destinations_are_constrained() {
+    assert!(station_url("https://radio.example.org/live"));
+    for url in [
+        "http://radio.example.org/",
+        "https://user@radio.example.org/",
+        "https://localhost/",
+        "https://127.0.0.1/",
+        "https://[::1]/",
+        "https://radio.example.org:22/",
+    ] {
+        assert!(!station_url(url));
+    }
+}
+#[test]
+fn unseekable_station_decodes_silent_fixture() {
+    let live = LiveReader(
+        Box::new(io::Cursor::new(include_bytes!("../fixtures/silence.mp3"))),
+        Arc::default(),
+    );
+    let mut dec = Decoder::builder()
+        .with_data(live)
+        .with_hint("mp3")
+        .with_seekable(false)
+        .build()
+        .unwrap();
+    assert!(dec.next().is_some());
 }

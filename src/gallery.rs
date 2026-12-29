@@ -363,11 +363,11 @@ impl App {
                 -side
                     * a
                     * if lyrics {
-                        1.23
+                        1.08
                     } else if video {
-                        1.22
+                        1.04
                     } else {
-                        1.14
+                        1.02
                     }
             };
             cards.push((d, n, other, x, sz, yaw));
@@ -470,6 +470,21 @@ impl App {
             }
         }
         if clip.is_none() {
+            if self.gallery.video.error.is_none()
+                && (self.db.remote.contains_key(&id)
+                    || self.cache.items.get(&id).is_some_and(|a| a.clip.is_some()))
+            {
+                motion::skeleton(
+                    ui,
+                    l.area(
+                        800.,
+                        if self.db.player.minimal { 605. } else { 528. },
+                        206.,
+                        6.,
+                    ),
+                    3,
+                );
+            }
             let msg = self.gallery.video.error.as_deref().unwrap_or_else(|| {
                 if self.cache.items.get(&id).is_some_and(|a| a.clip.is_some()) {
                     "Cargando video…"
@@ -567,16 +582,20 @@ impl App {
             .filter(|w| !w.lines.is_empty())
         else {
             if !video {
-                l.text_at(
-                    center,
-                    if self.gallery.search.querying() {
-                        "Buscando letra…"
-                    } else {
-                        "Letra no disponible"
-                    },
-                    27.,
-                    glass::white(176),
-                );
+                if self.gallery.search.querying() {
+                    for (n, scale) in [0.5, 0.8, 0.65, 0.45].iter().enumerate() {
+                        motion::skeleton(
+                            ui,
+                            Rect::from_center_size(
+                                center + vec2(0., (n as f32 - 1.5) * 44. * l.s),
+                                vec2(area.width() * scale, 16. * l.s),
+                            ),
+                            8,
+                        );
+                    }
+                    return;
+                }
+                l.text_at(center, "Letra no disponible", 27., glass::white(176));
             }
             return;
         };

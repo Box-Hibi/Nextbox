@@ -272,7 +272,9 @@ impl Storage {
                         }
                     }
                 } else {
-                    ui.spinner();
+                    let (r, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 8.), Sense::hover());
+                    motion::skeleton(ui, r, 4);
                 }
                 if ui.button("Volver").clicked() {
                     self.open = false

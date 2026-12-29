@@ -48,7 +48,27 @@ fn scan(v: &Value, out: &mut Vec<Value>, depth: usize) {
         scan(child, out, depth + 1);
     }
 }
-fn parse_page(text: &str) -> Vec<Value> {
+fn page_name(v: &Value) -> Option<&str> {
+    let playlist = v["uri"]
+        .as_str()
+        .is_some_and(|uri| uri.starts_with("spotify:playlist:"))
+        || v["@type"] == "MusicPlaylist"
+        || v["type"] == "playlists";
+    if playlist {
+        for name in [&v["title"], &v["name"], &v["attributes"]["name"]] {
+            if let Some(s) = name.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                return Some(s);
+            }
+        }
+    }
+    match v {
+        Value::Object(o) => o.values().find_map(page_name),
+        Value::Array(a) => a.iter().find_map(page_name),
+        _ => None,
+    }
+}
+fn parse_page(text: &str) -> (String, Vec<Value>) {
+    let mut name = None;
     let mut result = vec![];
     for segment in text.split("<script").skip(1) {
         let Some((head, body)) = segment.split_once('>') else {
@@ -61,13 +81,27 @@ fn parse_page(text: &str) -> Vec<Value> {
             continue;
         };
         if let Ok(v) = serde_json::from_str::<Value>(raw) {
+            name = name.or_else(|| page_name(&v).map(str::to_owned));
             scan(&v, &mut result, 0);
         }
     }
     let mut seen = std::collections::HashSet::new();
     result.retain(|v| seen.insert(format!("{}:{}", v["artist"], v["title"])));
     result.truncate(100);
-    result
+    let title = name.unwrap_or_else(|| {
+        text.split("<title")
+            .nth(1)
+            .and_then(|t| t.split_once('>')?.1.split_once("</title>"))
+            .map(|(t, _)| {
+                t.trim()
+                    .replace("&amp;", "&")
+                    .replace("&#39;", "'")
+                    .replace("&quot;", "\"")
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Playlist".into())
+    });
+    (title, result)
 }
 
 type Batch = Result<(String, Vec<Song>, usize), String>;
@@ -79,6 +113,7 @@ pub struct Importer {
     rx: Option<Receiver<Batch>>,
     rows: Vec<(bool, Song)>,
     message: String,
+    ready: Option<String>,
     download: bool,
     filter: String,
     provider: usize,
@@ -163,13 +198,7 @@ fn fetch(kind: usize, url: String) -> Batch {
                 .collect(),
         )
     } else {
-        let title = raw
-            .split_once("<title>")
-            .and_then(|(_, t)| t.split_once("</title>"))
-            .map(|p| p.0)
-            .unwrap_or("Playlist")
-            .replace("&amp;", "&");
-        (title, parse_page(&raw))
+        parse_page(&raw)
     };
     let count = tracks.len();
     let mut songs = vec![];
@@ -196,7 +225,6 @@ impl App {
         if let Some(rx) = &imp.rx {
             if let Ok(data) = rx.try_recv() {
                 imp.rx = None;
-                imp.open = true;
                 match data {
                     Ok((name, songs, skipped)) => {
                         imp.name = name.chars().take(80).collect();
@@ -213,8 +241,62 @@ impl App {
                     }
                     Err(msg) => imp.message = msg,
                 }
+                if !imp.open {
+                    let ready = if imp.rows.is_empty() {
+                        imp.message.as_str()
+                    } else {
+                        "Playlist lista · Revisar canciones"
+                    };
+                    imp.ready = Some(ready.to_string());
+                }
             } else {
                 ctx.request_repaint_after(Duration::from_millis(200));
+            }
+        }
+        if imp.rx.is_some() && !imp.open {
+            Area::new("importing".into())
+                .order(Order::Foreground)
+                .anchor(Align2::RIGHT_TOP, vec2(-16., 57.))
+                .show(ctx, |ui| {
+                    Frame::window(ui.style())
+                        .corner_radius(15)
+                        .inner_margin(13)
+                        .show(ui, |ui| {
+                            ui.set_width(226.);
+                            ui.label("Buscando canciones de la playlist…");
+                            let (r, _) = ui.allocate_exact_size(vec2(224., 6.), Sense::hover());
+                            motion::skeleton(ui, r, 3);
+                        });
+                });
+        }
+        if let Some(ready) = &imp.ready {
+            let mut dismiss = false;
+            Area::new("import-ready".into())
+                .order(Order::Foreground)
+                .anchor(Align2::RIGHT_TOP, vec2(-16., 57.))
+                .show(ctx, |ui| {
+                    Frame::window(ui.style())
+                        .corner_radius(15)
+                        .inner_margin(13)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.set_max_width(295.);
+                                if ui
+                                    .button(
+                                        RichText::new(ready).color(Color32::from_rgb(95, 226, 215)),
+                                    )
+                                    .clicked()
+                                {
+                                    imp.open = true;
+                                }
+                                if ui.small_button("×").clicked() {
+                                    dismiss = true;
+                                }
+                            });
+                        });
+                });
+            if imp.open || dismiss {
+                imp.ready = None;
             }
         }
         if !imp.open {
@@ -230,7 +312,8 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(515.);
                 ui.spacing_mut().item_spacing.y = 10.;
-                ui.heading("Importar música");
+                ui.heading("Importar playlist");
+                use egui_phosphor::regular as ic;
                 ui.horizontal(|ui| {
                     for (i, (label, color)) in [
                         ("Spotify", Color32::LIGHT_GREEN),
@@ -241,15 +324,45 @@ impl App {
                     .into_iter()
                     .enumerate()
                     {
-                        if ui
-                            .selectable_label(
-                                imp.provider == i,
-                                RichText::new(format!("● {label}")).color(color),
-                            )
-                            .clicked()
-                        {
-                            imp.provider = i
-                        }
+                        let (r, response) = ui.allocate_exact_size(
+                            vec2([103., 122., 148., 104.][i], 38.),
+                            Sense::hover(),
+                        );
+                        let active = imp.provider == i && target(&imp.url).is_some();
+                        let fill = if active {
+                            Color32::from_white_alpha(25)
+                        } else {
+                            Color32::from_white_alpha(8)
+                        };
+                        ui.painter().rect(
+                            r,
+                            11,
+                            fill,
+                            Stroke::new(
+                                1_f32,
+                                if active {
+                                    color
+                                } else {
+                                    Color32::from_white_alpha(28)
+                                },
+                            ),
+                            StrokeKind::Inside,
+                        );
+                        let logo = [
+                            ic::SPOTIFY_LOGO,
+                            ic::APPLE_LOGO,
+                            ic::YOUTUBE_LOGO,
+                            ic::EQUALIZER,
+                        ][i];
+                        view::glyph(ui, r.left_center() + vec2(20., 0.), logo, 22., color);
+                        ui.painter().text(
+                            r.left_center() + vec2(37., 0.),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(13.),
+                            Color32::WHITE,
+                        );
+                        response.on_hover_text("La plataforma se detecta al pegar el enlace");
                     }
                 });
                 ui.label("Pega un enlace público · Hasta 100 canciones visibles");
@@ -280,6 +393,7 @@ impl App {
                             imp.rows.clear();
                             let (tx, rx) = mpsc::channel();
                             imp.rx = Some(rx);
+                            imp.open = false;
                             imp.message = "Buscando coincidencias…".into();
                             let c = ctx.clone();
                             thread::spawn(move || {
@@ -292,7 +406,8 @@ impl App {
                     }
                 });
                 if imp.rx.is_some() {
-                    ui.spinner();
+                    let (r, _) = ui.allocate_exact_size(vec2(504., 7.), Sense::hover());
+                    motion::skeleton(ui, r, 4);
                 }
                 ui.label(&imp.message);
                 if !imp.rows.is_empty() {
@@ -363,5 +478,9 @@ fn public_only() {
             .1,
         "PL123"
     );
-    assert_eq!(parse_page(r#"<script type="application/json">{"uri":"spotify:track:123","title":"A","subtitle":"B"}</script>"#).len(),1);
+    let (name, _) = parse_page(
+        r#"<title>Playlist</title><script type="application/json">{"props":{"entity":{"uri":"spotify:playlist:xyz","title":"Japon top"}}}</script>"#,
+    );
+    assert_eq!(name, "Japon top");
+    assert_eq!(parse_page(r#"<script type="application/json">{"uri":"spotify:track:123","title":"A","subtitle":"B"}</script>"#).1.len(),1);
 }

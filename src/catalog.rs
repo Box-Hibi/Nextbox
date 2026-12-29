@@ -13,7 +13,7 @@ const BASE: &str = "https://music.youtube.com";
 const HOME: &str = "https://music.youtube.com/?hl=es&gl=EC";
 const UA:&str="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone, PartialEq, Hash)]
 pub enum Feed {
     #[default]
     Home,
@@ -55,6 +55,24 @@ fn label(v: &Value) -> &str {
         .unwrap_or("")
         .trim()
 }
+pub fn is_credit(s: &str) -> bool {
+    let text = s.trim().to_lowercase();
+    !matches!(
+        text.as_str(),
+        "" | "canción"
+            | "cancion"
+            | "song"
+            | "vídeo"
+            | "video"
+            | "single"
+            | "álbum"
+            | "album"
+            | "youtube music"
+            | "artista"
+            | "artist"
+    ) && text.chars().any(char::is_alphabetic)
+        || (!text.is_empty() && text.chars().all(|c| c.is_ascii_digit()))
+}
 fn parse_song(v: &Value) -> Option<Song> {
     let col = |n: usize| &v["flexColumns"][n]["musicResponsiveListItemFlexColumnRenderer"]["text"];
     let t = if col(0).is_null() {
@@ -85,10 +103,18 @@ fn parse_song(v: &Value) -> Option<Song> {
         .iter()
         .filter_map(|x| x["runs"].as_array())
         .flatten()
-        .find(|r| channel(r).starts_with("UC"));
+        .find(|r| channel(r).starts_with("UC") && r["text"].as_str().is_some_and(is_credit));
     let artist = run
         .and_then(|r| r["text"].as_str())
-        .or_else(|| sources.iter().map(|x| label(x)).find(|s| !s.is_empty()))
+        .or_else(|| {
+            sources
+                .iter()
+                .flat_map(|x| x["runs"].as_array().into_iter().flatten())
+                .filter_map(|r| r["text"].as_str())
+                .map(str::trim)
+                .find(|s| is_credit(s))
+        })
+        .or_else(|| sources.iter().map(|x| label(x)).find(|s| is_credit(s)))
         .unwrap_or("YouTube Music");
     let art = [
         "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails",
@@ -382,6 +408,10 @@ fn matching_clip(v: &Value, original: &Song) -> Option<String> {
             "videooficial",
             "officialvideo",
             "officialmusicvideo",
+            "videooficialhd",
+            "videoclip",
+            "musicvideo",
+            "officialvideohd",
             "videoclipoficial",
         ] {
             if target == format!("{name}{suffix}") || target == format!("{artist}{name}{suffix}") {
@@ -393,6 +423,19 @@ fn matching_clip(v: &Value, original: &Song) -> Option<String> {
     match v {
         Value::Object(map) => map.values().find_map(|x| matching_clip(x, original)),
         Value::Array(list) => list.iter().find_map(|x| matching_clip(x, original)),
+        _ => None,
+    }
+}
+fn video_row<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
+    if let Some(main) = v
+        .get("playlistPanelVideoRenderer")
+        .filter(|main| main["videoId"].as_str() == Some(id))
+    {
+        return Some(main);
+    }
+    match v {
+        Value::Object(map) => map.values().find_map(|v| video_row(v, id)),
+        Value::Array(list) => list.iter().find_map(|v| video_row(v, id)),
         _ => None,
     }
 }
@@ -410,7 +453,7 @@ pub fn video_id(id: &str) -> Option<String> {
     if let Some(other) = paired(&root, id) {
         return Some(other);
     }
-    let main = find(&root, "playlistPanelVideoRenderer")?;
+    let main = video_row(&root, id)?;
     let song = parse_song(main)?;
     if song.id != id {
         return None;
@@ -1007,6 +1050,14 @@ pub fn region_name(code: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn artist_is_not_the_kind_and_video_matches_the_requested_row() {
+        let row = json!({"videoId":"12345678901","title":{"simpleText":"Azul"},"subtitle":{"runs":[{"text":"Canción"},{"text":" • "},{"text":"Cielo"}]}});
+        assert_eq!(parse_song(&row).unwrap().artist, "Cielo");
+        let root = json!([{"playlistPanelVideoRenderer":{"videoId":"abcdefghijk"}},{"playlistPanelVideoRenderer":row}]);
+        assert_eq!(video_row(&root, "12345678901"), Some(&row));
+        assert!(video_row(&root, "12345678902").is_none());
+    }
     #[test]
     fn match_video_by_artist_and_name() {
         let source = Song {

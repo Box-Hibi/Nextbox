@@ -4,6 +4,7 @@ mod explore;
 mod mini;
 mod notices;
 mod playlists;
+mod radio;
 mod sound;
 use controls::*;
 const PINK: Color32 = Color32::from_rgb(255, 115, 151);
@@ -87,6 +88,7 @@ pub fn configure(ctx: &Context) {
     style.visuals.override_text_color = Some(WHITE);
     style.animation_time = 0.;
     ctx.set_style(style);
+    ctx.on_end_pass("Nextbox ripple", Arc::new(motion::ripple));
 }
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
@@ -198,25 +200,18 @@ fn picture(ui: &Ui, r: Rect, img: Option<&TextureHandle>, radius: u8) {
             radius + 2,
             Color32::from_black_alpha(32),
         );
-        let alpha = if ui.style().animation_time > 0. && ui.is_rect_visible(r) {
-            let key = ui.id().with(("appear", img.id()));
-            let at = ui.input(|i| i.time);
-            let since = ui
-                .ctx()
-                .data_mut(|d| *d.get_temp_mut_or_insert_with(key, || at));
-            let f = ((at - since) / 0.24).clamp(0., 1.);
-            if f < 1. {
-                ui.ctx().request_repaint_after(Duration::from_millis(24));
-            }
-            (120. + 135. * f) as u8
+        let f = if ui.is_rect_visible(r) {
+            motion::reveal(ui, ui.id().with(("appear", img.id(), radius)), 0.)
         } else {
-            255
+            1.
         };
+        let alpha = (60. + 195. * f) as u8;
+        let art = r.shrink((1. - f) * r.width().min(190.) * 0.022);
         Image::new(img)
             .tint(Color32::from_white_alpha(alpha))
             .corner_radius(radius)
-            .paint_at(ui, r);
-    } else {
+            .paint_at(ui, art);
+    } else if !motion::pending(ui, r, radius) {
         block(ui, r, radius, TILE);
         center(
             ui,
@@ -319,7 +314,6 @@ enum Action {
     Enqueue,
     Save,
     Playlist,
-    Radio,
     Download,
     Artist,
     Remove,
@@ -412,7 +406,7 @@ where
     }
     result
 }
-fn dots(ui: &mut Ui, p: Pos2, radio: bool, saved: bool) -> Option<Action> {
+fn dots(ui: &mut Ui, p: Pos2, remote: bool, saved: bool) -> Option<Action> {
     let mut items = vec![
         (ic::PLAY, "Reproducir", Action::Play),
         (ic::QUEUE, "Reproducir después", Action::Next),
@@ -429,17 +423,16 @@ fn dots(ui: &mut Ui, p: Pos2, radio: bool, saved: bool) -> Option<Action> {
         (ic::LIST_PLUS, "Añadir a playlist", Action::Playlist),
         (ic::USERS, "Ver artista", Action::Artist),
     ];
-    if radio {
+    if remote {
         items.push((
             ic::DOWNLOAD_SIMPLE,
             "Descargar / gestionar",
             Action::Download,
         ));
-        items.push((ic::BROADCAST, "Radio de la canción", Action::Radio))
     }
     flyout(ui, p, 32., &items, saved)
 }
-fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<Action> {
+fn track_menu(res: &Response, remote: bool, remove: bool, saved: bool) -> Option<Action> {
     let mut action = res.clicked().then_some(Action::Play);
     res.context_menu(|ui| {
         ui.set_min_width(195.);
@@ -458,12 +451,10 @@ fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<
             ),
             (Action::Playlist, "Guardar en playlist"),
             (Action::Artist, "Ver artista"),
-            (Action::Radio, "Ir a la radio de la canción"),
             (Action::Download, "Descargar / gestionar"),
             (Action::Remove, "Quitar de la cola"),
         ] {
-            if (matches!(item, Action::Radio | Action::Download) && !radio)
-                || (item == Action::Remove && !remove)
+            if (matches!(item, Action::Download) && !remote) || (item == Action::Remove && !remove)
             {
                 continue;
             }
@@ -478,6 +469,7 @@ fn track_menu(res: &Response, radio: bool, remove: bool, saved: bool) -> Option<
 
 #[derive(Default)]
 pub(super) struct Desktop {
+    pub(super) radio: radio::Radio,
     back: Vec<Location>,
     forward: Vec<Location>,
     sleep: Option<Instant>,
@@ -649,6 +641,12 @@ impl App {
                 self.header(ui, w);
                 self.sidebar(ui, rect(8., 64., left, y - 64.));
                 let mid = rect(16. + left, 64., w - left - right - 24., y - 64.);
+                let page_key =
+                    ui.id()
+                        .with(("page-in", self.page, &self.online.feed, self.desk.all));
+                let alpha = motion::transition(ui, page_key);
+                let opacity = ui.opacity();
+                ui.multiply_opacity(0.54 + 0.46 * alpha);
                 if self.page == Page::Artists {
                     self.artists(ui, mid)
                 } else if self.page == Page::Online {
@@ -656,6 +654,7 @@ impl App {
                 } else {
                     self.collection(ui, mid)
                 }
+                ui.set_opacity(opacity);
                 if wide {
                     self.details(ui, rect(w - right, 64., right - 8., y - 64.))
                 }
@@ -695,6 +694,10 @@ impl App {
                 }
             });
 
+        if self.desk.radio.open {
+            self.world(ctx);
+            return;
+        }
         if self.desk.inbox.open {
             self.notices(ctx);
             return;
@@ -1314,14 +1317,7 @@ impl App {
                 top += if r.height() < 470. { 6. } else { 20. };
                 if !small {
                     title(ui, x + 10., top + 17., "Playlists", 17., WHITE, w - 84.);
-                    if btn(
-                        ui,
-                        right - 56.,
-                        top + 17.,
-                        ic::ARROW_LINE_DOWN,
-                        "Importar música",
-                        DIM,
-                    ) {
+                    if btn(ui, right - 56., top + 17., ic::LINK, "Importar música", DIM) {
                         self.desk.importer.open = true;
                         self.desk.filter.clear();
                     }
@@ -1539,11 +1535,6 @@ impl App {
                 self.offline.notice = None;
                 self.request_download(id)
             }
-            Action::Radio => {
-                if let Some(s) = self.db.remote.get(&id) {
-                    self.feed(Feed::Radio(s.id.clone(), s.name.clone()))
-                }
-            }
             Action::Play => {}
             _ => self.edit_queue(id, action),
         }
@@ -1553,7 +1544,6 @@ impl App {
             return;
         };
         match action {
-            Action::Radio => self.feed(Feed::Radio(s.id.clone(), s.name.clone())),
             Action::Play => self.play_online(i),
             Action::Artist => self.feed(Feed::Artist(s.channel.clone(), s.artist.clone())),
             _ => {
@@ -1689,8 +1679,8 @@ impl App {
                 "Duración",
             ];
             let order = self.db.lists[i].order;
-            sort_width = if w > 535. { 152. } else { 37. };
-            let area = rect(x + 142., y - 16., sort_width, 32.);
+            sort_width = 38.;
+            let area = rect(end - sort_width + 4., y - 16., 34., 32.);
             let trigger = hit(ui, area, Sense::click());
             block(
                 ui,
@@ -1709,9 +1699,7 @@ impl App {
                 17.,
                 GREEN,
             );
-            if sort_width > 40. {
-                text(ui, area.left() + 36., y, labels[order], 13., WHITE);
-            }
+            let trigger = trigger.on_hover_text(format!("Ordenar · {}", labels[order]));
             if let Some(k) = sort_menu(ui, &trigger, &labels, order) {
                 self.db.lists[i].descending = k != 0 && k == order && !self.db.lists[i].descending;
                 self.db.lists[i].order = k;
@@ -1722,20 +1710,20 @@ impl App {
         let width = (w * 0.45).min(241.).min(w - 150. - sort_width).max(48.);
         block(
             ui,
-            rect(end - width, y - 17., width, 34.),
+            rect(end - sort_width - width, y - 17., width, 34.),
             6,
             glass::white(17),
         );
         center(
             ui,
-            pos2(end - width + 19., y),
+            pos2(end - sort_width - width + 19., y),
             ic::MAGNIFYING_GLASS,
             18.,
             DIM,
         );
         if field(
             ui,
-            rect(end - width + 35., y - 12., width - 44., 24.),
+            rect(end - sort_width - width + 35., y - 12., width - 44., 24.),
             &mut self.query,
             "Buscar en esta lista",
             "local-filter",
@@ -1905,7 +1893,9 @@ impl App {
             ui,
             x,
             y,
-            if active.is_some() {
+            if self.now.live.is_some() {
+                "Radio"
+            } else if active.is_some() {
                 "En reproducción"
             } else {
                 "Sugerencias"
@@ -1914,6 +1904,18 @@ impl App {
             WHITE,
             w - 106.,
         );
+        if self.now.live.is_some() {
+            center(ui, r.center(), ic::BROADCAST, 57., GREEN);
+            if chip(
+                ui,
+                Rect::from_center_size(r.center() + vec2(0., 60.), vec2(151., 34.)),
+                "Radio del mundo",
+                false,
+            ) {
+                self.desk.radio.open = true;
+            }
+            return;
+        }
         if let Some(id) = active {
             if let Some(a) = dots(
                 ui,
@@ -1946,6 +1948,11 @@ impl App {
         } else if let Some(s) = self.online.songs.get(focus) {
             picture(ui, art, self.online.pics.get(&s.id), 7);
             (s.name.clone(), s.artist.clone())
+        } else if self.online.loading && self.page == Page::Online {
+            motion::skeleton(ui, art, 9);
+            motion::skeleton(ui, rect(x, cy - 8., w * 0.71, 16.), 8);
+            motion::skeleton(ui, rect(x, cy + 20., w * 0.43, 10.), 5);
+            return;
         } else {
             Image::new(&self.logo).paint_at(ui, art.shrink(side * 0.23));
             center(ui, pos2(r.center().x, cy), "Elige una canción", 16., DIM);
@@ -1990,7 +1997,7 @@ impl App {
             return;
         }
         if self.now.loading {
-            ui.put(rect(end - 57., cy - 8., 16., 16.), Spinner::new().size(15.));
+            motion::skeleton(ui, rect(x, cy + 45., w, 4.), 2);
         }
         if let Some(id) = active {
             self.save_button(ui, pos2(end - 13., cy + 9.), id)
@@ -2069,19 +2076,7 @@ impl App {
                 ) {
                     self.open_artist(id)
                 }
-                if area.height() > 151.
-                    && self.db.remote.contains_key(&id)
-                    && button(
-                        ui,
-                        rect(x + 10., top + 114., w - 20., 31.),
-                        ic::BROADCAST,
-                        "Radio de la canción",
-                        false,
-                    )
-                {
-                    self.perform(id, Action::Radio)
-                }
-                if area.height() > 208. {
+                if area.height() > 169. {
                     if let Some(profile) = self.online.profile.as_ref().filter(|p| {
                         (!key.is_empty() && p.channel == key)
                             || p.name.eq_ignore_ascii_case(&artist)
@@ -2089,7 +2084,7 @@ impl App {
                         title(
                             ui,
                             x + 15.,
-                            top + 168.,
+                            top + 129.,
                             &profile.monthly,
                             13.,
                             GREEN,
@@ -2110,7 +2105,7 @@ impl App {
                         .get(id)
                         .filter(|t| !t.album.is_empty() && t.album != "En línea")
                     {
-                        text(ui, x + 15., top + 168., "Álbum", 13., DIM);
+                        text(ui, x + 15., top + 129., "Álbum", 13., DIM);
                         title(ui, x + 15., top + 190., &track.album, 16., WHITE, w - 30.);
                     }
                 }
@@ -2270,6 +2265,67 @@ impl App {
         let span = (w - if w >= 1080. { 596. } else { 530. }).clamp(290., 635.);
         let left = mid - span / 2.;
         let r = rect(16., cy - 28., 56., 56.);
+        if let Some(name) = &self.now.live {
+            let res = hit(ui, rect(16., cy - 28., left - 22., 56.), Sense::click());
+            block(ui, r, 15, Color32::from_rgb(23, 61, 67));
+            center(ui, r.center(), ic::BROADCAST, 26., GREEN);
+            title(ui, 86., cy - 10., name, 15., WHITE, left - 99.);
+            text(
+                ui,
+                86.,
+                cy + 12.,
+                if self.now.loading {
+                    "Conectando…"
+                } else {
+                    "Radio en directo"
+                },
+                13.,
+                GREEN,
+            );
+            if res.clicked() {
+                self.desk.radio.open = true;
+            }
+            let stop = hit(
+                ui,
+                Rect::from_center_size(pos2(mid, cy), Vec2::splat(42.)),
+                Sense::click(),
+            );
+            ui.painter().circle_filled(stop.rect.center(), 21., WHITE);
+            glyph(ui, stop.rect.center(), ic::STOP, 18., BG);
+            if stop.on_hover_text("Detener radio").clicked() {
+                self.toggle();
+            }
+            if button(
+                ui,
+                rect(mid + 45., cy - 17., 126., 34.),
+                ic::GLOBE,
+                "Emisoras",
+                false,
+            ) {
+                self.desk.radio.open = true;
+            }
+            if btn(
+                ui,
+                w - 156.,
+                cy,
+                ic::SPEAKER_HIGH,
+                "Silenciar o activar sonido",
+                DIM,
+            ) {
+                self.muted = !self.muted;
+                self.adjust();
+            }
+            if let Some(v) = slider(
+                ui,
+                rect(w - 130., cy - 12., 100., 24.),
+                if self.muted { 0. } else { self.db.volume() },
+            ) {
+                self.muted = false;
+                self.db.volumes[0] = v;
+                self.adjust();
+            }
+            return;
+        }
         if let Some(id) = self.now.id {
             picture(ui, r, self.art.as_ref().or_else(|| self.texture(id)), 5);
             if hit(ui, r, Sense::click())
@@ -2709,11 +2765,34 @@ fn sort_menu(ui: &mut Ui, res: &Response, labels: &[&str], order: usize) -> Opti
         ui.memory_mut(|m| m.toggle_popup(key));
     }
     egui::popup_below_widget(ui, key, res, PopupCloseBehavior::CloseOnClick, |ui| {
-        ui.set_min_width(158.);
-        labels
-            .iter()
-            .enumerate()
-            .find_map(|(k, l)| ui.selectable_label(k == order, *l).clicked().then_some(k))
+        ui.set_min_width(196.);
+        ui.spacing_mut().item_spacing.y = 3.;
+        let mut chosen = None;
+        for (k, label) in labels.iter().enumerate() {
+            let icon = match *label {
+                "Título" | "Nombre" => ic::TEXT_T,
+                "Artista" => ic::MICROPHONE,
+                "Álbum" => ic::VINYL_RECORD,
+                "Duración" => ic::CLOCK,
+                "Más recientes" => ic::CLOCK_COUNTER_CLOCKWISE,
+                _ => ic::LIST,
+            };
+            let r = band(ui, 32.);
+            let row = hit(ui, r, Sense::click());
+            if row.hovered() || k == order {
+                block(ui, r, 9, glass::white(if row.hovered() { 32 } else { 18 }));
+            }
+            let c = if k == order { GREEN } else { WHITE };
+            center(ui, r.left_center() + vec2(17., 0.), icon, 17., c);
+            text(ui, r.left() + 35., r.center().y, label, 14., c);
+            if k == order {
+                center(ui, r.right_center() - vec2(16., 0.), ic::CHECK, 15., c);
+            }
+            if row.clicked() {
+                chosen = Some(k);
+            }
+        }
+        chosen
     })
     .flatten()
 }

@@ -12,6 +12,7 @@ mod glass;
 mod imports;
 mod library;
 mod media;
+mod motion;
 mod opus;
 mod storage;
 mod stream;
@@ -257,6 +258,10 @@ impl App {
         ));
     }
     fn toggle(&mut self) {
+        if self.now.live.is_some() {
+            self.engine.send(Command::Toggle);
+            return;
+        }
         if self.page == Page::Online && self.now.id.is_none() {
             self.play_online(self.scene.focus);
             return;
@@ -383,6 +388,7 @@ impl App {
         }
     }
     fn draw(&mut self, ctx: &Context) {
+        motion::reduced(ctx, self.db.reduce_motion);
         self.poll(ctx);
         if self.now.id.is_some()
             && ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::M))
@@ -443,6 +449,8 @@ impl App {
             && !self.scene.settings
             && !self.desk.queue_open
             && !self.desk.inbox.open
+            && !self.desk.radio.open
+            && !self.desk.importer.open
             && self.offline.selected.is_none()
             && !ctx.memory(|m| m.any_popup_open())
             && ctx.input(|i| i.key_pressed(Key::Escape))
@@ -457,6 +465,8 @@ impl App {
             && !self.scene.settings
             && !self.desk.queue_open
             && !self.desk.inbox.open
+            && !self.desk.radio.open
+            && !self.desk.importer.open
             && self.offline.selected.is_none()
             && self.adding.is_none()
             && self.new_list.is_none()
@@ -471,6 +481,8 @@ impl App {
             && !ctx.wants_keyboard_input()
             && !self.desk.queue_open
             && !self.desk.inbox.open
+            && !self.desk.radio.open
+            && !self.desk.importer.open
             && self.offline.selected.is_none()
             && self.adding.is_none()
             && self.new_list.is_none()

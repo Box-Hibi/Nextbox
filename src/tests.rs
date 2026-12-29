@@ -128,7 +128,7 @@ fn small_window_controls_and_large_library() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    let y = if app.page == Page::Likes { 124. } else { 195. };
+    let y = 195.;
     click(&ctx, &mut app, pos2(690., y));
     assert!(app.db.likes.contains(&0));
     click(&ctx, &mut app, pos2(55., 194.));
@@ -549,7 +549,8 @@ fn favorite_and_playlist_survive_restart_without_playing() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    let y = if app.page == Page::Likes { 124. } else { 195. };
+    // Seven menu actions, anchored above the first row.
+    let y = 160.;
     click(&ctx, &mut app, pos2(690., y));
     assert!(app.visible.is_empty() && app.db.likes.is_empty());
     assert_eq!(app.db.lists[0].ids, [0]);
