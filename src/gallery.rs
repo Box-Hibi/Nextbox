@@ -12,6 +12,7 @@ pub enum Mode {
 }
 #[derive(Default)]
 pub struct Gallery {
+    url: String,
     pub open: bool,
     pub neighbors: Vec<Id>,
     pub video: video::Video,
@@ -238,6 +239,7 @@ fn card(
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Edit {
+    Link,
     Video,
     Text,
 }
@@ -484,6 +486,20 @@ impl App {
                     ),
                     3,
                 );
+            }
+            if self.gallery.video.error.is_some() && self.now.playing {
+                let t = ui.input(|i| i.time) as f32;
+                for k in 0..35 {
+                    let f = (k as f32 - 17.) / 17.;
+                    let level = if self.db.reduce_motion {
+                        0.35
+                    } else {
+                        ((t * 4. + f * 9.).sin() * 0.24 + (t * 3.1 - f * 14.).cos() * 0.2 + 0.51)
+                            * (1. - f.abs() * 0.7)
+                    };
+                    let bar = l.area(800. + f * 178., 421., 6., 8. + level * 99.);
+                    l.round(bar, 3., Color32::from_white_alpha(160));
+                }
             }
             let msg = self.gallery.video.error.as_deref().unwrap_or_else(|| {
                 if self.cache.items.get(&id).is_some_and(|a| a.clip.is_some()) {
@@ -1005,6 +1021,8 @@ impl App {
         }
         #[derive(Clone, Copy)]
         enum Tool {
+            Link,
+            Retry,
             Mini,
             Download,
             Queue,
@@ -1020,6 +1038,8 @@ impl App {
             (ic::PICTURE_IN_PICTURE, "Minirreproductor", Tool::Mini),
         ];
         if mode == Mode::Video {
+            actions.push((ic::LINK, "Asociar video de YouTube", Tool::Link));
+            actions.push((ic::ARROW_CLOCKWISE, "Reintentar video", Tool::Retry));
             actions.push((ic::FADERS_HORIZONTAL, "Ajustar video", Tool::Video));
             actions.push((
                 ic::SUBTITLES,
@@ -1039,6 +1059,17 @@ impl App {
         }
         actions.push((ic::GEAR_SIX, "Ajustes", Tool::Settings));
         match view::flyout(ui, pos2(right, y), 39. * s, &actions, false) {
+            Some(Tool::Link) => {
+                self.gallery.url = self
+                    .db
+                    .extras
+                    .get(&id)
+                    .and_then(|x| x.video_id.as_ref())
+                    .map(|k| format!("https://youtu.be/{k}"))
+                    .unwrap_or_default();
+                self.gallery.edit = Some(Edit::Link)
+            }
+            Some(Tool::Retry) => self.gallery.video = Default::default(),
             Some(Tool::Mini) => self.desk.mini = true,
             Some(Tool::Download) => {
                 self.offline.notice = None;
@@ -1062,6 +1093,42 @@ impl App {
         };
         let mut done = false;
         let mut changed = false;
+        if edit == Edit::Link {
+            let Some(id) = self.now.id else { return };
+            let r = Modal::new("video-source".into()).show(ctx, |ui| {
+                ui.set_width(380.);
+                ui.heading("Vincular videoclip");
+                ui.label(&self.db.tracks[id].title);
+                ui.add(
+                    TextEdit::singleline(&mut self.gallery.url)
+                        .desired_width(374.)
+                        .hint_text("Enlace de YouTube"),
+                );
+                let found = video::youtube_link(&self.gallery.url);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(found.is_some(), Button::new("Usar video"))
+                        .clicked()
+                    {
+                        self.db.extras.entry(id).or_default().video_id = found;
+                        self.changed();
+                        done = true
+                    }
+                    if ui.button("Búsqueda automática").clicked() {
+                        self.db.extras.entry(id).or_default().video_id = None;
+                        self.changed();
+                        done = true
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        done = true
+                    }
+                });
+            });
+            if done || r.should_close() {
+                self.gallery.edit = None;
+            }
+            return;
+        }
         let p = &mut self.db.player;
         let result = Modal::new("size".into())
             .frame(
@@ -1163,18 +1230,28 @@ impl App {
             );
         }
         let clip = if mode == Mode::Video {
-            self.cache
+            let t = &self.db.tracks[id];
+            let remote = self.db.remote.get(&id);
+            let chosen = self.db.extras.get(&id).and_then(|x| x.video_id.clone());
+            let local = self
+                .cache
                 .items
                 .get(&id)
                 .and_then(|a| a.clip.clone())
-                .map(video::Source::File)
-                .or_else(|| {
-                    self.db
-                        .remote
-                        .get(&id)
-                        .filter(|_| self.db.extras.get(&id).is_none_or(|e| e.clip.is_none()))
-                        .map(|s| video::Source::Catalog(s.id.clone()))
-                })
+                .map(video::Source::File);
+            if chosen.is_none() && local.is_some() {
+                local
+            } else if remote.is_some() || chosen.is_some() {
+                Some(video::Source::Catalog(
+                    remote.map(|s| s.id.clone()).unwrap_or_default(),
+                    t.title.clone(),
+                    t.artist.clone(),
+                    remote.map(|s| s.channel.clone()).unwrap_or_default(),
+                    chosen,
+                ))
+            } else {
+                None
+            }
         } else {
             None
         };

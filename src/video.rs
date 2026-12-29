@@ -4,7 +4,7 @@ type FrameResult = Result<ColorImage, String>;
 #[derive(Clone, PartialEq)]
 pub enum Source {
     File(PathBuf),
-    Catalog(String),
+    Catalog(String, String, String, String, Option<String>),
 }
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
@@ -24,15 +24,35 @@ impl Drop for Video {
 fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::error::Error>> {
     match file {
         Source::File(path) => Ok(native::Reader::open(path)?),
-        Source::Catalog(key) => {
-            let clip = catalog::video_id(key).ok_or("Sin videoclip")?;
-            if !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                // An audio transition has priority. Retry a preempted video lookup once.
-                let urls = match stream::resolve(&clip, "video", stop) {
-                    Err(stream::OFFLINE) if !stop.load(std::sync::atomic::Ordering::Relaxed) => {
-                        stream::resolve(&clip, "video", stop)?
-                    }
-                    result => result?,
+        Source::Catalog(key, title, artist, channel, chosen) => {
+            let mut attempted = vec![];
+            for n in 0..2 {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let pick = if let Some(id) = chosen {
+                    Some(id.clone())
+                } else if n == 0 && !key.is_empty() {
+                    catalog::video_id(key)
+                } else {
+                    catalog::find_video(&catalog::Song {
+                        id: key.clone(),
+                        name: title.clone(),
+                        artist: artist.clone(),
+                        channel: channel.clone(),
+                        art: String::new(),
+                    })
+                };
+                let Some(clip) = pick else { continue };
+                if attempted.contains(&clip) {
+                    continue;
+                }
+                attempted.push(clip.clone());
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(urls) = stream::resolve(&clip, "video", stop) else {
+                    continue;
                 };
                 for url in urls {
                     if stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -76,7 +96,9 @@ impl Video {
                     };
                     if run().is_err() {
                         let _ = results.send(Err(match file {
-                            Source::Catalog(_) => "Sin video compatible. El audio continúa.",
+                            Source::Catalog(..) => {
+                                "Sin clip disponible · Usa ⋯ para asociar un video"
+                            }
                             _ => "No se pudo leer el video. Prueba un MP4 con H.264.",
                         }
                         .into()));
@@ -328,4 +350,34 @@ fn decode_windows_mp4() {
     assert!(pic.pixels[0].r() > 175);
     assert!(reader.frame(0.6).unwrap().is_some());
     assert!(reader.frame(0.1).unwrap().is_some());
+}
+
+pub fn youtube_link(text: &str) -> Option<String> {
+    let u = url::Url::parse(text.trim()).ok()?;
+    if u.scheme() != "https"
+        || u.port().is_some()
+        || u.password().is_some()
+        || !u.username().is_empty()
+    {
+        return None;
+    }
+    let id = match u.host_str()? {
+        "youtu.be" => u.path().strip_prefix('/')?.to_owned(),
+        "youtube.com" | "www.youtube.com" | "music.youtube.com" | "m.youtube.com"
+            if u.path() == "/watch" =>
+        {
+            u.query_pairs().find(|x| x.0 == "v")?.1.into_owned()
+        }
+        _ => return None,
+    };
+    catalog::valid_id(&id).then_some(id)
+}
+#[test]
+fn clip_links() {
+    assert_eq!(
+        youtube_link("https://youtu.be/abcdefghijk?t=1").as_deref(),
+        Some("abcdefghijk")
+    );
+    assert!(youtube_link("https://10.0.0.1/watch?v=abcdefghijk").is_none());
+    assert!(youtube_link("https://youtube.com.evil.me/watch?v=abcdefghijk").is_none())
 }

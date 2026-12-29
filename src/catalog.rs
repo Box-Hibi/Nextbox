@@ -340,7 +340,18 @@ fn album_songs(root: &Value) -> Vec<Song> {
 }
 
 fn version_for(a: &ureq::Agent, version: &mut String) -> Fallible<()> {
+    static RECENT: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+        std::sync::Mutex::new(None);
     if version.is_empty() {
+        if let Some((_, text)) = RECENT
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .filter(|(t, _)| t.elapsed().as_secs() < 900)
+        {
+            *version = text;
+            return Ok(());
+        }
         let html = String::from_utf8(read(a.get(HOME).call()?, 4_000_000)?)?;
         *version = html
             .split_once("\"INNERTUBE_CLIENT_VERSION\":\"")
@@ -348,6 +359,9 @@ fn version_for(a: &ureq::Agent, version: &mut String) -> Fallible<()> {
             .filter(|s| s.len() < 64 && s.chars().all(|c| c.is_ascii_digit() || c == '.'))
             .ok_or("Falta versión")?
             .into();
+        if let Ok(mut g) = RECENT.lock() {
+            *g = Some((std::time::Instant::now(), version.clone()));
+        }
     }
     Ok(())
 }
@@ -397,11 +411,17 @@ fn matching_clip(v: &Value, original: &Song) -> Option<String> {
             || (!original.channel.is_empty()
                 && !other.channel.is_empty()
                 && original.channel != other.channel)
-            || normalize(&other.artist) != artist
+            || normalize(&other.artist).trim_end_matches("vevo") != artist.trim_end_matches("vevo")
         {
             return None;
         }
-        let name = normalize(&original.name);
+        let name = normalize(
+            original
+                .name
+                .split(" (Official Audio)")
+                .next()
+                .unwrap_or(&original.name),
+        );
         let target = normalize(&other.name);
         for suffix in [
             "",
@@ -464,15 +484,35 @@ pub fn video_id(id: &str) -> Option<String> {
     if matches!(kind, "MUSIC_VIDEO_TYPE_OMV" | "MUSIC_VIDEO_TYPE_UGC") {
         return Some(id.into());
     }
-    let query = json!({"query":format!("{} {} video oficial",song.artist,song.name),
-        "context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
-    let response = a
-        .post(&format!("{BASE}/youtubei/v1/search?prettyPrint=false"))
-        .set("Origin", BASE)
-        .send_json(query)
-        .ok()?;
-    let rows = serde_json::from_slice(&read(response, 6_000_000).ok()?).ok()?;
-    matching_clip(&rows, &song)
+    None
+}
+pub fn find_video(song: &Song) -> Option<String> {
+    let a = agent().ok()?;
+    let mut version = String::new();
+    version_for(&a, &mut version).ok()?;
+    for params in ["EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D", ""] {
+        let mut query = json!({"query":format!("{} {} video oficial",song.artist,song.name),"context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
+        if !params.is_empty() {
+            query["params"] = params.into();
+        }
+        let Ok(response) = a
+            .post(&format!("{BASE}/youtubei/v1/search?prettyPrint=false"))
+            .set("Origin", BASE)
+            .send_json(query)
+        else {
+            continue;
+        };
+        let Some(rows) = read(response, 6_000_000)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+        else {
+            continue;
+        };
+        if let Some(id) = matching_clip(&rows, song) {
+            return Some(id);
+        }
+    }
+    None
 }
 fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData> {
     version_for(a, version)?;
@@ -1196,4 +1236,11 @@ pub fn match_title(a: &ureq::Agent, v: &mut String, title: &str, artist: &str) -
             && (artist_key.is_empty()
                 || !x.is_empty() && (x.contains(&artist_key) || artist_key.contains(&x)))
     })
+}
+pub fn remote_search(q: &str) -> Vec<Song> {
+    agent()
+        .ok()
+        .and_then(|a| load(&a, &Feed::Search(q.into()), &mut String::new()).ok())
+        .map(|x| x.0.into_iter().take(40).collect())
+        .unwrap_or_default()
 }

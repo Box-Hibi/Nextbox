@@ -111,15 +111,18 @@ impl App {
         let left = self.offline.wait.len();
         Area::new("download-strip".into())
             .order(Order::Foreground)
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-16., -88.))
+            .anchor(
+                Align2::RIGHT_TOP,
+                vec2(-106., if self.desk.importer.busy() { 54. } else { 7. }),
+            )
             .show(ctx, |ui| {
                 Frame::window(ui.style())
                     .corner_radius(13)
-                    .inner_margin(12)
+                    .inner_margin(7)
                     .show(ui, |ui| {
-                        ui.set_width(242.);
+                        ui.set_width((ctx.screen_rect().width() * 0.305 - 119.).clamp(127., 232.));
                         ui.horizontal(|ui| {
-                            ui.label(format!("Descargando  {pct}%  ·  {left} en cola"));
+                            ui.label(format!("{pct}% · {left} en cola"));
                             if ui
                                 .small_button("×")
                                 .on_hover_text("Cancelar pista")
@@ -127,12 +130,12 @@ impl App {
                             {
                                 job.stop.store(true, Relaxed);
                             }
-                            if left > 0 && ui.small_button("Parar").clicked() {
+                            if left > 0 && ui.small_button("Fin").clicked() {
                                 job.stop.store(true, Relaxed);
                                 self.offline.wait.clear();
                             }
                         });
-                        ui.add(Label::new(&self.db.tracks[job.id].title).truncate());
+
                         ui.add(ProgressBar::new(pct as f32 / 100.).desired_height(4.));
                     });
             });
@@ -175,6 +178,21 @@ impl App {
         self.offline.wait.push_back(id);
         self.note("Descarga en cola");
         self.changed();
+    }
+    pub fn remove_saved(&mut self, id: Id) -> bool {
+        if !self.db.offline.contains(&id) {
+            return false;
+        }
+        let Some(key) = self.db.remote.get(&id).map(|v| &v.id) else {
+            return false;
+        };
+        if existing(key).is_none_or(|p| fs::remove_file(p).is_ok()) {
+            self.db.offline.remove(&id);
+            self.changed();
+            true
+        } else {
+            false
+        }
     }
     pub fn download_dialog(&mut self, ctx: &Context, id: Id) {
         let Some(song) = self.db.remote.get(&id) else {

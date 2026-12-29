@@ -202,6 +202,10 @@ impl ApplicationHandler<()> for Desktop {
         }
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if self.app.updates.exit {
+            events.exit();
+            return;
+        }
         #[cfg(windows)]
         if let Some(bar) = &mut self.bar {
             bar.update(&mut self.app);

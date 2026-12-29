@@ -54,16 +54,28 @@ pub fn ripple(ctx: &Context) {
         return;
     }
     let p = ctx.layer_painter(wave.layer).with_clip_rect(wave.bounds);
-    let reach = (wave.bounds.size().length() * 0.68).clamp(18., 110.);
-    let radius = 3. + reach * (1. - (1. - t).powi(3));
+    // Inscribe the halo in the control. A rectangular scissor cuts a circular button at its corners.
+    let reach = (wave.bounds.height().min(wave.bounds.width()) * 0.5 - 2.).min(34.);
+    if reach <= 3. {
+        return;
+    }
+    let center = wave.bounds.center();
+    let origin = pos2(
+        wave.origin.x.clamp(
+            wave.bounds.left() + reach + 2.,
+            wave.bounds.right() - reach - 2.,
+        ),
+        center.y,
+    );
+    let radius = 3. + (reach - 3.) * (1. - (1. - t).powi(3));
     let alpha = (1. - t).powi(2);
     p.circle_filled(
-        wave.origin,
+        origin,
         radius,
         Color32::from_rgba_unmultiplied(75, 222, 215, (85. * alpha) as u8),
     );
     p.circle_stroke(
-        wave.origin,
+        origin,
         radius,
         Stroke::new(1.7_f32, Color32::from_white_alpha((169. * alpha) as u8)),
     );
@@ -257,7 +269,8 @@ mod tests {
                 });
             });
             out.shapes.iter().find_map(|s| match &s.shape {
-                Shape::Circle(c) if c.center == origin => {
+                Shape::Circle(c) if c.center == pos2(70., 70.) => {
+                    assert!(c.radius <= 18.);
                     assert_eq!(s.clip_rect.width(), 76.);
                     Some(c.radius)
                 }

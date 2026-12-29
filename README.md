@@ -1,8 +1,14 @@
 # Nextbox para Windows
 
-Versión 0.12.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.13.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Cambios de esta versión
+
+Abre **Ajustes → Nextbox Connect**, activa la interfaz privada, pulsa **Vincular teléfono** y escanea el QR con Android. Confirma el vínculo en la PC. Para configurar las actualizaciones entra en **Ajustes → Actualizar**. Consulta [protocolo, pruebas y firma](CONNECT.md).
+
+Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. En Video usa **⋯ → Asociar video de YouTube** para elegir un clip por enlace o volver a la búsqueda automática. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
+
+## Interfaz y radio
 
 Las portadas y los resultados aparecen con una transición breve. El brillo recorre las siluetas visibles mientras carga el contenido. Se detiene tras dos pasadas si falta una imagen. La onda al pulsar dura 420 ms. En **Ajustes → Reducir movimiento** puedes desactivar estos efectos.
 
@@ -12,7 +18,7 @@ La importación de playlists trabaja en segundo plano. Pulsa el aviso superior p
 
 ## Probar la versión portable
 
-En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última prueba privada. Extrae el ZIP completo y abre **Nextbox.exe**. Mantén la carpeta **motor** junto al ejecutable. Incluye el entorno que necesita el adaptador y funciona sin instalar Python ni Node por separado. Esta compilación privada carece de firma digital.
+En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última prueba privada. Extrae el ZIP completo y abre **Nextbox.exe**. Mantén la carpeta **motor** junto al ejecutable. Incluye el entorno que necesita el adaptador y funciona sin instalar Python ni Node por separado. La firma Ed25519 del paquete es independiente de Authenticode. Windows puede indicar editor desconocido.
 
 ## Reproductor
 

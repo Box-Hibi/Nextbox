@@ -71,7 +71,8 @@ impl App {
             inbox.rx = None;
         }
         let hit = btn(ui, x, 30., ic::BELL, "Avisos", WHITE);
-        if self.db.seen_version != env!("CARGO_PKG_VERSION")
+        if self.updates.available()
+            || self.db.seen_version != env!("CARGO_PKG_VERSION")
             || inbox.feed.iter().any(|n| !self.db.seen.contains(&n.id))
         {
             ui.painter().circle_filled(pos2(x + 7., 22.), 3.5, GREEN);
@@ -102,6 +103,13 @@ impl App {
                 ui.set_width(415.);
                 ui.spacing_mut().item_spacing.y = 11.;
                 close = heading(ui, "Notificaciones");
+                if self.updates.available()
+                    && ui.button("Nueva versión disponible · Actualizar").clicked()
+                {
+                    self.updates.open = true;
+                    self.scene.settings = true;
+                    close = true;
+                }
                 let r = band(ui, 84.);
                 glass::field(ui, r, glass::DEFAULT, 2., true);
                 ui.painter()

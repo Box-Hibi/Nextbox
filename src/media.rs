@@ -188,6 +188,8 @@ fn accent(pic: &ColorImage) -> Color32 {
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Extras {
     #[serde(default)]
+    pub video_id: Option<String>,
+    #[serde(default)]
     pub sync_ms: i32,
     pub lyric: Option<PathBuf>,
     pub clip: Option<PathBuf>,

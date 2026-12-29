@@ -68,28 +68,6 @@ fn counter(s: &str) -> String {
     }
 }
 impl App {
-    fn song_buttons(&self, ui: &mut Ui, p: Pos2, i: usize) -> Choice {
-        let saved = self.saved(i);
-        let mut a = None;
-        if btn(
-            ui,
-            p.x - 38.,
-            p.y,
-            ic::HEART,
-            if saved {
-                "Quitar de Favoritas"
-            } else {
-                "Guardar en Favoritas"
-            },
-            if saved { PINK } else { DIM },
-        ) {
-            a = Some((i, Action::Save))
-        }
-        if btn(ui, p.x, p.y, ic::LIST_PLUS, "Añadir a playlist", DIM) {
-            a = Some((i, Action::Playlist))
-        }
-        a
-    }
     pub(super) fn song_line(&self, ui: &mut Ui, row: Rect, i: usize) -> Choice {
         let s = &self.online.songs[i];
         let x = row.left();
@@ -197,7 +175,7 @@ impl App {
         .or(action)
     }
     fn feature(&mut self, ui: &mut Ui, r: Rect) -> Choice {
-        let count = self.online.songs.len().min(3);
+        let count = self.online.songs.len().min(5);
         self.desk.featured %= count;
         let now = ui.input(|i| i.time);
         if self.desk.slide_at <= 0.
@@ -230,7 +208,13 @@ impl App {
             .unwrap_or(glass::DEFAULT);
         let mut paint = ui.new_child(UiBuilder::new().max_rect(r));
         paint.set_clip_rect(ui.clip_rect().intersect(r));
-        glass::field(&paint, r, palette, 1.8, true);
+        glass::field(
+            &paint,
+            r.expand2(vec2(0., 54.)).with_max_y(r.bottom()),
+            palette,
+            1.8,
+            true,
+        );
         let dx = if !self.db.reduce_motion
             && self.desk.slide_start > 0.
             && now - self.desk.slide_start < 0.48
@@ -240,7 +224,7 @@ impl App {
         } else {
             0.
         };
-        let x = r.left() + dx * 0.45 + if count > 1 { 48. } else { 28. };
+        let x = r.left() + dx * 0.45 + 28.;
         let y = r.top();
         let h = r.height();
         let d = (h - 38.).min(r.width() * 0.30);
@@ -286,27 +270,16 @@ impl App {
             action = Some((i, Action::Play))
         }
         if count > 1 {
-            for (x, icon, label, step) in [
-                (r.left() + 21., ic::CARET_LEFT, "Anterior", count - 1),
-                (r.right() - 21., ic::CARET_RIGHT, "Siguiente", 1),
-            ] {
-                if btn(ui, x, r.center().y, icon, label, WHITE) {
-                    self.desk.slide_start = now;
-                    self.desk.featured = (i + step) % count;
-                    self.desk.slide_at = now + 3.8;
-                    ui.ctx().request_repaint();
-                }
-            }
-            let dots = count.min(3);
+            let dots = count.min(5);
             let first = i.saturating_sub(1).min(count - dots);
             for k in first..first + dots {
                 let p = pos2(
-                    r.center().x + ((k - first) as f32 - (dots - 1) as f32 / 2.) * 16.,
+                    r.center().x + ((k - first) as f32 - (dots - 1) as f32 / 2.) * 12.,
                     r.bottom() - 13.,
                 );
                 let resp = hit(
                     ui,
-                    Rect::from_center_size(p, vec2(15., 20.)),
+                    Rect::from_center_size(p, vec2(12., 20.)),
                     Sense::click(),
                 );
                 block(
@@ -332,7 +305,9 @@ impl App {
         if self.now.id.is_none() && i != self.desk.featured {
             self.scene.focus = self.desk.featured;
         }
-        self.song_buttons(ui, pos2(x + 209., row), i).or(action)
+        dots(ui, pos2(x + 167., row), true, self.saved(i))
+            .map(|item| (i, item))
+            .or(action)
     }
     pub(super) fn explore(&mut self, ui: &mut Ui, r: Rect) {
         let home = self.online.feed == Feed::Home && !self.desk.all;
@@ -351,6 +326,19 @@ impl App {
             self.online.feed.title()
         };
         block(ui, r, 12, PANEL);
+        if home && count > 0 {
+            let current = self.desk.featured % count;
+            let palette = self
+                .online
+                .colors
+                .get(&self.online.songs[current].id)
+                .copied()
+                .unwrap_or(glass::DEFAULT);
+            let h = (r.height() * 0.33).clamp(183., 252.);
+            let mut bg = ui.new_child(UiBuilder::new().max_rect(r));
+            bg.set_clip_rect(r.with_max_y(r.top() + 54.).intersect(ui.clip_rect()));
+            glass::field(&bg, r.with_max_y(r.top() + 54. + h), palette, 1.8, true);
+        }
         title(
             ui,
             x,
@@ -573,18 +561,6 @@ impl App {
                                 WHITE,
                                 w - 150.,
                             );
-                            if k == 0
-                                && chip(
-                                    ui,
-                                    rect(x + w - 111., top - 16., 111., 32.),
-                                    &format!("Ver todo · {count}"),
-                                    false,
-                                )
-                            {
-                                self.desk.back.push(self.location());
-                                self.desk.forward.clear();
-                                self.desk.all = true;
-                            }
                             top += 29.;
                         }
                         let area = rect(x + (k % cols) as f32 * pitch, top, size, size + 57.);

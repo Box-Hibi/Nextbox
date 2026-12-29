@@ -52,6 +52,7 @@ pub enum Command {
 }
 #[derive(Clone, Default)]
 pub struct Status {
+    pub index: usize,
     pub live: Option<String>,
     pub id: Option<Id>,
     pub playing: bool,
@@ -139,6 +140,25 @@ fn advance(at: usize, len: usize, repeat: Repeat, automatic: bool) -> Option<usi
 }
 impl Player {
     fn play(&mut self, audio: impl Source + Send + 'static) -> Result<(), String> {
+        #[cfg(test)]
+        if std::env::var_os("NEXTBOX_TEST_DIR").is_some() {
+            let (mixer, mut output) = rodio::mixer::mixer(1, 8000);
+            let sink = Sink::connect_new(&mixer);
+            sink.set_volume(self.volume);
+            self.status.duration = audio.total_duration().unwrap_or_default().as_secs_f32();
+            sink.append(Equalizer::new(audio, self.eq.clone()));
+            thread::spawn(move || loop {
+                for _ in 0..80 {
+                    if output.next().is_none() {
+                        return;
+                    }
+                }
+                thread::sleep(Duration::from_millis(10));
+            });
+            self.sink = Some(sink);
+            self.status.playing = true;
+            return Ok(());
+        }
         if self.stream.is_none() {
             self.stream = Some(
                 OutputStreamBuilder::open_default_stream()
@@ -332,7 +352,7 @@ impl Player {
     }
     fn preflight(&mut self) {
         if self.status.live.is_some()
-            || self.status.pos < 0.65
+            || self.status.pos < 0.22
             || self.warmed.is_some()
             || !self.status.playing
         {
@@ -421,7 +441,10 @@ impl Player {
             Jump(i) => self.start(i),
             Reorder(id, q) => {
                 if self.status.id == Some(id) {
-                    if let Some(index) = q.iter().position(|x| x.0 == id) {
+                    if let Some(index) = (q.get(self.index).is_some_and(|x| x.0 == id))
+                        .then_some(self.index)
+                        .or_else(|| q.iter().position(|x| x.0 == id))
+                    {
                         self.queue = q;
                         self.index = index;
                         self.warmed = None;
@@ -545,6 +568,7 @@ impl Player {
             if let Some(s) = &self.sink {
                 self.status.pos = s.get_pos().as_secs_f32();
             }
+            self.status.index = self.index;
             *out.lock().unwrap() = self.status.clone();
             if changed {
                 ctx.request_repaint();

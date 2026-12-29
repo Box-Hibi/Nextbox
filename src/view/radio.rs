@@ -63,10 +63,13 @@ pub(crate) struct Radio {
     rows: Vec<Station>,
     rx: Option<Receiver<Vec<Station>>>,
     angle: f32,
+    zoom: f32,
+    tilt: f32,
     stopped: bool,
     started: bool,
     search: String,
 }
+#[cfg(test)]
 fn project(lat: f32, lon: f32, angle: f32) -> Option<Vec2> {
     let (a, b) = lat.to_radians().sin_cos();
     let (x, z) = (lon.to_radians() + angle).sin_cos();
@@ -90,71 +93,88 @@ impl Radio {
     fn globe(&mut self, ui: &mut Ui, r: Rect, reduce: bool) -> Option<usize> {
         let hit = hit(ui, r, Sense::click_and_drag()).on_hover_cursor(CursorIcon::Grab);
         let center = r.center();
-        let rad = r.width() * 0.47;
+        if hit.hovered() {
+            let dy = ui.input(|i| i.smooth_scroll_delta.y);
+            if dy.abs() > 0.1 {
+                self.zoom = (self.zoom.max(1.) * (dy * 0.005).exp()).clamp(1., 5.);
+                self.stopped = true
+            }
+        }
+        let rad = r.width() * 0.47 * self.zoom.max(1.);
         if hit.dragged() {
             self.angle += hit.drag_delta().x / rad;
+            self.tilt = (self.tilt + hit.drag_delta().y / rad).clamp(-1.43, 1.43);
             self.stopped = true;
         }
         if !self.stopped && !reduce && !hit.hovered() {
-            self.angle += ui.input(|i| i.stable_dt.min(0.1)) * 0.18;
-            ui.ctx().request_repaint_after(Duration::from_millis(40));
+            self.angle += ui.input(|i| i.stable_dt.min(0.1)) * 0.08;
+            ui.ctx().request_repaint_after(Duration::from_millis(85));
         }
-        let p = ui.painter();
-        for i in 0..18 {
-            let d = i as f32 / 18.;
-            p.circle_filled(
-                center + vec2(-0.16, -0.26) * d * rad,
-                rad * (1. - d * 0.5),
-                Color32::from_rgb(12, 33 + (29. * d) as u8, 47 + (21. * d) as u8),
-            );
-        }
-        p.circle_stroke(
-            center,
-            rad,
-            Stroke::new(1.3_f32, GREEN.gamma_multiply(0.65)),
-        );
-        for lat in (-75..=75).step_by(15) {
-            let (a, b) = (lat as f32).to_radians().sin_cos();
-            p.line_segment(
-                [center + vec2(-b, -a) * rad, center + vec2(b, -a) * rad],
-                Stroke::new(1_f32, glass::white(25)),
-            );
-        }
-        for lon in (-180..180).step_by(20) {
-            let points: Vec<_> = (-90..=90)
-                .step_by(4)
-                .filter_map(|lat| project(lat as f32, lon as f32, self.angle))
-                .map(|v| center + v * rad)
-                .collect();
-            if !points.is_empty() {
-                p.add(Shape::line(points, Stroke::new(1_f32, glass::white(30))));
-            }
-        }
-        // Simplified coastline guides. Clip each line segment at the horizon
-        // so a hidden continent never cuts across the visible hemisphere.
-        for outline in COASTS {
-            let mut line = vec![];
-            for edge in outline.windows(2) {
-                let (lon, lat) = edge[0];
-                let (x, y) = edge[1];
-                for i in 0..6 {
-                    let f = i as f32 / 6.;
-                    if let Some(v) = project(lat + (y - lat) * f, lon + (x - lon) * f, self.angle) {
-                        line.push(center + v * rad);
-                    } else if !line.is_empty() {
-                        p.add(Shape::line(
-                            std::mem::take(&mut line),
-                            Stroke::new(1.2_f32, GREEN.gamma_multiply(0.42)),
-                        ));
+        let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+        let (st, ct) = self.tilt.sin_cos();
+        let point = |lat: f32, lon: f32| {
+            let (y, b) = lat.to_radians().sin_cos();
+            let (x, z) = (lon.to_radians() + self.angle).sin_cos();
+            (y * st + b * z * ct >= 0. && lat.abs() <= 90. && lon.abs() <= 180.)
+                .then(|| center + vec2(b * x, -y * ct + b * z * st) * rad)
+        };
+        p.circle_filled(center, rad, Color32::from_rgb(10, 24, 41));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let lon = 180. - (now % 86400) as f32 / 240.;
+        let day = (now / 86400) as f32 % 365.2422;
+        let dec = (23.44 * ((day - 80.) * std::f32::consts::TAU / 365.2422).sin()).to_radians();
+        let light = |lat: f32, x: f32| {
+            lat.to_radians().sin() * dec.sin()
+                + lat.to_radians().cos() * dec.cos() * (x - lon).to_radians().cos()
+        };
+        let step = if rad > 250. { 2 } else { 4 };
+        let mut mesh = egui::epaint::Mesh::default();
+        for lat in (-90..90).step_by(step) {
+            for x in (-180..180).step_by(step) {
+                let (f, g) = (lat as f32, x as f32);
+                let d = step as f32;
+                let mut poly = vec![];
+                for (u, v) in [(f, g), (f + d, g), (f + d, g + d), (f, g + d)] {
+                    if let Some(pt) = point(u, v) {
+                        poly.push((pt, light(u, v)))
                     }
                 }
+                if poly.len() != 4 {
+                    continue;
+                }
+                let j = mesh.vertices.len() as u32;
+                for (pos, t) in poly {
+                    let t = (t * 2. + 0.45).clamp(0., 1.);
+                    mesh.colored_vertex(
+                        pos,
+                        Color32::from_rgb(11, 28 + (t * 54.) as u8, 52 + (t * 60.) as u8),
+                    );
+                }
+                mesh.add_triangle(j, j + 1, j + 2);
+                mesh.add_triangle(j, j + 2, j + 3);
             }
-            if !line.is_empty() {
+        }
+        p.add(mesh);
+        let mut line = Vec::new();
+        for &(x, y) in COASTS.iter() {
+            if let Some(pos) = point(y, x) {
+                line.push(pos)
+            } else if line.len() > 1 {
                 p.add(Shape::line(
-                    line,
-                    Stroke::new(1.2_f32, GREEN.gamma_multiply(0.42)),
+                    std::mem::take(&mut line),
+                    Stroke::new(1.15, Color32::from_rgb(131, 207, 205)),
                 ));
+            } else {
+                line.clear()
             }
+        }
+        p.circle_stroke(center, rad, Stroke::new(1.5, GREEN.gamma_multiply(0.55)));
+        if let Some(sun) = point(dec.to_degrees(), lon) {
+            p.circle_filled(sun, 8., Color32::from_white_alpha(44));
+            p.circle_filled(sun, 4., Color32::from_rgb(255, 216, 124));
         }
         let mut nearest = None;
         let mut limit = 14.;
@@ -162,8 +182,7 @@ impl Radio {
             let (Some(lat), Some(lon)) = (s.geo_lat, s.geo_long) else {
                 continue;
             };
-            if let Some(v) = project(lat, lon, self.angle) {
-                let at = center + v * rad;
+            if let Some(at) = point(lat, lon).filter(|p| r.contains(*p)) {
                 p.circle_filled(at, 4., GREEN.gamma_multiply(0.18));
                 p.circle_filled(at, 1.9, GREEN);
                 if let Some(point) = hit.hover_pos() {
@@ -259,11 +278,34 @@ impl App {
                 {
                     radio.stopped = !radio.stopped;
                 }
+                for (j, (ic, tip, delta)) in [
+                    (ic::MINUS, "Alejar", 0.8),
+                    (ic::PLUS, "Acercar", 1.25),
+                    (ic::ARROW_CLOCKWISE, "Restablecer", 0.),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if btn(
+                        ui,
+                        main.left() + 212. + j as f32 * 34.,
+                        globe.bottom() + 19.,
+                        ic,
+                        tip,
+                        WHITE,
+                    ) {
+                        radio.zoom = (radio.zoom.max(1.) * delta).clamp(1., 5.);
+                        if *delta == 0. {
+                            radio.tilt = 0.;
+                            radio.angle = 1.28;
+                        }
+                    }
+                }
                 text(
                     ui,
                     main.left() + 43.,
                     globe.bottom() + 19.,
-                    "Arrastra para girar el globo",
+                    "Día y noche · UTC",
                     13.,
                     DIM,
                 );
@@ -388,111 +430,16 @@ fn globe_culls_back_and_invalid_coordinates() {
     assert!(project(100., 10., 0.).is_none());
 }
 
-// Longitude, latitude. Station positions always come from the directory.
-const COASTS: &[&[(f32, f32)]] = &[
-    &[
-        (-167., 66.),
-        (-140., 70.),
-        (-95., 73.),
-        (-82., 64.),
-        (-92., 56.),
-        (-80., 52.),
-        (-65., 59.),
-        (-53., 47.),
-        (-72., 41.),
-        (-81., 31.),
-        (-80., 25.),
-        (-89., 30.),
-        (-97., 26.),
-        (-96., 19.),
-        (-85., 21.),
-        (-77., 8.),
-        (-87., 11.),
-        (-106., 22.),
-        (-122., 37.),
-        (-125., 49.),
-        (-140., 59.),
-        (-160., 55.),
-        (-167., 66.),
-    ],
-    &[
-        (-77., 8.),
-        (-67., 11.),
-        (-49., 0.),
-        (-35., -6.),
-        (-40., -22.),
-        (-53., -33.),
-        (-65., -43.),
-        (-67., -55.),
-        (-75., -48.),
-        (-71., -20.),
-        (-81., -6.),
-        (-77., 8.),
-    ],
-    &[
-        (-51., 60.),
-        (-62., 77.),
-        (-31., 83.),
-        (-17., 76.),
-        (-41., 61.),
-        (-51., 60.),
-    ],
-    &[
-        (-17., 15.),
-        (-6., 35.),
-        (11., 37.),
-        (24., 32.),
-        (33., 31.),
-        (44., 11.),
-        (51., 12.),
-        (41., -2.),
-        (40., -16.),
-        (32., -26.),
-        (21., -35.),
-        (12., -19.),
-        (9., 3.),
-        (-6., 5.),
-        (-17., 15.),
-    ],
-    &[
-        (-9., 37.),
-        (-8., 44.),
-        (2., 49.),
-        (13., 55.),
-        (6., 61.),
-        (27., 71.),
-        (47., 67.),
-        (98., 77.),
-        (145., 70.),
-        (177., 65.),
-        (159., 54.),
-        (138., 46.),
-        (121., 31.),
-        (106., 19.),
-        (104., 3.),
-        (95., 20.),
-        (86., 20.),
-        (78., 8.),
-        (67., 24.),
-        (56., 26.),
-        (45., 13.),
-        (35., 30.),
-        (27., 39.),
-        (14., 42.),
-        (8., 44.),
-        (-9., 37.),
-    ],
-    &[
-        (114., -22.),
-        (131., -12.),
-        (141., -17.),
-        (145., -11.),
-        (154., -28.),
-        (145., -39.),
-        (130., -32.),
-        (116., -35.),
-        (114., -22.),
-    ],
-    &[(129., 31.), (140., 36.), (144., 45.)],
-    &[(-5., 50.), (-6., 58.), (1., 52.), (-5., 50.)],
-];
+// Natural Earth, 1:110m land. A blank line separates polygons.
+static COASTS: std::sync::LazyLock<Vec<(f32, f32)>> = std::sync::LazyLock::new(|| {
+    include_str!("../../assets/land.txt")
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let Some((x, y)) = line.split_once(' ') else {
+                return (320., 320.);
+            };
+            (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect()
+});

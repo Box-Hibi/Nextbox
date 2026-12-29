@@ -117,8 +117,72 @@ pub struct Importer {
     download: bool,
     filter: String,
     provider: usize,
+    textures: std::collections::HashMap<String, TextureHandle>,
+    thumbs: Option<Receiver<(String, ColorImage)>>,
+    services: Vec<TextureHandle>,
+}
+impl Importer {
+    pub fn busy(&self) -> bool {
+        self.ready.is_some() || self.rx.is_some()
+    }
+}
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+const PAGE: &str = "https://box-hibi.github.io/nextbox/#v1_";
+pub fn share(db: &Library, k: usize) -> Result<String, &'static str> {
+    use std::io::Write;
+    let list = &db.lists[k];
+    let mut songs = vec![];
+    for i in db.ordered_songs(k) {
+        let Some(s) = db.remote.get(&i) else { continue };
+        if !catalog::valid_id(&s.id) {
+            continue;
+        }
+        songs.push(json!({"id":format!("https://www.youtube.com/watch?v={}",s.id),"kind":"song","duration":db.tracks[i].seconds.min(86400),"source":"YouTube","title":s.name.chars().take(180).collect::<String>(),"artist":s.artist.chars().take(140).collect::<String>()}));
+    }
+    if songs.is_empty() {
+        return Err("La playlist no contiene canciones públicas.");
+    }
+    let payload=json!({"format":"nyx-playlist-1","name":list.name.chars().take(100).collect::<String>(),"tracks":songs}).to_string();
+    let large = "La lista supera el límite de enlaces de Android.";
+    if payload.len() > 240000 || songs.len() > 1000 {
+        return Err(large);
+    }
+    let mut zip = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    zip.write_all(payload.as_bytes()).map_err(|_| large)?;
+    let encoded = URL_SAFE_NO_PAD.encode(zip.finish().map_err(|_| large)?);
+    if encoded.len() > 1897 {
+        return Err(large);
+    }
+    Ok(format!("{PAGE}{encoded}"))
+}
+fn switch(ui: &mut Ui, on: &mut bool) {
+    let (r, res) = ui.allocate_exact_size(vec2(40., 23.), Sense::click());
+    if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        *on = !*on
+    }
+    ui.painter().rect_filled(
+        r,
+        12,
+        if *on {
+            Color32::from_rgb(95, 226, 215)
+        } else {
+            Color32::from_gray(70)
+        },
+    );
+    ui.painter().circle_filled(
+        r.center() + vec2(if *on { 8. } else { -8. }, 0.),
+        8.,
+        if *on {
+            Color32::from_gray(20)
+        } else {
+            Color32::WHITE
+        },
+    );
 }
 fn target(url: &str) -> Option<(usize, String)> {
+    if let Some(id) = url.trim().strip_prefix(PAGE) {
+        return (id.len() <= 1897 && id.len() >= 8).then(|| (4, id.to_string()));
+    }
     let u = url::Url::parse(url.trim()).ok()?;
     if url.len() > 2048
         || u.scheme() != "https"
@@ -162,6 +226,27 @@ fn target(url: &str) -> Option<(usize, String)> {
 }
 fn fetch(kind: usize, url: String) -> Batch {
     let fail = "La plataforma no entregó una lista pública legible.";
+    if kind == 4 {
+        let buf = URL_SAFE_NO_PAD.decode(url).map_err(|_| fail)?;
+        let mut data = Vec::new();
+        flate2::read::ZlibDecoder::new(buf.as_slice())
+            .take(240001)
+            .read_to_end(&mut data)
+            .map_err(|_| fail)?;
+        if data.len() > 240000 {
+            return Err(fail.into());
+        }
+        let (name, rows) =
+            connect::actions::playlist(&serde_json::from_slice(&data).map_err(|_| fail)?)
+                .ok_or(fail)?;
+        let n = rows.len();
+        let songs: Vec<_> = rows
+            .into_iter()
+            .filter_map(|(s, _)| catalog::valid_id(&s.id).then_some(s))
+            .collect();
+        let skipped = n - songs.len();
+        return Ok((name, songs, skipped));
+    }
     if kind == 2 {
         return catalog::playlist_metadata(&url)
             .map(|(n, s)| (n, s, 0))
@@ -227,6 +312,26 @@ impl App {
                 imp.rx = None;
                 match data {
                     Ok((name, songs, skipped)) => {
+                        imp.textures.clear();
+                        let (send, recv) = mpsc::sync_channel(4);
+                        imp.thumbs = Some(recv);
+                        let pics: Vec<_> = songs
+                            .iter()
+                            .take(100)
+                            .map(|s| (s.id.clone(), s.art.clone()))
+                            .collect();
+                        let wake = ctx.clone();
+                        thread::spawn(move || {
+                            let Ok(a) = catalog::agent() else { return };
+                            for (id, url) in pics {
+                                if let Some(pic) = catalog::cached_cover(&a, &url, 60) {
+                                    if send.send((id, pic)).is_err() {
+                                        break;
+                                    }
+                                    wake.request_repaint()
+                                }
+                            }
+                        });
                         imp.name = name.chars().take(80).collect();
                         imp.rows = songs.into_iter().map(|s| (true, s)).collect();
                         imp.message = if imp.rows.is_empty() {
@@ -245,7 +350,7 @@ impl App {
                     let ready = if imp.rows.is_empty() {
                         imp.message.as_str()
                     } else {
-                        "Playlist lista · Revisar canciones"
+                        "Revisar playlist"
                     };
                     imp.ready = Some(ready.to_string());
                 }
@@ -253,18 +358,27 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(200));
             }
         }
+        if let Some(rx) = &imp.thumbs {
+            for (id, pic) in rx.try_iter().take(8) {
+                imp.textures.insert(
+                    id,
+                    ctx.load_texture("import-art", pic, TextureOptions::LINEAR),
+                );
+            }
+        }
+        let room = (ctx.screen_rect().width() * 0.305 - 125.).clamp(121., 245.);
         if imp.rx.is_some() && !imp.open {
             Area::new("importing".into())
                 .order(Order::Foreground)
-                .anchor(Align2::RIGHT_TOP, vec2(-16., 57.))
+                .anchor(Align2::RIGHT_TOP, vec2(-106., 7.))
                 .show(ctx, |ui| {
                     Frame::window(ui.style())
                         .corner_radius(15)
-                        .inner_margin(13)
+                        .inner_margin(7)
                         .show(ui, |ui| {
-                            ui.set_width(226.);
-                            ui.label("Buscando canciones de la playlist…");
-                            let (r, _) = ui.allocate_exact_size(vec2(224., 6.), Sense::hover());
+                            ui.set_width(room);
+                            ui.label("Importando…");
+                            let (r, _) = ui.allocate_exact_size(vec2(room, 4.), Sense::hover());
                             motion::skeleton(ui, r, 3);
                         });
                 });
@@ -273,17 +387,22 @@ impl App {
             let mut dismiss = false;
             Area::new("import-ready".into())
                 .order(Order::Foreground)
-                .anchor(Align2::RIGHT_TOP, vec2(-16., 57.))
+                .anchor(Align2::RIGHT_TOP, vec2(-106., 7.))
                 .show(ctx, |ui| {
                     Frame::window(ui.style())
                         .corner_radius(15)
-                        .inner_margin(13)
+                        .inner_margin(7)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.set_max_width(295.);
+                                ui.set_max_width(room);
                                 if ui
                                     .button(
-                                        RichText::new(ready).color(Color32::from_rgb(95, 226, 215)),
+                                        RichText::new(if room < 200. {
+                                            "Revisar"
+                                        } else {
+                                            ready.as_str()
+                                        })
+                                        .color(Color32::from_rgb(95, 226, 215)),
                                     )
                                     .clicked()
                                 {
@@ -313,7 +432,38 @@ impl App {
                 ui.set_width(515.);
                 ui.spacing_mut().item_spacing.y = 10.;
                 ui.heading("Importar playlist");
-                use egui_phosphor::regular as ic;
+                if imp.services.is_empty() {
+                    let inks = [
+                        (30, 215, 96),
+                        (255, 66, 100),
+                        (255, 36, 52),
+                        (175, 101, 255),
+                    ];
+                    let masks = include_str!("../assets/services.txt")
+                        .lines()
+                        .filter(|s| !s.starts_with("# "))
+                        .collect::<Vec<_>>();
+                    for (rows, (r, g, b)) in masks.chunks_exact(56).zip(inks) {
+                        let mut pixels = Vec::new();
+                        for row in rows {
+                            for c in row.bytes() {
+                                let a = match c {
+                                    b'#' => 255,
+                                    b'+' => 191,
+                                    b':' => 128,
+                                    b'.' => 64,
+                                    _ => 0,
+                                };
+                                pixels.extend_from_slice(&[r, g, b, a]);
+                            }
+                        }
+                        imp.services.push(ctx.load_texture(
+                            "provider",
+                            ColorImage::from_rgba_unmultiplied([56, 56], &pixels),
+                            TextureOptions::LINEAR,
+                        ));
+                    }
+                }
                 ui.horizontal(|ui| {
                     for (i, (label, color)) in [
                         ("Spotify", Color32::LIGHT_GREEN),
@@ -348,13 +498,15 @@ impl App {
                             ),
                             StrokeKind::Inside,
                         );
-                        let logo = [
-                            ic::SPOTIFY_LOGO,
-                            ic::APPLE_LOGO,
-                            ic::YOUTUBE_LOGO,
-                            ic::EQUALIZER,
-                        ][i];
-                        view::glyph(ui, r.left_center() + vec2(20., 0.), logo, 22., color);
+                        if let Some(icon) = imp.services.get(i) {
+                            Image::new(icon).paint_at(
+                                ui,
+                                Rect::from_center_size(
+                                    r.left_center() + vec2(20., 0.),
+                                    vec2(23., 23.),
+                                ),
+                            );
+                        }
                         ui.painter().text(
                             r.left_center() + vec2(37., 0.),
                             Align2::LEFT_CENTER,
@@ -365,7 +517,7 @@ impl App {
                         response.on_hover_text("La plataforma se detecta al pegar el enlace");
                     }
                 });
-                ui.label("Pega un enlace público · Hasta 100 canciones visibles");
+                ui.label("Pega un enlace público o un enlace de Nextbox");
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(
@@ -424,14 +576,36 @@ impl App {
                         for (on, s) in &mut imp.rows {
                             let text = format!("{} · {}", s.name, s.artist);
                             if text.to_lowercase().contains(&q) {
-                                ui.checkbox(on, text);
+                                ui.horizontal(|ui| {
+                                    let (r, _) =
+                                        ui.allocate_exact_size(vec2(34., 34.), Sense::hover());
+                                    if let Some(pic) = imp
+                                        .textures
+                                        .get(&s.id)
+                                        .or_else(|| self.online.pics.get(&s.id))
+                                    {
+                                        Image::new(pic).corner_radius(6).paint_at(ui, r);
+                                    } else {
+                                        motion::skeleton(ui, r, 6);
+                                    }
+                                    ui.allocate_ui(vec2(383., 34.), |ui| {
+                                        ui.add(
+                                            Label::new(RichText::new(&s.name).strong()).truncate(),
+                                        );
+                                        ui.add(
+                                            Label::new(RichText::new(&s.artist).weak().small())
+                                                .truncate(),
+                                        );
+                                    });
+                                    switch(ui, on);
+                                });
                             }
                         }
                     });
-                    ui.checkbox(
-                        &mut imp.download,
-                        "Descargar también el audio que tengo permiso de guardar",
-                    );
+                    ui.horizontal(|ui| {
+                        switch(ui, &mut imp.download);
+                        ui.label("Descargar las pistas autorizadas");
+                    });
                     let n = imp.rows.iter().filter(|x| x.0).count();
                     save = ui
                         .add_enabled(
@@ -483,4 +657,24 @@ fn public_only() {
     );
     assert_eq!(name, "Japon top");
     assert_eq!(parse_page(r#"<script type="application/json">{"uri":"spotify:track:123","title":"A","subtitle":"B"}</script>"#).1.len(),1);
+}
+
+#[test]
+fn link_roundtrip() {
+    let mut db = Library::default();
+    let i = db.add_list("Japón").unwrap();
+    let id = db.register(&Song {
+        id: "12345678901".into(),
+        name: "Prueba".into(),
+        artist: "Luz".into(),
+        art: String::new(),
+        channel: String::new(),
+    });
+    db.lists[i].ids = vec![id, id];
+    let link = share(&db, i).unwrap();
+    let (k, p) = target(&link).unwrap();
+    let (n, s, _) = fetch(k, p).unwrap();
+    assert_eq!(n, "Japón");
+    assert_eq!(s.len(), 2);
+    assert_eq!(s[1].id, "12345678901");
 }

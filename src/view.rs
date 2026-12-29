@@ -407,6 +407,9 @@ where
     result
 }
 fn dots(ui: &mut Ui, p: Pos2, remote: bool, saved: bool) -> Option<Action> {
+    row_menu(ui, p, remote, saved, false)
+}
+fn row_menu(ui: &mut Ui, p: Pos2, remote: bool, saved: bool, playlist: bool) -> Option<Action> {
     let mut items = vec![
         (ic::PLAY, "Reproducir", Action::Play),
         (ic::QUEUE, "Reproducir después", Action::Next),
@@ -429,6 +432,9 @@ fn dots(ui: &mut Ui, p: Pos2, remote: bool, saved: bool) -> Option<Action> {
             "Descargar / gestionar",
             Action::Download,
         ));
+    }
+    if playlist {
+        items.push((ic::MINUS_CIRCLE, "Quitar de esta playlist", Action::Remove));
     }
     flyout(ui, p, 32., &items, saved)
 }
@@ -469,6 +475,7 @@ fn track_menu(res: &Response, remote: bool, remove: bool, saved: bool) -> Option
 
 #[derive(Default)]
 pub(super) struct Desktop {
+    selected: Option<(usize, std::collections::HashSet<Id>)>,
     pub(super) radio: radio::Radio,
     back: Vec<Location>,
     forward: Vec<Location>,
@@ -828,6 +835,14 @@ impl App {
             self.storage.show(ctx);
             return;
         }
+        if self.updates.open {
+            self.updates.settings(ctx);
+            return;
+        }
+        if self.connect.open {
+            self.connect.settings(ctx);
+            return;
+        }
         if !self.scene.settings {
             return;
         }
@@ -845,6 +860,24 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 8.;
                 let (bar, _) = ui.allocate_exact_size(vec2(472., 28.), Sense::hover());
                 title(ui, bar.left(), bar.center().y, "Ajustes", 23., WHITE, 320.);
+                if ui
+                    .put(
+                        rect(bar.right() - 138., bar.top(), 104., 28.),
+                        Button::new("Actualizar").corner_radius(12),
+                    )
+                    .clicked()
+                {
+                    self.updates.open = true;
+                }
+                if ui
+                    .put(
+                        rect(bar.right() - 290., bar.top(), 145., 28.),
+                        Button::new("Nextbox Connect").corner_radius(12),
+                    )
+                    .clicked()
+                {
+                    self.connect.open = true;
+                }
                 if btn(ui, bar.right() - 14., bar.center().y, ic::X, "Cerrar", DIM) {
                     close = true
                 }
@@ -1131,6 +1164,19 @@ impl App {
 
 impl App {
     fn header(&mut self, ui: &mut Ui, w: f32) {
+        if self.connect.online
+            && btn(
+                ui,
+                166.,
+                30.,
+                ic::DEVICE_MOBILE,
+                "Control remoto activo",
+                GREEN,
+            )
+        {
+            self.scene.settings = true;
+            self.connect.open = true;
+        }
         let mid = 78.;
         Image::new(&self.logo).paint_at(ui, rect(mid - 17., 13., 34., 34.));
         if hit(ui, rect(mid - 20., 10., 40., 40.), Sense::click())
@@ -1486,7 +1532,16 @@ impl App {
             if page == Page::Library { GREEN } else { WHITE },
         );
     }
-    fn sync_queue(&mut self, id: Id) {
+    pub(super) fn sync_queue(&mut self, id: Id) {
+        if let Some(order) = &self.connect.ordered {
+            let mut a = order.clone();
+            let mut b = self.queue.clone();
+            a.sort_unstable();
+            b.sort_unstable();
+            if a != b {
+                self.connect.ordered = None;
+            }
+        }
         self.engine.send(Command::Reorder(
             id,
             self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
@@ -1707,7 +1762,50 @@ impl App {
                 self.changed();
             }
         }
-        let width = (w * 0.45).min(241.).min(w - 150. - sort_width).max(48.);
+        if let Page::List(k) = self.page {
+            if self.desk.selected.as_ref().is_some_and(|v| v.0 != k) {
+                self.desk.selected = None;
+            }
+            if btn(
+                ui,
+                end - 54.,
+                y,
+                ic::CHECKS,
+                "Seleccionar canciones",
+                if self.desk.selected.is_some() {
+                    GREEN
+                } else {
+                    DIM
+                },
+            ) {
+                self.desk.selected = if self.desk.selected.is_some() {
+                    None
+                } else {
+                    Some((k, Default::default()))
+                };
+            }
+            sort_width += 38.;
+            if flyout(
+                ui,
+                pos2(x + 164., y),
+                32.,
+                &[(ic::LINK, "Compartir enlace", ())],
+                false,
+            )
+            .is_some()
+            {
+                match crate::imports::share(&self.db, k) {
+                    Ok(link) => {
+                        ui.ctx().copy_text(link);
+                        self.note("Enlace de Nextbox copiado")
+                    }
+                    Err(e) => self.note(e),
+                }
+            }
+        } else {
+            self.desk.selected = None
+        }
+        let width = (w * 0.45).min(241.).min(w - 190. - sort_width).max(48.);
         block(
             ui,
             rect(end - sort_width - width, y - 17., width, 34.),
@@ -1734,12 +1832,66 @@ impl App {
         }
         let album = x + w * 0.52;
         let show_album = w >= 570.;
-        text(ui, x + 12., y + 50., "#", 14., DIM);
-        text(ui, x + 43., y + 50., "Título", 14., DIM);
-        if show_album {
-            text(ui, album, y + 50., "Álbum", 14., DIM);
+        if let Some((k, set)) = &mut self.desk.selected {
+            let n = set.len();
+            if chip(
+                ui,
+                rect(x, y + 34., 95., 30.),
+                &format!("Todas · {n}"),
+                false,
+            ) {
+                if n == self.visible.len() {
+                    set.clear()
+                } else {
+                    *set = self.visible.iter().copied().collect()
+                }
+            }
+            let mut op = 0;
+            for (j, label) in ["Descargar", "Borrar copias", "Quitar de lista"]
+                .iter()
+                .enumerate()
+            {
+                if chip(
+                    ui,
+                    rect(x + 100. + j as f32 * 107., y + 34., 103., 30.),
+                    label,
+                    false,
+                ) && n > 0
+                {
+                    op = j + 1
+                }
+            }
+            if op > 0 {
+                let (k, ids) = (*k, set.clone());
+                let mut count = 0;
+                for id in self.visible.clone().into_iter().filter(|v| ids.contains(v)) {
+                    if op == 1 && self.db.remote.contains_key(&id) && !self.db.offline.contains(&id)
+                    {
+                        self.request_download(id);
+                        count += 1;
+                    }
+                    if op == 2 && self.remove_saved(id) {
+                        count += 1;
+                    }
+                }
+                if op == 3 {
+                    self.db.lists[k].ids.retain(|v| !ids.contains(v));
+                    self.changed();
+                    count = n;
+                }
+                self.desk.selected = None;
+                self.filter();
+                self.note(format!("Canciones procesadas · {count}"));
+                return;
+            }
+        } else {
+            text(ui, x + 12., y + 50., "#", 14., DIM);
+            text(ui, x + 43., y + 50., "Título", 14., DIM);
+            if show_album {
+                text(ui, album, y + 50., "Álbum", 14., DIM);
+            }
+            center(ui, pos2(end - 68., y + 50.), ic::CLOCK, 17., DIM);
         }
-        center(ui, pos2(end - 68., y + 50.), ic::CLOCK, 17., DIM);
         block(ui, rect(x, y + 67., w, 1.), 0, glass::white(37));
         if self.visible.is_empty() {
             let msg = if !self.query.is_empty() {
@@ -1780,23 +1932,18 @@ impl App {
                     let cy = row.center().y;
                     let res = ui.interact(
                         row.with_max_x(end - 128.),
-                        ui.id().with(("song", id)),
+                        ui.id().with(("song", i, id)),
                         Sense::click_and_drag(),
                     );
                     if matches!(self.page, Page::List(_)) {
                         if let Some(from) = drop_target(ui, &res, &mut self.desk.studio.track, id) {
                             reorder = Some((from, id));
                         }
-                        if btn(
-                            ui,
-                            end - 109.,
-                            cy,
-                            ic::MINUS_CIRCLE,
-                            "Quitar de esta playlist",
-                            DIM,
-                        ) {
-                            remove = Some(id);
-                        }
+                    }
+                    if self.db.offline.contains(&id) {
+                        glyph(ui, pos2(end - 107., cy), ic::DOWNLOAD_SIMPLE, 17., GREEN);
+                        hit(ui, rect(end - 119., cy - 12., 24., 24.), Sense::hover())
+                            .on_hover_text("Disponible sin conexión");
                     }
                     let current = self.now.id == Some(id);
                     if res.hovered() || current {
@@ -1807,10 +1954,37 @@ impl App {
                             glass::white(if res.hovered() { 25 } else { 12 }),
                         );
                     }
-                    if res.hovered() {
+                    if let Some((_, set)) = &mut self.desk.selected {
+                        if res.clicked() && !set.remove(&id) {
+                            set.insert(id);
+                        }
+                        let yes = set.contains(&id);
+                        glyph(
+                            ui,
+                            pos2(x + 16., cy),
+                            if yes { ic::CHECK_CIRCLE } else { ic::CIRCLE },
+                            19.,
+                            if yes { GREEN } else { DIM },
+                        );
+                    } else if res.hovered() {
                         glyph(ui, pos2(x + 16., cy), ic::PLAY, 17., WHITE)
                     } else if current && self.now.playing {
-                        glyph(ui, pos2(x + 16., cy), ic::EQUALIZER, 19., GREEN)
+                        let t = if self.db.reduce_motion {
+                            0.
+                        } else {
+                            ui.ctx().request_repaint_after(Duration::from_millis(65));
+                            ui.input(|i| i.time) as f32
+                        };
+                        for j in 0..4 {
+                            let h = 5.
+                                + (t * (3.8 + j as f32 * 0.5) + j as f32 * 1.42).sin().abs() * 12.;
+                            block(
+                                ui,
+                                rect(x + 8. + j as f32 * 4.7, cy - h / 2., 2.8, h),
+                                2,
+                                GREEN,
+                            );
+                        }
                     } else {
                         center(ui, pos2(x + 16., cy), &(i + 1).to_string(), 14., DIM)
                     }
@@ -1841,19 +2015,27 @@ impl App {
                         13.,
                         DIM,
                     );
+                    if self.desk.selected.is_some() {
+                        continue;
+                    }
                     let saved = self.db.likes.contains(&id);
                     if let Some(action) =
                         track_menu(&res, self.db.remote.contains_key(&id), false, saved)
                     {
                         select = Some((i, action));
                     }
-                    if let Some(a) = dots(
+                    if let Some(a) = row_menu(
                         ui,
                         pos2(end - 22., cy),
                         self.db.remote.contains_key(&id),
                         saved,
+                        matches!(self.page, Page::List(_)),
                     ) {
-                        select = Some((i, a));
+                        if a == Action::Remove {
+                            remove = Some(id)
+                        } else {
+                            select = Some((i, a));
+                        }
                     }
                 }
             });
@@ -2221,16 +2403,8 @@ impl App {
         }
     }
     pub(super) fn mix_queue(&mut self) {
-        if let Some(id) = self.now.id {
-            if let Some(k) = self.queue.iter().position(|&i| i == id) {
-                if k + 2 >= self.queue.len() {
-                    self.note("No quedan suficientes canciones para mezclar.");
-                    return;
-                }
-                fastrand::shuffle(&mut self.queue[k + 1..]);
-                self.sync_queue(id);
-                self.note("Se mezclaron las canciones siguientes.");
-            }
+        if self.now.id.is_some() {
+            self.set_shuffle(self.connect.ordered.is_none());
         } else if self.page == Page::Online && !self.online.songs.is_empty() {
             self.queue = self
                 .online
@@ -2401,7 +2575,11 @@ impl App {
             row,
             ic::SHUFFLE,
             "Mezclar las siguientes",
-            DIM,
+            if self.connect.ordered.is_some() {
+                GREEN
+            } else {
+                DIM
+            },
         ) {
             self.mix_queue()
         }

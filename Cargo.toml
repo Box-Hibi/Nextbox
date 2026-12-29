@@ -1,11 +1,19 @@
 [package]
 name = "nextbox"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
 publish = false
 description = "Nextbox para Windows"
 
 [dependencies]
+tungstenite = {version="0.26",default-features=false,features=["handshake"]}
+rcgen="0.13"
+rustls={version="0.23",default-features=false,features=["ring","tls12","std"]}
+qrcode={version="0.14",default-features=false}
+ring="0.17"
+base64="0.22"
+flate2="1"
+if-addrs="0.13"
 egui = "0.31.1"
 egui-winit = { version = "0.31.1", default-features=false, features=["x11","clipboard"] }
 winit = {version="0.30",default-features=false,features=["x11","rwh_06"]}
@@ -26,7 +34,7 @@ walkdir = "2"
 directories = "6"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = {version="0.61.2",features=["Win32_UI_Controls_Dialogs","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_Security","Win32_System_JobObjects","Win32_Foundation","Win32_System_Threading"]}
+windows-sys = {version="0.61.2",features=["Win32_UI_Controls_Dialogs","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_Security_Cryptography","Win32_Security","Win32_System_JobObjects","Win32_Foundation","Win32_System_Threading"]}
 windows = { version="0.54", features=["Win32_Foundation","Win32_Media_MediaFoundation","Win32_System_Com","Win32_System_Variant","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
 libloading = "0.8.9"
 

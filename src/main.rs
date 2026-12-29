@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod audio_cache;
 mod catalog;
+mod connect;
 mod downloads;
 mod engine;
 mod equalizer;
@@ -18,6 +19,8 @@ mod storage;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod updates;
+mod vault;
 mod video;
 mod view;
 
@@ -43,6 +46,8 @@ enum Page {
 }
 
 struct App {
+    updates: updates::Updates,
+    connect: connect::Connect,
     db: Library,
     path: Option<PathBuf>,
     engine: Engine,
@@ -113,6 +118,8 @@ impl App {
         engine.eq.set(&db.eq);
         audio_cache::ENABLED.store(db.disk_audio, std::sync::atomic::Ordering::Release);
         let mut app = Self {
+            updates: Default::default(),
+            connect: connect::Connect::init(path.as_ref(), ctx),
             db,
             path,
             engine,
@@ -252,6 +259,7 @@ impl App {
         self.start_queue(index);
     }
     fn start_queue(&mut self, index: usize) {
+        self.connect.ordered = None;
         self.engine.send(Command::Start(
             self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
             index,
@@ -295,6 +303,10 @@ impl App {
         self.changed();
     }
     fn poll(&mut self, ctx: &Context) {
+        self.updates.poll(ctx);
+        if std::mem::take(&mut self.updates.notify) {
+            self.note("Nueva versión disponible · Abre la campana para actualizar");
+        }
         self.online.poll(ctx);
         self.download_poll(ctx);
         self.imports_ui(ctx);
@@ -323,6 +335,7 @@ impl App {
             }
         }
         self.now = next;
+        self.remote_poll(ctx);
         self.cache.drain(ctx);
         for (id, item) in &mut self.cache.items {
             if let Some(song) = self.db.remote.get(id) {

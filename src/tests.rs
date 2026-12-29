@@ -515,11 +515,22 @@ fn favorite_and_playlist_survive_restart_without_playing() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    // Featured song: heart and list controls have their own pointer targets.
-    click(&ctx, &mut app, pos2(431., 259.));
+    // Featured actions are now inside the three-dot menu.
+    click(&ctx, &mut app, pos2(427., 259.));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(330., 135.));
     assert_eq!(app.db.likes.len(), 1);
     assert!(app.queue.is_empty());
-    click(&ctx, &mut app, pos2(469., 259.));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(427., 259.));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, 850., 545., vec![]);
+    }
+    click(&ctx, &mut app, pos2(330., 171.));
     assert_eq!(app.adding, Some(0));
     for _ in 0..4 {
         frame(&ctx, &mut app, 850., 545., vec![]);
