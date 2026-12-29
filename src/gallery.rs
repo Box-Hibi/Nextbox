@@ -1272,7 +1272,7 @@ impl App {
         let age = if self.db.reduce_motion || self.gallery.past.is_none() {
             1.
         } else {
-            ((ctx.input(|i| i.time) - self.gallery.since) / 0.67).clamp(0., 1.) as f32
+            ((ctx.input(|i| i.time) - self.gallery.since) / 0.43).clamp(0., 1.) as f32
         };
         if age < 1. {
             ctx.request_repaint();

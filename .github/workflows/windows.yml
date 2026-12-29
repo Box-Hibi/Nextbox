@@ -73,13 +73,37 @@ jobs:
               if (!$p.WaitForExit(2000)) { $p.Kill() }
             }
           }
+      - name: Crear y probar el instalador de escritorio
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $iscc scripts\nextbox.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP "Nextbox Installer Test"
+          $p = Start-Process .\Nextbox-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode) { throw "Instalación fallida $($p.ExitCode)" }
+          foreach ($file in 'Nextbox.exe','motor\node.exe','motor\python\python.exe','unins000.exe') {
+            if (!(Test-Path (Join-Path $dir $file))) { throw "No instalado $file" }
+          }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nextbox.lnk'
+          if (!(Test-Path $shortcut)) { throw 'Falta acceso directo' }
+          $dest = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+          if ($dest -ne (Join-Path $dir 'Nextbox.exe')) { throw 'Destino incorrecto' }
+          if ((Get-FileHash $dest).Hash -ne (Get-FileHash dist/Nextbox.exe).Hash) { throw 'Exe incorrecto' }
+          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($p.ExitCode -or (Test-Path $shortcut)) { throw 'Error al desinstalar' }
+          "Installer SHA256 $((Get-FileHash Nextbox-Setup.exe).Hash)"
       - name: Guardar la beta en el repositorio privado
         if: github.event.repository.private && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/connect-pc-13')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "windows-0.13.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $tag = "windows-0.14.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           $zip = 'Nextbox-Windows-x64.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path dist).Path, (Join-Path $PWD $zip))
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD $zip))
@@ -90,6 +114,6 @@ jobs:
           } finally { $archive.Dispose() }
           $hash = (Get-FileHash $zip).Hash
           "ZIP | $((Get-Item $zip).Length) bytes | SHA256 $hash"
-          gh release create $tag $zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Extrae el ZIP y abre Nextbox.exe. Nextbox Connect v1, controles de playlist, radio y búsqueda de videoclips. Para actualizar, abre Ajustes y Actualizar. Conserva la carpeta motor junto a Nextbox.exe. Firma Ed25519 del paquete en signed-windows/windows.sig tras la validación. Sin certificado Authenticode. SHA256 del ZIP $hash"
+          gh release create $tag $zip Nextbox-Setup.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Instala Nextbox-Setup.exe para crear los accesos directos. El ZIP sirve para actualizar y para uso portable. Nextbox Connect v1, controles de playlist, radio y búsqueda de videoclips. Para actualizar, abre Ajustes y Actualizar. Conserva la carpeta motor junto a Nextbox.exe. Firma Ed25519 del paquete en signed-windows/windows.sig tras la validación. Sin certificado Authenticode. SHA256 del ZIP $hash"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets,url

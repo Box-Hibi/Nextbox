@@ -2,6 +2,7 @@
 mod audio_cache;
 mod catalog;
 mod connect;
+mod continuation;
 mod downloads;
 mod engine;
 mod equalizer;
@@ -46,6 +47,7 @@ enum Page {
 }
 
 struct App {
+    more: continuation::Continuation,
     updates: updates::Updates,
     connect: connect::Connect,
     db: Library,
@@ -125,6 +127,7 @@ impl App {
             engine,
             now: Status::default(),
             repeat: Repeat::Off,
+            more: Default::default(),
             queue: vec![],
             page: if cfg!(test) {
                 Page::Library
@@ -259,6 +262,7 @@ impl App {
         self.start_queue(index);
     }
     fn start_queue(&mut self, index: usize) {
+        self.more = Default::default();
         self.connect.ordered = None;
         self.engine.send(Command::Start(
             self.queue.iter().map(|&i| (i, self.db.input(i))).collect(),
@@ -336,6 +340,7 @@ impl App {
         }
         self.now = next;
         self.remote_poll(ctx);
+        self.continue_music(ctx);
         self.cache.drain(ctx);
         for (id, item) in &mut self.cache.items {
             if let Some(song) = self.db.remote.get(id) {

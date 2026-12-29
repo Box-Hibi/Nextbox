@@ -333,6 +333,18 @@ impl App {
                             }
                         });
                         imp.name = name.chars().take(80).collect();
+                        let base = imp.name.clone();
+                        let mut n = 2;
+                        while self
+                            .db
+                            .lists
+                            .iter()
+                            .any(|l| l.name.eq_ignore_ascii_case(imp.name.trim()))
+                        {
+                            imp.name = format!("{} ({n})", base.trim());
+                            n += 1;
+                        }
+                        imp.open = true;
                         imp.rows = songs.into_iter().map(|s| (true, s)).collect();
                         imp.message = if imp.rows.is_empty() {
                             "Sin coincidencias. Comprueba que la lista sea pública.".into()
@@ -429,9 +441,12 @@ impl App {
                     .corner_radius(20),
             )
             .show(ctx, |ui| {
-                ui.set_width(515.);
+                let width = (ctx.screen_rect().width() - 160.).clamp(532., 705.);
+                ui.set_width(width);
+                ui.spacing_mut().interact_size.y = 34.;
+                ui.style_mut().visuals.widgets.inactive.corner_radius = CornerRadius::same(10);
                 ui.spacing_mut().item_spacing.y = 10.;
-                ui.heading("Importar playlist");
+                ui.label(RichText::new("Importar playlist").size(26.).strong());
                 if imp.services.is_empty() {
                     let inks = [
                         (30, 215, 96),
@@ -517,17 +532,22 @@ impl App {
                         response.on_hover_text("La plataforma se detecta al pegar el enlace");
                     }
                 });
-                ui.label("Pega un enlace público o un enlace de Nextbox");
+                ui.weak("Nextbox o enlace público");
                 ui.horizontal(|ui| {
+                    let input = ui.add_enabled(
+                        imp.rx.is_none(),
+                        TextEdit::singleline(&mut imp.url)
+                            .desired_width(width - 188.)
+                            .hint_text("Pega aquí el enlace de la playlist"),
+                    );
                     if ui
-                        .add_enabled(
-                            imp.rx.is_none(),
-                            TextEdit::singleline(&mut imp.url)
-                                .desired_width(377.)
-                                .hint_text("https://…"),
-                        )
-                        .changed()
+                        .add_enabled(imp.rx.is_none(), Button::new("Pegar"))
+                        .clicked()
                     {
+                        input.request_focus();
+                        ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+                    }
+                    if input.changed() {
                         imp.rows.clear();
                         imp.message.clear();
                         imp.download = false;
@@ -545,7 +565,7 @@ impl App {
                             imp.rows.clear();
                             let (tx, rx) = mpsc::channel();
                             imp.rx = Some(rx);
-                            imp.open = false;
+                            imp.open = true;
                             imp.message = "Buscando coincidencias…".into();
                             let c = ctx.clone();
                             thread::spawn(move || {
@@ -561,7 +581,9 @@ impl App {
                     let (r, _) = ui.allocate_exact_size(vec2(504., 7.), Sense::hover());
                     motion::skeleton(ui, r, 4);
                 }
-                ui.label(&imp.message);
+                if !imp.message.is_empty() {
+                    ui.colored_label(Color32::from_rgb(120, 227, 212), &imp.message);
+                }
                 if !imp.rows.is_empty() {
                     ui.horizontal(|ui| {
                         ui.text_edit_singleline(&mut imp.name);
@@ -572,36 +594,39 @@ impl App {
                         );
                     });
                     let q = imp.filter.to_lowercase();
-                    ScrollArea::vertical().max_height(150.).show(ui, |ui| {
-                        for (on, s) in &mut imp.rows {
-                            let text = format!("{} · {}", s.name, s.artist);
-                            if text.to_lowercase().contains(&q) {
-                                ui.horizontal(|ui| {
-                                    let (r, _) =
-                                        ui.allocate_exact_size(vec2(34., 34.), Sense::hover());
-                                    if let Some(pic) = imp
-                                        .textures
-                                        .get(&s.id)
-                                        .or_else(|| self.online.pics.get(&s.id))
-                                    {
-                                        Image::new(pic).corner_radius(6).paint_at(ui, r);
-                                    } else {
-                                        motion::skeleton(ui, r, 6);
-                                    }
-                                    ui.allocate_ui(vec2(383., 34.), |ui| {
-                                        ui.add(
-                                            Label::new(RichText::new(&s.name).strong()).truncate(),
-                                        );
-                                        ui.add(
-                                            Label::new(RichText::new(&s.artist).weak().small())
-                                                .truncate(),
-                                        );
+                    ScrollArea::vertical()
+                        .max_height((ctx.screen_rect().height() - 427.).clamp(85., 345.))
+                        .show(ui, |ui| {
+                            for (on, s) in &mut imp.rows {
+                                let text = format!("{} · {}", s.name, s.artist);
+                                if text.to_lowercase().contains(&q) {
+                                    ui.horizontal(|ui| {
+                                        let (r, _) =
+                                            ui.allocate_exact_size(vec2(34., 34.), Sense::hover());
+                                        if let Some(pic) = imp
+                                            .textures
+                                            .get(&s.id)
+                                            .or_else(|| self.online.pics.get(&s.id))
+                                        {
+                                            Image::new(pic).corner_radius(6).paint_at(ui, r);
+                                        } else {
+                                            motion::skeleton(ui, r, 6);
+                                        }
+                                        ui.allocate_ui(vec2(383., 34.), |ui| {
+                                            ui.add(
+                                                Label::new(RichText::new(&s.name).strong())
+                                                    .truncate(),
+                                            );
+                                            ui.add(
+                                                Label::new(RichText::new(&s.artist).weak().small())
+                                                    .truncate(),
+                                            );
+                                        });
+                                        switch(ui, on);
                                     });
-                                    switch(ui, on);
-                                });
+                                }
                             }
-                        }
-                    });
+                        });
                     ui.horizontal(|ui| {
                         switch(ui, &mut imp.download);
                         ui.label("Descargar las pistas autorizadas");
@@ -610,7 +635,7 @@ impl App {
                     save = ui
                         .add_enabled(
                             n > 0 && !imp.name.trim().is_empty(),
-                            Button::new(format!("Importar selección ({n})")),
+                            Button::new(format!("Crear playlist · {n} canciones")),
                         )
                         .clicked();
                 }

@@ -9,6 +9,7 @@ pub enum Source {
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
 pub struct Video {
+    started: Option<Instant>,
     path: Option<Source>,
     stop: Stop,
     worker: Option<(mpsc::Sender<f32>, Receiver<FrameResult>)>,
@@ -25,25 +26,39 @@ fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::err
     match file {
         Source::File(path) => Ok(native::Reader::open(path)?),
         Source::Catalog(key, title, artist, channel, chosen) => {
-            let mut attempted = vec![];
-            for n in 0..2 {
+            // Race the two metadata lookups. Only resolve one candidate at a time.
+            let (tx, rx) = mpsc::channel();
+            if let Some(id) = chosen {
+                let _ = tx.send(Some(id.clone()));
+            } else {
+                let song = catalog::Song {
+                    id: key.clone(),
+                    name: title.clone(),
+                    artist: artist.clone(),
+                    channel: channel.clone(),
+                    art: String::new(),
+                };
+                let primary = tx.clone();
+                let id = key.clone();
+                thread::spawn(move || {
+                    let _ = primary.send(catalog::video_id(&id));
+                });
+                let secondary = tx.clone();
+                let cancelled = stop.clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(450));
+                    if !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                        let _ = secondary.send(catalog::find_video(&song));
+                    }
+                });
+            }
+            drop(tx);
+            let mut attempted = Vec::new();
+            while let Ok(candidate) = rx.recv_timeout(Duration::from_secs(9)) {
                 if stop.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
-                let pick = if let Some(id) = chosen {
-                    Some(id.clone())
-                } else if n == 0 && !key.is_empty() {
-                    catalog::video_id(key)
-                } else {
-                    catalog::find_video(&catalog::Song {
-                        id: key.clone(),
-                        name: title.clone(),
-                        artist: artist.clone(),
-                        channel: channel.clone(),
-                        art: String::new(),
-                    })
-                };
-                let Some(clip) = pick else { continue };
+                let Some(clip) = candidate else { continue };
                 if attempted.contains(&clip) {
                     continue;
                 }
@@ -75,15 +90,22 @@ impl Video {
                 let file = source.clone();
                 let stop = self.stop.clone();
                 self.path = Some(file.clone());
+                self.started = Some(Instant::now());
                 let (ask, requests) = mpsc::channel::<f32>();
                 let (results, receive) = mpsc::sync_channel(1);
                 let wake = ctx.clone();
                 thread::spawn(move || {
                     let run = || -> Result<(), Box<dyn std::error::Error>> {
                         let mut reader = reader(&file, &stop)?;
+                        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                            return Ok(());
+                        }
                         while let Ok(mut at) = requests.recv() {
                             for latest in requests.try_iter() {
                                 at = latest
+                            }
+                            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                                return Ok(());
                             }
                             if let Some(image) = reader.frame(at)? {
                                 if results.send(Ok(image)).is_err() {
@@ -107,6 +129,16 @@ impl Video {
                 });
                 self.worker = Some((ask, receive));
             }
+        }
+        if self.frame.is_none()
+            && self.error.is_none()
+            && self
+                .started
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(20))
+        {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.worker = None;
+            self.error = Some("Tiempo agotado · Reintenta desde ⋯".into());
         }
         let Some((ask, receive)) = &self.worker else {
             return;
@@ -380,4 +412,15 @@ fn clip_links() {
     );
     assert!(youtube_link("https://10.0.0.1/watch?v=abcdefghijk").is_none());
     assert!(youtube_link("https://youtube.com.evil.me/watch?v=abcdefghijk").is_none())
+}
+
+#[test]
+fn stalled_video_releases_pending_requests() {
+    let ctx = Context::default();
+    let path = Source::File(PathBuf::from("silence.mp4"));
+    let mut v = Video::default();
+    v.path = Some(path.clone());
+    v.started = Some(Instant::now() - Duration::from_secs(21));
+    v.update(&ctx, Some(&path), 0.);
+    assert!(v.error.is_some() && v.stop.load(std::sync::atomic::Ordering::Relaxed));
 }

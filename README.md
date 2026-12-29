@@ -1,16 +1,22 @@
 # Nextbox para Windows
 
-Versión 0.13.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.14.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+
+## Instalación
+
+Cierra la versión portable, descarga Nextbox-Setup.exe desde la beta privada de Windows y ejecuta el instalador por usuario. Abre el acceso directo del escritorio. La biblioteca existente se conserva dentro del perfil de Windows. El ZIP se mantiene para el actualizador. No elimines la carpeta antigua hasta verificar tus archivos y listas.
 
 ## Cambios de esta versión
 
-Abre **Ajustes → Nextbox Connect**, activa la interfaz privada, pulsa **Vincular teléfono** y escanea el QR con Android. Confirma el vínculo en la PC. Para configurar las actualizaciones entra en **Ajustes → Actualizar**. Consulta [protocolo, pruebas y firma](CONNECT.md).
+En Ajustes → Reproducción activa Recomendaciones infinitas para continuar pistas del catálogo con sugerencias de la radio de la canción. El modo Mismo artista le da prioridad. Funciona con conexión y sin repetición. En Radio puedes guardar emisoras MP3 HTTPS o buscar por código de país de dos letras. Para borrar una playlist, usa clic derecho y confirma. Las copias importadas se renombran automáticamente.
+
+Abre **Ajustes → Nextbox Connect**, activa la interfaz privada, pulsa **Vincular teléfono** y escanea el QR con Android. Confirma el vínculo en la PC. Para configurar las actualizaciones entra en **Ajustes → Actualizaciones**. Consulta [protocolo, pruebas y firma](CONNECT.md).
 
 Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. En Video usa **⋯ → Asociar video de YouTube** para elegir un clip por enlace o volver a la búsqueda automática. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
 
 ## Interfaz y radio
 
-Las portadas y los resultados aparecen con una transición breve. El brillo recorre las siluetas visibles mientras carga el contenido. Se detiene tras dos pasadas si falta una imagen. La onda al pulsar dura 420 ms. En **Ajustes → Reducir movimiento** puedes desactivar estos efectos.
+Las portadas y los resultados aparecen con una transición breve. El brillo recorre las siluetas visibles mientras carga el contenido. Se detiene tras dos pasadas si falta una imagen. En **Ajustes → Apariencia → Menos movimiento** puedes desactivar estos efectos.
 
 En **Inicio → Radio**, arrastra el globo y elige una emisora por su punto o por su nombre. El directorio de [Radio Browser](https://api.radio-browser.info/) muestra una selección mundial y accesos a Ecuador, México y Colombia. Nextbox admite emisoras MP3 con conexión HTTPS directa. El contenido, los anuncios de la emisora y la disponibilidad dependen de quien transmite. La reproducción en directo sustituye la canción actual. Detén la radio con el cuadrado de la barra inferior.
 

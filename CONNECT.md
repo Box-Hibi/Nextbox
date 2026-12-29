@@ -1,8 +1,8 @@
-# Nextbox Connect y distribución de Windows 0.13.0
+# Nextbox Connect y distribución de Windows 0.14.0
 
 ## Primer uso
 
-1. Extrae el ZIP completo en una carpeta propia donde tu usuario tenga permiso para escribir. Conserva la carpeta motor.
+1. Instala Nextbox-Setup.exe con la aplicación cerrada. Para el modo portable extrae el ZIP completo en una carpeta propia.
 2. Abre **Ajustes → Nextbox Connect**. Si hay varias interfaces, elige la IPv4 privada que comparte red con el móvil y activa el servicio.
 3. En el aviso de Windows permite únicamente redes privadas. Si Windows ya lo bloqueó, en Firewall avanzado limita la regla de entrada de Nextbox.exe a TCP 9473, perfil privado y subred local. Evita abrir el puerto en el router. La aplicación no modifica el firewall ni pide permisos de administrador.
 4. Pulsa **Vincular teléfono** y escanea el QR en Android. Comprueba la dirección del móvil en la PC antes de aprobar. La red de invitados, el aislamiento Wi-Fi y las VLAN pueden impedir el acceso incluso con un mismo router.
@@ -10,9 +10,9 @@
 
 ## Contrato
 
-Referencia [Android 2.1.0-beta.28](https://github.com/Box-Hibi/NyxBox/tree/6875249ea0d57ed0c565a33a199318a16979f943) en nextbox-beta. Se revisaron NEXTBOX-CONNECT.md, ConnectClient.java, MainActivity.java, connect.js, social.js, ShareLinks.java y SharePayload.java. Android conserva su protocolo.
+Referencia [Android beta · base de protocolo](https://github.com/Box-Hibi/NyxBox/tree/6875249ea0d57ed0c565a33a199318a16979f943) en nextbox-beta. Se revisaron NEXTBOX-CONNECT.md, ConnectClient.java, MainActivity.java, connect.js, social.js, ShareLinks.java y SharePayload.java. Android conserva su protocolo.
 
-El servidor escucha solo en una dirección privada IPv4 y comprueba la máscara de la interfaz. Usa `wss://IP:9473/nextbox/v1` y rechaza solicitudes con Origin. El QR es JSON con format nextbox-connect-1, host, port, sha256 del DER y token. El certificado incluye la IP como SAN. La clave TLS y el registro de dispositivos se guardan con DPAPI por usuario de Windows, separados de library.json. No se publican tokens en registros. Cada secreto contiene 32 bytes aleatorios en base64url sin relleno. El QR caduca en 90 segundos y se consume al solicitar pair. Tras la aprobación local de hasta 15 segundos, ready incluye el nombre de equipo y una credencial distinta. Solo se conserva su huella. resume autoriza una sesión por credencial. unlink la revoca. El cierre por acceso denegado usa 1008. Hay un máximo de 6 conexiones simultáneas y 12 vínculos.
+El servidor escucha solo en una dirección privada IPv4 y comprueba la máscara de la interfaz. Usa `wss://IP:9473/nextbox/v1` y rechaza solicitudes con Origin. El QR es JSON con format nextbox-connect-1, host, port, sha256 del DER y token. El certificado incluye la IP como SAN. La clave TLS y el registro de dispositivos se guardan con DPAPI por usuario de Windows, separados de library.json. No se publican tokens en registros. Cada secreto contiene 32 bytes aleatorios en base64url sin relleno. El QR caduca en 90 segundos y se consume al solicitar pair. Tras la aprobación local de hasta 35 segundos, ready incluye el nombre de equipo y una credencial distinta. Solo se conserva su huella. resume autoriza una sesión por credencial. unlink la revoca. El cierre por acceso denegado usa 1008. Hay un máximo de 6 conexiones simultáneas y 12 vínculos.
 
 | Mensaje | Datos y respuesta |
 | --- | --- |
@@ -60,3 +60,9 @@ Para publicar una nueva versión, aumenta el número de versión, comprueba las 
 - src/view.rs, src/view/explore.rs, src/view/notices.rs, src/motion.rs, src/imports.rs y src/downloads.rs gestionan acciones, portadas, enlaces y selección múltiple.
 - src/view/radio.rs y assets/land.txt incluyen las costas de [Natural Earth 1:110m](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) con iluminación solar aproximada según UTC.
 - assets/services.txt contiene iconos rasterizados y recoloreados de Simple Icons v14 y Deezer de Font Awesome Free 6.7.2 © 2024 Fonticons, Inc. bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Las marcas pertenecen a sus titulares.
+
+## Cambios de la beta 0.14
+
+[Corrección de Android](https://github.com/Box-Hibi/NyxBox/tree/fix/NextQR) desde 9ee013be5c9bf8d8d4a3b3f56f3b470a8af615cf. Solo se modifican ConnectClient.java y los mensajes de connect.js. Los errores de TLS genéricos se distinguen de una huella distinta, dirección incorrecta o fecha no válida. Si falla la negociación antes de abrir el socket, Android puede reintentar una vez con TLS 1.2 manteniendo la comprobación del certificado y de la IP. No se repite el envío del token en esa ruta. No hay cambios en el formato del QR.
+
+La aprobación local pasa a 35 segundos con espera de Android de 55 segundos. Con el cliente anterior, aprueba en los primeros 15 segundos. Si se cambia de IP se necesita un QR nuevo. La firma del instalador y el certificado local de Connect son independientes. No compartas capturas con el QR visible.

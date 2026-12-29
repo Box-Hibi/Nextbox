@@ -79,7 +79,21 @@ impl Desktop {
         let started = Instant::now();
         let mut out = self.ctx.run(raw, |ctx| self.app.draw(ctx));
         state.handle_platform_output(window, std::mem::take(&mut out.platform_output));
-        let delay = out.viewport_output[&ViewportId::ROOT].repaint_delay;
+        let viewport = &out.viewport_output[&ViewportId::ROOT];
+        let mut delay = viewport.repaint_delay;
+        if viewport
+            .commands
+            .iter()
+            .any(|v| matches!(v, egui::ViewportCommand::RequestPaste))
+        {
+            if let Some(text) = state.clipboard_text() {
+                state
+                    .egui_input_mut()
+                    .events
+                    .push(egui::Event::Paste(text.trim().to_string()));
+                delay = Duration::ZERO;
+            }
+        }
         let surface = self.surface.as_mut().unwrap();
         surface
             .resize(w, h)
@@ -93,7 +107,7 @@ impl Desktop {
         // Include the raster time in the frame budget instead of sleeping after painting.
         let budget = if self.app.db.reduce_motion { 33 } else { 16 };
         self.earliest = started + Duration::from_millis(budget);
-        self.next = now.checked_add(delay);
+        self.next = started.checked_add(delay).map(|t| t.max(now));
         if std::mem::take(&mut self.app.desk.drag_window) {
             let _ = window.drag_window();
         }

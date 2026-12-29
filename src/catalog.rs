@@ -165,11 +165,14 @@ fn collect(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Song>) {
     }
 }
 pub fn agent() -> Fallible<ureq::Agent> {
+    timed_agent(10)
+}
+fn timed_agent(seconds: u64) -> Fallible<ureq::Agent> {
     let tls = native_tls::TlsConnector::new()?;
     Ok(ureq::AgentBuilder::new()
         .user_agent(UA)
         .tls_connector(Arc::new(tls))
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(seconds))
         .build())
 }
 fn read(r: ureq::Response, limit: u64) -> Fallible<Vec<u8>> {
@@ -460,7 +463,7 @@ fn video_row<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
     }
 }
 pub fn video_id(id: &str) -> Option<String> {
-    let a = agent().ok()?;
+    let a = timed_agent(4).ok()?;
     let mut version = String::new();
     version_for(&a, &mut version).ok()?;
     let data = json!({"videoId":id,"isAudioOnly":false,"context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
@@ -487,7 +490,7 @@ pub fn video_id(id: &str) -> Option<String> {
     None
 }
 pub fn find_video(song: &Song) -> Option<String> {
-    let a = agent().ok()?;
+    let a = timed_agent(4).ok()?;
     let mut version = String::new();
     version_for(&a, &mut version).ok()?;
     for params in ["EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D", ""] {
@@ -1236,6 +1239,12 @@ pub fn match_title(a: &ureq::Agent, v: &mut String, title: &str, artist: &str) -
             && (artist_key.is_empty()
                 || !x.is_empty() && (x.contains(&artist_key) || artist_key.contains(&x)))
     })
+}
+pub fn related(seed: String) -> Vec<Song> {
+    agent()
+        .and_then(|a| load(&a, &Feed::Radio(seed, String::new()), &mut String::new()))
+        .map(|(s, _)| s)
+        .unwrap_or_default()
 }
 pub fn remote_search(q: &str) -> Vec<Song> {
     agent()

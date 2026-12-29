@@ -175,12 +175,12 @@ fn serve(
             }
             h.pending = Some(Pending {
                 from: peer,
-                until: Instant::now() + Duration::from_secs(15),
+                until: Instant::now() + Duration::from_secs(35),
                 accept: tx,
             });
         }
         s.ctx.request_repaint();
-        let allow = rx.recv_timeout(Duration::from_secs(15)) == Ok(true);
+        let allow = rx.recv_timeout(Duration::from_secs(35)) == Ok(true);
         let mut h = s.hub.lock().unwrap();
         h.pending = None;
         if !allow || s.stop.load(Relaxed) {
