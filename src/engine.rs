@@ -326,14 +326,14 @@ impl Player {
         true
     }
     fn preflight(&mut self) {
-        if self.status.pos < 3. || self.warmed.is_some() || !self.status.playing {
+        if self.status.pos < 0.65 || self.warmed.is_some() || !self.status.playing {
             return;
         }
         if let Some((id, Input::Online(key, eco))) =
             advance(self.index, self.queue.len(), self.repeat, true).and_then(|n| self.queue.get(n))
         {
             self.warmed = Some(*id);
-            if crate::downloads::existing(key).is_some() {
+            if crate::downloads::existing(key).is_some() || crate::stream::recent(key) {
                 return;
             }
             self.warm = Some(crate::stream::Warm::new(key.clone(), *eco));

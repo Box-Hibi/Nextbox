@@ -17,7 +17,7 @@ type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 pub enum Feed {
     #[default]
     Home,
-    Charts,
+    Charts(String),
     Search(String),
     Radio(String, String),
     Artist(String, String),
@@ -28,7 +28,7 @@ impl Feed {
         match self {
             Self::Artist(_, s) | Self::Album(_, s) => s.clone(),
             Self::Home => "Descubre".into(),
-            Self::Charts => "Top Ecuador".into(),
+            Self::Charts(code) => format!("Top {}", region_name(code)),
             Self::Search(q) => format!("Resultados para «{q}»"),
             Self::Radio(_, s) => format!("Radio de {s}"),
         }
@@ -435,9 +435,9 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
     version_for(a, version)?;
     let (endpoint, mut body) = match feed {
         Feed::Home => ("browse", json!({"browseId":"FEmusic_home"})),
-        Feed::Charts => (
+        Feed::Charts(code) => (
             "browse",
-            json!({"browseId":"FEmusic_charts","formData":{"selectedValues":["EC"]}}),
+            json!({"browseId":"FEmusic_charts","formData":{"selectedValues":[code]}}),
         ),
         Feed::Artist(id, name) if id.is_empty() => {
             let (rows, _) = load(a, &Feed::Search(name.clone()), version)?;
@@ -456,7 +456,13 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
             json!({"videoId":id,"playlistId":format!("RDAMVM{id}"),"isAudioOnly":true,"enablePersistentPlaylistPanel":true}),
         ),
     };
-    body["context"] = json!({"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC","utcOffsetMinutes":-300}});
+    let region = if let Feed::Charts(code) = feed {
+        code.as_str()
+    } else {
+        "EC"
+    };
+    body["context"] =
+        json!({"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":region}});
     let response = a
         .post(&format!(
             "{BASE}/youtubei/v1/{endpoint}?alt=json&prettyPrint=false"
@@ -465,7 +471,7 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
         .set("Accept-Language", "es-EC,es;q=0.9")
         .send_json(&body)?;
     let mut root: Value = serde_json::from_slice(&read(response, 12_000_000)?)?;
-    if matches!(feed, Feed::Charts) {
+    if matches!(feed, Feed::Charts(_)) {
         if let Some(id) = playlist(&root["contents"]) {
             let req = json!({"context":body["context"],"browseId":id});
             let r = a
@@ -956,6 +962,48 @@ impl Online {
             .retain(|_, t| t.elapsed() < Duration::from_secs(90));
     }
 }
+pub const REGIONS: &[(&str, &str)] = &[
+    ("AR", "Argentina"),
+    ("AU", "Australia"),
+    ("AT", "Austria"),
+    ("BE", "Bélgica"),
+    ("BO", "Bolivia"),
+    ("BR", "Brasil"),
+    ("CA", "Canadá"),
+    ("CL", "Chile"),
+    ("CO", "Colombia"),
+    ("CR", "Costa Rica"),
+    ("KR", "Corea del Sur"),
+    ("DK", "Dinamarca"),
+    ("EC", "Ecuador"),
+    ("SV", "El Salvador"),
+    ("ES", "España"),
+    ("US", "EE. UU."),
+    ("FR", "Francia"),
+    ("DE", "Alemania"),
+    ("GT", "Guatemala"),
+    ("HN", "Honduras"),
+    ("IN", "India"),
+    ("IT", "Italia"),
+    ("JP", "Japón"),
+    ("MX", "México"),
+    ("NI", "Nicaragua"),
+    ("PA", "Panamá"),
+    ("PY", "Paraguay"),
+    ("PE", "Perú"),
+    ("PT", "Portugal"),
+    ("GB", "Reino Unido"),
+    ("DO", "Rep. Dominicana"),
+    ("UY", "Uruguay"),
+    ("VE", "Venezuela"),
+];
+pub fn region_name(code: &str) -> &'static str {
+    REGIONS
+        .iter()
+        .find(|p| p.0 == code)
+        .map_or("Ecuador", |p| p.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1033,7 +1081,7 @@ mod tests {
         );
         for f in [
             Feed::Artist(songs[0].channel.clone(), songs[0].artist.clone()),
-            Feed::Charts,
+            Feed::Charts("EC".into()),
             Feed::Search("Música electrónica".into()),
             Feed::Radio(songs[0].id.clone(), songs[0].name.clone()),
         ] {

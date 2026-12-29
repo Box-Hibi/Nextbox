@@ -57,17 +57,17 @@ pub(super) fn button(ui: &mut Ui, r: Rect, icon: &str, label: &str, on: bool) ->
     }
     res.clicked()
 }
-fn dialog_frame(ctx: &Context) -> Frame {
+pub(super) fn dialog_frame(ctx: &Context) -> Frame {
     Frame::window(&ctx.style())
         .inner_margin(22)
         .corner_radius(21)
         .fill(Color32::from_rgb(24, 26, 34))
 }
-fn band(ui: &mut Ui, h: f32) -> Rect {
+pub(super) fn band(ui: &mut Ui, h: f32) -> Rect {
     ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover())
         .0
 }
-fn heading(ui: &mut Ui, label: &str) -> bool {
+pub(super) fn heading(ui: &mut Ui, label: &str) -> bool {
     let r = band(ui, 32.);
     title(
         ui,
@@ -130,7 +130,7 @@ impl App {
                         "Añadir a playlist"
                     },
                 );
-                if let Some(id) = self.adding {
+                if let Some(id) = self.adding.filter(|_| self.new_list.is_none()) {
                     let r = band(ui, 66.);
                     block(ui, r, 12, glass::white(12));
                     picture(
@@ -159,16 +159,7 @@ impl App {
                     );
                 }
                 if self.new_list.is_some() {
-                    if self.adding.is_none() {
-                        let r = band(ui, 80.);
-                        let area = rect(r.center().x - 40., r.top(), 80., 80.);
-                        if let Some(i) = editing {
-                            self.emblem(ui, Page::List(i), area)
-                        } else {
-                            block(ui, area, 16, Color32::from_rgb(33, 73, 77));
-                            glyph(ui, area.center(), ic::PLAYLIST, 40., GREEN)
-                        }
-                    }
+                    self.edit_pics(ui, editing);
                     let name = self.new_list.as_mut().unwrap();
                     let r = band(ui, 44.);
                     block(ui, r, 10, glass::white(15));
@@ -202,6 +193,7 @@ impl App {
                         false,
                     ) {
                         if self.adding.is_some() {
+                            self.desk.studio.reset();
                             self.new_list = None;
                         } else {
                             close = true;
@@ -215,16 +207,26 @@ impl App {
                     } else {
                         "Crear playlist"
                     };
-                    if name.is_empty() || conflict {
+                    if name.is_empty() || conflict || self.desk.studio.busy() {
                         block(ui, submit, 20, glass::white(9));
                         center(ui, submit.center(), label, 14., DIM)
                     } else if button(ui, submit, "", label, true)
                         || ui.input(|i| i.key_pressed(Key::Enter))
                     {
                         if let Some(i) = editing {
+                            if self.commit_pics(i).is_err() {
+                                self.note("No se pudo guardar la imagen");
+                                return;
+                            }
                             self.db.lists[i].name = name;
-                            self.note("Nombre actualizado");
+                            self.note("Playlist actualizada");
                         } else if let Some(i) = self.db.add_list(&name) {
+                            if self.commit_pics(i).is_err() {
+                                self.db.lists.pop();
+                                self.db.list_order.remove(0);
+                                self.note("No se pudo guardar la imagen");
+                                return;
+                            }
                             self.desk.filter.clear();
                             if let Some(id) = self.adding {
                                 self.db.lists[i].ids.push(id);
@@ -242,13 +244,14 @@ impl App {
                         self.new_list = Some(String::new());
                     }
                     if !self.db.lists.is_empty() {
+                        let order = self.db.ordered_lists();
                         ScrollArea::vertical()
                             .id_salt("pick-playlists")
                             .max_height(188.)
                             .auto_shrink([false, true])
                             .drag_to_scroll(false)
                             .show_rows(ui, 48., self.db.lists.len(), |ui, range| {
-                                for i in range {
+                                for &i in &order[range] {
                                     let row = band(ui, 48.);
                                     let res = hit(ui, row, Sense::click());
                                     let has = self.db.lists[i].ids.contains(&id);
@@ -313,6 +316,7 @@ impl App {
                 }
             });
         if close || result.should_close() {
+            self.desk.studio.reset();
             self.new_list = None;
             self.adding = None;
             self.desk.rename = None;

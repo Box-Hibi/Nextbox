@@ -96,21 +96,93 @@ impl App {
     pub(super) fn notices(&mut self, ctx: &Context) {
         let inbox = &mut self.desk.inbox;
         let mut close = false;
-        let out=Modal::new("notices".into()).frame(Frame::window(&ctx.style()).inner_margin(22).corner_radius(18)).show(ctx,|ui|{
-            ui.set_width(390.);ui.spacing_mut().item_spacing.y=12.;
-            ui.heading("Avisos");
-            ScrollArea::vertical().max_height(300.).show(ui,|ui|{
-                for item in &inbox.feed{
-                    ui.label(RichText::new(&item.title).strong().color(GREEN));ui.label(&item.body);
-                    ui.separator();
-                }
-                ui.label(RichText::new(concat!("Versión instalada   ·   ",env!("CARGO_PKG_VERSION"))).color(GREEN));
-                ui.label("Nuevo motor de reproducción, letras por palabra, descargas y ajustes de sonido.");
-                if inbox.failed{ui.label("No se pudieron actualizar los avisos.");}
-                if inbox.rx.is_some(){ui.spinner();}
+        let out = Modal::new("notices".into())
+            .frame(dialog_frame(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(415.);
+                ui.spacing_mut().item_spacing.y = 11.;
+                close = heading(ui, "Notificaciones");
+                let r = band(ui, 84.);
+                glass::field(ui, r, glass::DEFAULT, 2., true);
+                ui.painter()
+                    .circle_filled(r.left_center() + vec2(38., 0.), 23., glass::white(30));
+                center(ui, r.left_center() + vec2(38., 0.), ic::BELL, 25., WHITE);
+                title(
+                    ui,
+                    r.left() + 78.,
+                    r.top() + 28.,
+                    concat!("Nextbox  ", env!("CARGO_PKG_VERSION")),
+                    20.,
+                    WHITE,
+                    286.,
+                );
+                text(
+                    ui,
+                    r.left() + 78.,
+                    r.top() + 55.,
+                    "Versión instalada en este equipo",
+                    13.,
+                    glass::white(198),
+                );
+                ScrollArea::vertical().max_height(237.).show(ui, |ui| {
+                    for item in &inbox.feed {
+                        Frame::new()
+                            .inner_margin(12)
+                            .corner_radius(13)
+                            .fill(glass::white(12))
+                            .show(ui, |ui| {
+                                ui.set_width(389.);
+                                ui.label(RichText::new(&item.title).strong().color(
+                                    if self.db.seen.contains(&item.id) {
+                                        WHITE
+                                    } else {
+                                        GREEN
+                                    },
+                                ));
+                                ui.label(&item.body);
+                            });
+                    }
+                    for (icon, label, detail) in [
+                        (
+                            ic::IMAGE,
+                            "Playlists a tu estilo",
+                            "Cambia la portada y el banner desde el lápiz.",
+                        ),
+                        (
+                            ic::PICTURE_IN_PICTURE,
+                            "Minirreproductor",
+                            "Pulsa Ctrl + Mayús + M para abrirlo o volver.",
+                        ),
+                        (
+                            ic::GLOBE,
+                            "Elige tu Top",
+                            "Cambia el país de las listas desde Ajustes.",
+                        ),
+                    ] {
+                        let r = band(ui, 60.);
+                        block(ui, r, 13, glass::white(10));
+                        center(ui, r.left_center() + vec2(26., 0.), icon, 22., GREEN);
+                        title(
+                            ui,
+                            r.left() + 51.,
+                            r.top() + 20.,
+                            label,
+                            15.,
+                            WHITE,
+                            r.width() - 62.,
+                        );
+                        text(ui, r.left() + 51., r.top() + 41., detail, 13., DIM);
+                    }
+                    if inbox.failed {
+                        ui.label("No se pudieron actualizar los avisos.");
+                    }
+                    if inbox.rx.is_some() {
+                        ui.spinner();
+                    }
+                });
+                let r = band(ui, 36.);
+                close |= button(ui, r, "", "Listo", true);
             });
-            close=ui.button("Listo").clicked();
-        });
         if close || out.should_close() {
             inbox.open = false;
             self.db.seen_version = env!("CARGO_PKG_VERSION").into();

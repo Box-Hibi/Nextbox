@@ -61,7 +61,7 @@ impl App {
                 block(ui, r, 14, Color32::from_rgb(23, 30, 39));
                 let y = r.center().y;
                 let mut points = vec![];
-                let mut prev = None;
+                let mut levels = vec![];
                 for l in [-1., 0., 1.] {
                     ui.painter().hline(
                         r.x_range().shrink(12.),
@@ -95,19 +95,11 @@ impl App {
                     let v = if self.db.reduce_motion {
                         0.
                     } else {
-                        self.desk.peaks[i].max(level)
+                        let old = self.desk.peaks[i];
+                        old + (level - old) * if level > old { 0.46 } else { 0.14 }
                     };
-                    self.desk.peaks[i] = v * 0.83;
-                    let top = pos2(x, y + 68. - v * 134.);
-                    let base = pos2(x, y + 68.);
-                    if let Some((a, b)) = prev {
-                        ui.painter().add(Shape::convex_polygon(
-                            vec![a, top, base, b],
-                            Color32::from_rgb(32, 67, 78),
-                            Stroke::NONE,
-                        ));
-                    }
-                    prev = Some((top, base));
+                    self.desk.peaks[i] = v;
+                    levels.push(pos2(x, y + 68. - v.min(1.) * 134.));
                     center(ui, pos2(x, r.bottom() - 15.), label, 12., DIM);
                     center(
                         ui,
@@ -118,9 +110,24 @@ impl App {
                     );
                     points.push(pos2(x, y - (*gain as f32 / 12.) * 67.));
                 }
+                let contour = curve(&levels);
+                let mut mesh = Mesh::default();
+                for (j, &p) in contour.iter().enumerate() {
+                    mesh.colored_vertex(p, Color32::from_rgba_unmultiplied(67, 204, 201, 90));
+                    mesh.colored_vertex(
+                        pos2(p.x, y + 69.),
+                        Color32::from_rgba_unmultiplied(69, 129, 182, 9),
+                    );
+                    if j > 0 {
+                        let k = (j * 2) as u32;
+                        mesh.add_triangle(k - 2, k - 1, k);
+                        mesh.add_triangle(k - 1, k + 1, k);
+                    }
+                }
+                ui.painter().add(Shape::mesh(mesh));
                 let color = if eq.on { GREEN } else { DIM };
                 ui.painter()
-                    .add(Shape::line(points.clone(), Stroke::new(2_f32, color)));
+                    .add(Shape::line(curve(&points), Stroke::new(2_f32, color)));
                 for p in points {
                     ui.painter().circle_filled(p, 7., color);
                     ui.painter().circle_filled(p, 3., PANEL);
@@ -168,7 +175,24 @@ impl App {
             self.engine.eq.meters.store(false, Relaxed);
         }
         if self.now.playing && !self.db.reduce_motion {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint_after(Duration::from_millis(32));
         }
     }
+}
+
+// Smoothstep interpolation stays inside each pair of EQ values.
+fn curve(points: &[Pos2]) -> Vec<Pos2> {
+    let mut out = Vec::with_capacity(points.len() * 14);
+    for pair in points.windows(2) {
+        let [a, b] = [pair[0], pair[1]];
+        for j in 0..14 {
+            let t = j as f32 / 14.;
+            out.push(pos2(
+                a.x + (b.x - a.x) * t,
+                a.y + (b.y - a.y) * t * t * (3. - 2. * t),
+            ));
+        }
+    }
+    out.extend(points.last());
+    out
 }

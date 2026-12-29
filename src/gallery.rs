@@ -15,7 +15,7 @@ pub struct Gallery {
     pub open: bool,
     pub neighbors: Vec<Id>,
     pub video: video::Video,
-    search: media::LyricSearch,
+    pub(crate) search: media::LyricSearch,
     pub past: Option<Id>,
     pub since: f64,
     pub edit: Option<Edit>,
@@ -121,7 +121,7 @@ impl Layout {
         );
         job.wrap.max_width = width * self.s;
         job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
+        job.wrap.break_anywhere = false;
         let gal = self.p.layout_job(job);
         let size = gal.size();
         let r = Rect::from_min_size(
@@ -180,10 +180,8 @@ fn card(
     if let Some(tex) = textured {
         mesh.texture_id = tex.id()
     }
-    let mut top = vec![];
-    let mut bottom = vec![];
-    let round = 0.063 * w;
-    let cols = 14;
+    let round = 0.095 * w;
+    let cols = 22;
     for i in 0..=cols {
         let t = (1. - (std::f32::consts::PI * i as f32 / cols as f32).cos()) / 2.;
         let u = (t - 0.5) * w;
@@ -192,11 +190,6 @@ fn card(
         for (row, v) in [-hh, hh].into_iter().enumerate() {
             let point = project(u, v);
             bounds.extend_with(point);
-            if row == 0 {
-                top.push(point)
-            } else {
-                bottom.push(point)
-            }
             let (uv, color) = if textured.is_some() {
                 (
                     pos2(t, 0.5 + v / w),
@@ -229,25 +222,9 @@ fn card(
             mesh.add_triangle(k + 2, k + 1, k + 3);
         }
     }
-    let hull: Vec<_> = top.into_iter().chain(bottom.into_iter().rev()).collect();
-    {
-        let d = 6. * l.s;
-        let shift = vec2(0., 10. * l.s + d);
-        let shadow = hull
-            .iter()
-            .map(|p| *p + (*p - bounds.center()) * 0.054 + shift)
-            .collect();
-        l.p.add(Shape::convex_polygon(
-            shadow,
-            Color32::from_black_alpha(40),
-            Stroke::NONE,
-        ));
-    }
+
     l.p.add(Shape::mesh(mesh));
-    l.p.add(Shape::closed_line(
-        hull,
-        Stroke::new(0.9_f32, Color32::from_rgba_premultiplied(76, 76, 76, 76)),
-    ));
+
     if textured.is_none() {
         l.text(
             x,
@@ -629,11 +606,11 @@ impl App {
             }
         }
         let slide = if words.timed && !self.db.reduce_motion && !video && index > 0 {
-            1. - smooth((t - lines[index].at) / 0.30)
+            1. - smooth((t - lines[index].at) / 0.44)
         } else {
             0.
         };
-        let size = (if video { 49. } else { 36. }) * l.s * zoom;
+        let size = (if video { 49. } else { 34. }) * l.s * zoom;
         let face = FontFamily::Name("strong".into());
         let left = !video;
         let make = |row: &media::Line, alpha: u8| {
@@ -664,7 +641,7 @@ impl App {
             }
             job.halign = if left { Align::LEFT } else { Align::Center };
             job.wrap.max_rows = if video { 3 } else { 2 };
-            job.wrap.break_anywhere = true;
+            job.wrap.break_anywhere = false;
             pen.layout_job(job)
         };
         let mut rows = vec![];
@@ -672,17 +649,16 @@ impl App {
         let end = (index + if video { 1 } else { 5 }).min(lines.len());
         for (i, line) in lines.iter().enumerate().take(end).skip(start) {
             let opacity = if i == index {
-                255
+                if t >= line.at || !words.timed {
+                    255
+                } else {
+                    103
+                }
             } else {
-                (176. - (i.abs_diff(index) as f32 - 1.) * 51.).max(28.) as u8
-            };
-            let opacity = if i + 1 == index {
-                (opacity as f32 + (255. - opacity as f32) * slide) as u8
-            } else {
-                opacity
+                (97. - (i.abs_diff(index) as f32 - 1.) * 39.).max(28.) as u8
             };
             let g = make(line, opacity);
-            let height = g.size().y + size * 0.56;
+            let height = g.size().y + size * 0.79;
             rows.push((i, g, height));
         }
         let mut y = center.y
@@ -693,7 +669,7 @@ impl App {
         }
         for (i, g, height) in rows {
             let origin = pos2(if left { area.left() + 12. } else { center.x }, y);
-            if video || i == index {
+            if video {
                 let shadow = pen.layout(
                     lines[i].words.clone(),
                     FontId::new(size, face.clone()),
@@ -1003,6 +979,7 @@ impl App {
         }
         #[derive(Clone, Copy)]
         enum Tool {
+            Mini,
             Download,
             Queue,
             List,
@@ -1014,6 +991,7 @@ impl App {
         let mut actions = vec![
             (ic::LIST_PLUS, "Añadir a playlist", Tool::List),
             (ic::QUEUE, "Cola de reproducción", Tool::Queue),
+            (ic::PICTURE_IN_PICTURE, "Minirreproductor", Tool::Mini),
         ];
         if mode == Mode::Video {
             actions.push((ic::FADERS_HORIZONTAL, "Ajustar video", Tool::Video));
@@ -1035,6 +1013,7 @@ impl App {
         }
         actions.push((ic::GEAR_SIX, "Ajustes", Tool::Settings));
         match view::flyout(ui, pos2(right, y), 39. * s, &actions, false) {
+            Some(Tool::Mini) => self.desk.mini = true,
             Some(Tool::Download) => {
                 self.offline.notice = None;
                 self.offline.selected = Some(id)

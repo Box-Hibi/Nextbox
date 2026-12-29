@@ -102,6 +102,27 @@ pub fn permitted(link: &str) -> bool {
                 .is_some_and(|s| s.ends_with(".googlevideo.com"))
     })
 }
+// Volatile, bounded hints for recently selected tracks. Only the native reader
+// validates a hint. A rejected or stale link must never be reused on retry.
+#[derive(Default)]
+struct Hints(std::collections::VecDeque<(String, Instant, String)>);
+impl Hints {
+    fn remember(&mut self, id: &str, url: &str) {
+        self.0.retain(|e| e.0 != id);
+        self.0.push_front((id.into(), Instant::now(), url.into()));
+        self.0.truncate(10);
+    }
+    fn lookup(&self, id: &str) -> Option<Vec<String>> {
+        self.0
+            .iter()
+            .find(|e| e.0 == id && e.1.elapsed() < Duration::from_secs(180))
+            .map(|e| vec![e.2.clone()])
+    }
+}
+static HINTS: std::sync::LazyLock<Mutex<Hints>> = std::sync::LazyLock::new(Default::default);
+pub fn recent(id: &str) -> bool {
+    HINTS.lock().is_ok_and(|h| h.lookup(id).is_some())
+}
 pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<String>> {
     if !catalog::valid_id(id) {
         return Err(UNAVAILABLE);
@@ -116,7 +137,7 @@ pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<String>> {
 }
 
 const BLOCK: u64 = 256 * 1024;
-const FIRST: u64 = 48 * 1024;
+const FIRST: u64 = 32 * 1024;
 struct Network {
     agent: ureq::Agent,
     url: String,
@@ -276,14 +297,27 @@ fn prepare(id: &str, eco: bool, stop: Cancel, links: Option<Vec<String>>) -> Res
     if stop.load(Ordering::Relaxed) {
         return Err(OFFLINE);
     }
+    let links = links.or_else(|| HINTS.lock().ok()?.lookup(id));
+    let cached = links.is_some();
+    let play = |v: Vec<String>| {
+        let hint = v.first().cloned();
+        let stream = connect(v, stop.clone(), agent.clone())?;
+        if let (Some(url), Ok(mut hints)) = (hint, HINTS.lock()) {
+            hints.remember(id, &url);
+        }
+        Ok(stream)
+    };
     let first = links
         .map(Ok)
         .unwrap_or_else(|| resolve(id, mode, &stop))
-        .and_then(|v| connect(v, stop.clone(), agent.clone()));
+        .and_then(play);
     match first {
-        Err(OFFLINE | DENIED) if !stop.load(Ordering::Relaxed) => {
+        Err(e) if (cached || matches!(e, OFFLINE | DENIED)) && !stop.load(Ordering::Relaxed) => {
+            if let Ok(mut hints) = HINTS.lock() {
+                hints.0.retain(|v| v.0 != id);
+            }
             let fresh = resolve(id, mode, &stop)?;
-            connect(fresh, stop, agent)
+            play(fresh)
         }
         other => other,
     }
@@ -502,6 +536,18 @@ fn save_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_hints_are_bounded_and_expire() {
+        let mut h = Hints::default();
+        for k in 0..20 {
+            h.remember(&k.to_string(), "fixture");
+        }
+        assert_eq!(h.0.len(), 10);
+        assert!(h.lookup("1").is_none());
+        assert_eq!(h.lookup("19").unwrap(), ["fixture"]);
+        h.0[0].1 -= Duration::from_secs(181);
+        assert!(h.lookup("19").is_none());
+    }
     #[test]
     fn validate_origin_and_ranges() {
         assert!(permitted("https://r1.googlevideo.com/example"));

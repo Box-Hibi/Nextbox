@@ -34,7 +34,7 @@ def resolve(request):
         'video': 'bestvideo[ext=mp4][vcodec^=avc][height<=720][protocol=https]/best[ext=mp4][vcodec^=avc][height<=720][protocol=https]'
     }
     if key not in players:
-        opts = dict(common, check_formats='selected', format=choices[key])
+        opts = dict(common, check_formats=False if key == 'audio' else 'selected', format=choices[key])
         players[key] = yt_dlp.YoutubeDL(opts)
     info = players[key].extract_info(target, download=False)
     if (not info or info.get('id') != target[-11:] or info.get('is_live')

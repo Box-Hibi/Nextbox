@@ -1,6 +1,6 @@
 # Nextbox para Windows
 
-Versión 0.9.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.10.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Probar la versión portable
 
@@ -18,6 +18,12 @@ Arrastra un **MP4 H.264** o un archivo de letras **LRC, TXT, SRT o VTT** sobre e
 
 En **Portada y letras**, haz doble clic para desbloquear el texto, arrástralo y vuelve a hacer doble clic para fijarlo. La posición se guarda y se bloquea también al cambiar de tema. En Video los subtítulos se pueden arrastrar directamente. Para cambiar el tamaño o la sincronización por canción usa **⋯ → Ajustar letra**. Las etiquetas LRC con tiempos por palabra activan el karaoke. Las letras con tiempos por línea se desplazan por línea. Un clic en una línea sincronizada del LRC salta a ese momento. Haz doble clic sobre el video para encajar la imagen, llenar la pantalla, cambiar el zoom o restablecer el encuadre. Arrastra el video para desplazarlo.
 
+## Minirreproductor y panel lateral
+
+Con una canción seleccionada, **Ctrl + Mayús + M** convierte la ventana en un minirreproductor flotante. Arrástralo desde la portada o el título. El icono de subtítulos despliega la letra. Esc o la X recuperan la ventana principal. En Windows se solicitan botones de transporte para la miniatura de la barra de tareas.
+
+En ventanas de al menos 1080 puntos, abre **En reproducción** desde la barra inferior. Pulsa el nombre del artista para consultar su ficha o usa las pestañas **Cola**, **Letra** y **Artista**. Pulsa la letra para ampliarla.
+
 ## Inicio y cola
 
 El gato vuelve al inicio. Busca en la barra superior con **Ctrl + K** o **/**. Los puntos de la franja del vinilo alternan entre canciones destacadas. Las portadas se adaptan al ancho de la ventana. Los tres puntos de una canción permiten guardarla, ponerla a continuación, añadirla al final, consultar el artista o iniciar una radio en línea.
@@ -28,7 +34,9 @@ Pulsa **Cola** en la barra inferior, en el panel lateral o en el menú del repro
 
 El corazón guarda o quita una canción en **Favoritas**, identificada por el gato con ojos de corazón. Los corazones rosas representan canciones guardadas. El icono de lista con un signo más permite añadir la misma canción a varias playlists. Pulsa una lista marcada para quitarla de esa lista. Cada cambio se aplica al pulsar. **Listo** cierra el panel. También puedes elegir **Nueva playlist** y escribir el nombre para crearla directamente con la canción seleccionada.
 
-El botón **+** de la barra lateral crea una playlist vacía. El lápiz dentro de una playlist permite cambiarle el nombre. Las portadas provienen de sus primeras canciones. Al eliminar una canción de Favoritas se conservan sus demás listas.
+El botón **+** de la barra lateral crea una playlist vacía. Pulsa el lápiz o la cabecera para cambiar el nombre, elegir una portada y un banner o quitar las imágenes personalizadas. Se aceptan JPG y PNG de hasta 12 MB, con límites de resolución y memoria. El recorte es central. Puedes arrastrar una imagen al área correspondiente del editor. Las copias se guardan en la carpeta local `playlists` junto a la biblioteca. Una playlist sin portada usa las primeras canciones.
+
+En la barra lateral expandida puedes ordenar por nombre, creación o cantidad de canciones. Arrastra para personalizar el orden y usa el clic derecho para fijar una playlist. Dentro de cada playlist puedes ordenar por título, artista, álbum, duración o incorporación reciente. El orden personalizado se conserva hasta que arrastres una canción. El botón de menos la quita solo de esa playlist. Al eliminar una canción de Favoritas se conservan sus demás listas.
 
 ## Biblioteca y artistas
 
@@ -40,11 +48,11 @@ Usa **Espacio** para reproducir o pausar y **Ctrl + izquierda o derecha** para c
 
 ## Escuchar en línea
 
-Al abrir aparece **Inicio**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o la lupa. En **Top Ecuador** puedes explorar las listas del país. Haz clic derecho sobre una canción en línea y elige **Ir a la radio de la canción** para ver recomendaciones similares. No necesitas importar archivos para usar estas funciones.
+Al abrir aparece **Inicio**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o la lupa. Cambia el país de **Top** desde Ajustes. El selector afecta las listas nacionales que ofrezca el catálogo. Haz clic derecho sobre una canción en línea y elige **Ir a la radio de la canción** para ver recomendaciones similares. No necesitas importar archivos para usar estas funciones.
 
-Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio utiliza el proceso residente de HikibiBox de Box-Hibi/Nextbox-PC, adaptado a Rust y al reproductor de Nextbox. El audio de primer plano tiene prioridad. El modo Video comprueba el clip asociado, el tipo del elemento y coincidencias de título y artista. El motor intenta resolver una fuente H.264 de hasta 720p. Durante la reproducción también se puede preparar en memoria el enlace de la siguiente pista. Se descarta al cambiar la cola o si caduca. Rust y Rodio reciben audio M4A/AAC progresivo en bloques y gestionan la reproducción. El primer bloque solicitado es de 48 KiB. Hay reintentos limitados ante lecturas interrumpidas y un intento de reconexión para retomar la posición si se corta la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
+Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio utiliza el proceso residente de HikibiBox de Box-Hibi/Nextbox-PC, adaptado a Rust y al reproductor de Nextbox. El audio de primer plano tiene prioridad. El modo Video comprueba el clip asociado, el tipo del elemento y coincidencias de título y artista. El motor intenta resolver una fuente H.264 de hasta 720p. Durante la reproducción también se puede preparar en memoria el enlace de la siguiente pista. Se descarta al cambiar la cola o si caduca. Rust y Rodio reciben audio M4A/AAC progresivo en bloques y gestionan la reproducción. El primer bloque solicitado es de 32 KiB. Hay reintentos limitados ante lecturas interrumpidas y un intento de reconexión para retomar la posición si se corta la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
 
-Usa contenido al que tengas acceso autorizado. El catálogo se consulta sin cuenta. Las búsquedas y los identificadores se envían al proveedor. Las carátulas provienen de sus servidores de imágenes. Las imágenes se conservan como JPEG en covers y portraits junto a la biblioteca. Las fotos de artistas se preparan en segundo plano cuando el catálogo proporciona su canal. Los datos biográficos proceden del catálogo de YouTube Music y pueden incluir extractos de Wikipedia, disponibles con [atribución y licencia CC BY-SA](https://es.wikipedia.org/wiki/Wikipedia:Derechos_de_autor). El programa no inserta publicidad ni abre páginas externas. La disponibilidad depende del proveedor. No guarda enlaces temporales. Solo guarda copias de audio cuando se solicita una descarga. Las fichas de las canciones en cola se guardan localmente para poder usarlas en favoritas, historial y playlists. La biblioteca de Android todavía no se sincroniza.
+Usa contenido al que tengas acceso autorizado. El catálogo se consulta sin cuenta. Las búsquedas y los identificadores se envían al proveedor. Las carátulas provienen de sus servidores de imágenes. Las imágenes se conservan como JPEG en covers y portraits junto a la biblioteca. Las fotos de artistas se preparan en segundo plano cuando el catálogo proporciona su canal. Los datos biográficos proceden del catálogo de YouTube Music y pueden incluir extractos de Wikipedia, disponibles con [atribución y licencia CC BY-SA](https://es.wikipedia.org/wiki/Wikipedia:Derechos_de_autor). El programa no inserta publicidad ni abre páginas externas. La disponibilidad depende del proveedor. Se reutilizan hasta diez enlaces recientes durante tres minutos, solo en memoria. Solo guarda copias de audio cuando se solicita una descarga. Las fichas de las canciones en cola se guardan localmente para poder usarlas en favoritas, historial y playlists. La biblioteca de Android todavía no se sincroniza.
 
 ## Consumo
 

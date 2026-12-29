@@ -182,7 +182,7 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(100., 324.));
+    click(&ctx, &mut app, pos2(100., 354.));
     assert_eq!(app.visible, [0]);
 }
 #[test]
@@ -668,4 +668,110 @@ fn double_click_locks_and_unlocks_lyrics_without_zoom() {
     gesture(&mut app, q, p, false);
     assert_eq!(end, app.db.player.lyrics);
     assert!(app.gallery.edit.is_none());
+}
+
+#[test]
+fn old_playlists_migrate_and_custom_order_survives() {
+    let dir = Temp::new();
+    let p = dir.0.join("db.json");
+    fs::write(
+        &p,
+        br#"{"lists":[{"name":"Brisa","ids":[]},{"name":"Arena","ids":[]}]}"#,
+    )
+    .unwrap();
+    let mut db = Library::read(&p).unwrap();
+    assert_eq!(db.ordered_lists(), [1, 0]);
+    db.add_list("Costa");
+    db.list_order = vec![0, 2, 1];
+    db.region = "MX".into();
+    db.list_sort = 2;
+    assert_eq!(db.ordered_lists(), [1, 0, 2]);
+    db.list_sort = 0;
+    db.write(&p).unwrap();
+    let db = Library::read(&p).unwrap();
+    assert_eq!(db.ordered_lists(), [0, 2, 1]);
+    assert_eq!(db.region, "MX");
+    assert_eq!(db.lists[0].name, "Brisa");
+}
+#[test]
+fn playlist_sort_does_not_mutate_custom_order() {
+    let ctx = Context::default();
+    let d = Temp::new();
+    let mut app = sample(&ctx, &d, 4);
+    app.db.add_list("Ruta");
+    app.db.lists[0].ids = vec![2, 0, 3, 1];
+    app.db.lists[0].order = 2;
+    app.go(Page::List(0));
+    assert_eq!(app.visible, [0, 1, 2, 3]);
+    app.db.lists[0].order = 0;
+    app.filter();
+    assert_eq!(app.visible, [2, 0, 3, 1]);
+}
+
+#[test]
+fn drag_playlist_and_song_from_sidebar_and_collection() {
+    let d = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &d, 3);
+    app.db.add_list("Primera");
+    app.db.add_list("Segunda");
+    app.db.lists[0].ids = vec![0, 1, 2];
+    app.go(Page::List(0));
+    let mut drag = |a: Pos2, b: Pos2| {
+        for (p, press) in [
+            (a, None),
+            (a, None),
+            (a, Some(true)),
+            (a + vec2(1., 12.), None),
+            (b, None),
+            (b, Some(false)),
+            (b, None),
+        ] {
+            let mut ev = vec![Event::PointerMoved(p)];
+            if let Some(pressed) = press {
+                ev.push(Event::PointerButton {
+                    pos: p,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                })
+            }
+            frame(&ctx, &mut app, 850., 545., ev);
+        }
+    };
+    drag(pos2(100., 354.), pos2(100., 402.));
+    drag(pos2(390., 313.), pos2(390., 369.));
+    assert_eq!(app.db.list_order, [0, 1]);
+    assert_eq!(app.visible, [1, 0, 2]);
+    assert!(app.queue.is_empty());
+}
+#[test]
+fn mini_buttons_switch_size_and_exit() {
+    let d = Temp::new();
+    let ctx = Context::default();
+    let mut app = sample(&ctx, &d, 1);
+    app.now.id = Some(0);
+    app.desk.mini = true;
+    let mut activate = |p: Pos2, h: f32| {
+        for press in [None, None, Some(true), Some(false)] {
+            let mut ev = vec![Event::PointerMoved(p)];
+            if let Some(pressed) = press {
+                ev.push(Event::PointerButton {
+                    pos: p,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                })
+            }
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(482., h))),
+                events: ev,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |c| app.miniature(c));
+        }
+    };
+    activate(pos2(394., 42.), 84.);
+    activate(pos2(428., 176.), 218.);
+    assert!(app.desk.mini_lyrics && !app.desk.mini);
 }

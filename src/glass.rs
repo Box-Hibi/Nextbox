@@ -130,8 +130,8 @@ pub fn field(ui: &Ui, r: Rect, [a, b]: [Color32; 2], phase: f32, banner: bool) {
                 (x, y)
             } else {
                 (
-                    x + 0.12 * (y * 6.1 + t * 1.4).sin() + 0.06 * (t * 1.6 - x * 7.).cos(),
-                    y + 0.115 * (x * 5.8 + t).cos() + 0.051 * (t * 2.1 + y * 5.).sin(),
+                    x + 0.054 * (y * 6.1 + t * 1.4).sin() + 0.06 * (t * 1.6 - x * 7.).cos(),
+                    y + 0.057 * (x * 5.8 + t).cos() + 0.051 * (t * 2.1 + y * 5.).sin(),
                 )
             };
             let spot = |u: f32, v: f32| (-u * u - v * v).exp();
@@ -156,8 +156,8 @@ pub fn field(ui: &Ui, r: Rect, [a, b]: [Color32; 2], phase: f32, banner: bool) {
             } else {
                 let cloud =
                     |u: f32, v: f32, scale: f32| spot((x - u) * scale * 1.6, (y - v) * scale);
-                0.67 * cloud(0.46 + 0.4 * (0.87 * t).cos(), 0.46 + 0.34 * t.sin(), 4.)
-                    + 0.59
+                0.41 * cloud(0.46 + 0.4 * (0.87 * t).cos(), 0.46 + 0.34 * t.sin(), 4.)
+                    + 0.38
                         * cloud(
                             0.5 + 0.41 * (t + 2.).cos(),
                             0.52 + 0.36 * (1.3 * t).sin(),
@@ -167,7 +167,8 @@ pub fn field(ui: &Ui, r: Rect, [a, b]: [Color32; 2], phase: f32, banner: bool) {
             let end = if banner {
                 (1. - y).powf(1.5)
             } else {
-                1. - 0.78 * (j as f32 / rows as f32).powi(2)
+                (1. - 0.95 * (j as f32 / rows as f32).powi(2))
+                    * (1. - 0.54 * (2. * i as f32 / cols as f32 - 1.).powi(2))
             };
             let c = |k: usize| {
                 let base = if banner { 23. } else { 6. };

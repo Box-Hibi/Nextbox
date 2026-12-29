@@ -1,4 +1,4 @@
-Nextbox 0.9.0 · Motor de HikibiBox
+Nextbox 0.10.0 · Motor de HikibiBox
 Adaptación del proyecto del mismo propietario Box-Hibi/Nextbox-PC, revisión bc7509b1c177b778d710a0dd9731255ada0e53c2.
 Origen en desktop/tools/audio/extractor_worker.py, desktop/src-tauri/src/extractor_service.rs,
 extractor_budget.rs, music_jobs.rs, music.rs y downloads.rs. La presentación de letras

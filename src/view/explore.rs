@@ -201,7 +201,7 @@ impl App {
         self.desk.featured %= count;
         let now = ui.input(|i| i.time);
         if self.desk.slide_at <= 0.
-            || ui.rect_contains_pointer(r)
+            || ui.rect_contains_pointer(r) && ui.input(|i| i.pointer.primary_down())
             || self.scene.settings
             || self.desk.queue_open
         {
@@ -209,6 +209,7 @@ impl App {
         }
         if count > 1 && !self.db.reduce_motion {
             if now >= self.desk.slide_at {
+                self.desk.slide_start = now;
                 self.desk.featured = (self.desk.featured + 1) % count;
                 self.desk.slide_at = now + 7.;
                 if self.now.id.is_none() {
@@ -230,11 +231,25 @@ impl App {
         let mut paint = ui.new_child(UiBuilder::new().max_rect(r));
         paint.set_clip_rect(ui.clip_rect().intersect(r));
         glass::field(&paint, r, palette, 1.8, true);
-        let x = r.left() + if count > 1 { 48. } else { 28. };
+        let dx = if !self.db.reduce_motion
+            && self.desk.slide_start > 0.
+            && now - self.desk.slide_start < 0.48
+        {
+            ui.ctx().request_repaint();
+            (1. - glass::settle(((now - self.desk.slide_start) / 0.48) as f32)) * 52.
+        } else {
+            0.
+        };
+        let x = r.left() + dx * 0.45 + if count > 1 { 48. } else { 28. };
         let y = r.top();
         let h = r.height();
         let d = (h - 38.).min(r.width() * 0.30);
-        let cover = rect(r.right() - d * 1.54 - 36., r.center().y - d * 0.5, d, d);
+        let cover = rect(
+            r.right() + dx - d * 1.54 - 36.,
+            r.center().y - d * 0.5,
+            d,
+            d,
+        );
         disc(&paint, cover, self.online.pics.get(&s.id), palette[0]);
         let mut action = self.menu(&hit(ui, cover, Sense::click()), i);
         let room = cover.left() - x - 20.;
@@ -276,6 +291,7 @@ impl App {
                 (r.right() - 21., ic::CARET_RIGHT, "Siguiente", 1),
             ] {
                 if btn(ui, x, r.center().y, icon, label, WHITE) {
+                    self.desk.slide_start = now;
                     self.desk.featured = (i + step) % count;
                     self.desk.slide_at = now + 7.;
                     ui.ctx().request_repaint();
@@ -302,6 +318,8 @@ impl App {
                     },
                 );
                 if resp.on_hover_text(&self.online.songs[k].name).clicked() {
+                    self.desk.slide_start = now;
+                    self.desk.slide_at = now + 7.;
                     self.desk.featured = k;
                     ui.ctx().request_repaint();
                 }
@@ -318,6 +336,7 @@ impl App {
         let w = r.width() - 52.;
         let y = r.top() + 28.;
         let mut action = None;
+        let mut artist = None;
         let count = self.online.songs.len();
         self.scene.focus = self.scene.focus.min(count.saturating_sub(1));
         let header = if home {
@@ -352,11 +371,11 @@ impl App {
                 ui,
                 rect(x + w - 190., y - 16., 145., 33.),
                 ic::CHART_LINE_UP,
-                "Top Ecuador",
+                &format!("Top {}", catalog::region_name(&self.db.region)),
                 false,
             )
         {
-            self.feed(Feed::Charts);
+            self.feed(Feed::Charts(self.db.region.clone()));
             return;
         }
         if btn(ui, x + w - 13., y, ic::ARROW_CLOCKWISE, "Actualizar", DIM) {
@@ -413,6 +432,98 @@ impl App {
                     let pitch = (w + 18.) / cols as f32;
                     let size = pitch - 18.;
                     for (k, &i) in order.iter().enumerate() {
+                        if home && k == cols {
+                            let mut artists = self
+                                .db
+                                .follows
+                                .iter()
+                                .take(cols)
+                                .cloned()
+                                .collect::<Vec<_>>();
+                            let followed = !artists.is_empty();
+                            for song in self
+                                .db
+                                .history
+                                .iter()
+                                .filter_map(|id| self.db.remote.get(id))
+                                .chain(self.online.songs.iter())
+                            {
+                                if artists.len() >= cols {
+                                    break;
+                                }
+                                if !song.artist.is_empty()
+                                    && !artists
+                                        .iter()
+                                        .any(|p| p.1.eq_ignore_ascii_case(&song.artist))
+                                {
+                                    artists.push((song.channel.clone(), song.artist.clone()));
+                                }
+                            }
+                            if !artists.is_empty() {
+                                title(
+                                    ui,
+                                    x,
+                                    top,
+                                    if followed {
+                                        "Tus artistas y más"
+                                    } else {
+                                        "Descubre artistas"
+                                    },
+                                    22.,
+                                    WHITE,
+                                    w - 126.,
+                                );
+                                if chip(
+                                    ui,
+                                    rect(x + w - 111., top - 16., 111., 32.),
+                                    "Ver artistas",
+                                    false,
+                                ) {
+                                    artist = Some(None);
+                                }
+                                top += 28.;
+                                let d = size.min(139.);
+                                for (j, (key, name)) in artists.iter().enumerate() {
+                                    let tile =
+                                        rect(x + j as f32 * pitch + (size - d) * 0.5, top, d, d);
+                                    if !ui.is_rect_visible(tile.expand(25.)) {
+                                        continue;
+                                    }
+                                    self.online.request_face(key);
+                                    let h = hit(ui, tile.expand2(vec2(0., 8.)), Sense::click());
+                                    let grow = glass::spring(
+                                        ui.ctx(),
+                                        h.id.with("home"),
+                                        if h.hovered() { 3. } else { 0. },
+                                        self.db.reduce_motion,
+                                    );
+                                    let img = self.online.portraits.get(key).or_else(|| {
+                                        self.online
+                                            .songs
+                                            .iter()
+                                            .find(|s| s.artist == *name)
+                                            .and_then(|s| self.online.pics.get(&s.id))
+                                    });
+                                    picture(ui, tile.expand(grow), img, 100);
+                                    caption(
+                                        ui,
+                                        rect(
+                                            tile.center().x - size * 0.5,
+                                            tile.bottom() + 7.,
+                                            size,
+                                            25.,
+                                        ),
+                                        name,
+                                        if h.hovered() { GREEN } else { WHITE },
+                                    );
+                                    if h.clicked() {
+                                        artist =
+                                            Some(Some(Feed::Artist(key.clone(), name.clone())));
+                                    }
+                                }
+                                top += d + 63.;
+                            }
+                        }
                         if home && (k == 0 || k == cols) {
                             title(
                                 ui,
@@ -478,6 +589,14 @@ impl App {
                 }
                 ui.allocate_space(vec2(w, top - first + 16.));
             });
+        if let Some(dest) = artist {
+            if let Some(f) = dest {
+                self.feed(f)
+            } else {
+                self.go(Page::Artists)
+            }
+            return;
+        }
         if let Some((i, act)) = action {
             self.song_action(i, act)
         }

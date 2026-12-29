@@ -14,7 +14,16 @@ use winit::{
     window::{Icon, Window, WindowId},
 };
 
+struct Restore {
+    size: winit::dpi::PhysicalSize<u32>,
+    position: Option<winit::dpi::PhysicalPosition<i32>>,
+    maximized: bool,
+    lyrics: bool,
+}
 struct Desktop {
+    #[cfg(windows)]
+    bar: Option<crate::taskbar::Bar>,
+    restore: Option<Restore>,
     ctx: Context,
     app: App,
     window: Option<Arc<Window>>,
@@ -41,6 +50,9 @@ pub fn run() -> Result<(), winit::error::EventLoopError> {
         std::env::args_os().skip(1).map(PathBuf::from).collect(),
     );
     let mut shell = Desktop {
+        #[cfg(windows)]
+        bar: None,
+        restore: None,
         ctx,
         app,
         window: None,
@@ -82,6 +94,54 @@ impl Desktop {
         let budget = if self.app.db.reduce_motion { 33 } else { 16 };
         self.earliest = started + Duration::from_millis(budget);
         self.next = now.checked_add(delay);
+        if std::mem::take(&mut self.app.desk.drag_window) {
+            let _ = window.drag_window();
+        }
+        let lyrics = self.app.desk.mini_lyrics;
+        let small = LogicalSize::new(482., if lyrics { 218. } else { 84. });
+        if self.app.desk.mini {
+            if self.restore.is_none() {
+                self.restore = Some(Restore {
+                    size,
+                    position: window.outer_position().ok(),
+                    maximized: window.is_maximized(),
+                    lyrics,
+                });
+                window.set_maximized(false);
+                window.set_min_inner_size(None::<LogicalSize<f64>>);
+                window.set_resizable(false);
+                window.set_decorations(false);
+                window.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+                let _ = window.request_inner_size(small);
+                if let Some(screen) = window.current_monitor() {
+                    let scale = window.scale_factor();
+                    let offset = screen.position();
+                    let dim = screen.size();
+                    window.set_outer_position(winit::dpi::PhysicalPosition::new(
+                        offset.x + dim.width as i32 - (509. * scale) as i32,
+                        offset.y + (42. * scale) as i32,
+                    ));
+                }
+                window.request_redraw();
+            } else if let Some(saved) = &mut self.restore {
+                if saved.lyrics != lyrics {
+                    saved.lyrics = lyrics;
+                    let _ = window.request_inner_size(small);
+                    window.request_redraw();
+                }
+            }
+        } else if let Some(saved) = self.restore.take() {
+            window.set_window_level(winit::window::WindowLevel::Normal);
+            window.set_decorations(true);
+            window.set_resizable(true);
+            window.set_min_inner_size(Some(LogicalSize::new(850., 545.)));
+            let _ = window.request_inner_size(saved.size);
+            if let Some(p) = saved.position {
+                window.set_outer_position(p);
+            }
+            window.set_maximized(saved.maximized);
+            window.request_redraw();
+        }
     }
 }
 impl ApplicationHandler<()> for Desktop {
@@ -113,6 +173,10 @@ impl ApplicationHandler<()> for Desktop {
             None,
         ));
         window.request_redraw();
+        #[cfg(windows)]
+        {
+            self.bar = crate::taskbar::Bar::new(&window);
+        }
         self.window = Some(window);
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -138,6 +202,10 @@ impl ApplicationHandler<()> for Desktop {
         }
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        #[cfg(windows)]
+        if let Some(bar) = &mut self.bar {
+            bar.update(&mut self.app);
+        }
         let mut control = ControlFlow::Wait;
         if let (Some(w), Some(deadline)) = (&self.window, self.next) {
             let due = deadline.max(self.earliest);

@@ -28,7 +28,11 @@ pub struct Track {
     pub seconds: u64,
 }
 #[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Playlist {
+    pub art: [u64; 2],
+    pub order: usize,
+    pub pinned: bool,
     pub name: String,
     pub ids: Vec<Id>,
 }
@@ -40,6 +44,9 @@ pub struct Library {
     pub likes: HashSet<Id>,
     #[serde(skip)]
     pub offline: HashSet<Id>,
+    pub list_order: Vec<usize>,
+    pub list_sort: usize,
+    pub region: String,
     pub lists: Vec<Playlist>,
     pub history: Vec<Id>,
     pub volumes: [f32; 2],
@@ -64,6 +71,9 @@ impl Default for Library {
             remote: Default::default(),
             likes: HashSet::new(),
             offline: Default::default(),
+            list_order: vec![],
+            list_sort: 0,
+            region: "EC".into(),
             lists: vec![],
             history: vec![],
             volumes: [0.65, 0.25],
@@ -139,7 +149,17 @@ impl Library {
             .retain(|id, s| *id < n && crate::catalog::valid_id(&s.id));
         db.likes.retain(|i| *i < n);
         db.history.retain(|i| *i < n);
+        let mut seen = HashSet::new();
+        db.list_order
+            .retain(|&i| i < db.lists.len() && seen.insert(i));
+        db.list_order
+            .extend((0..db.lists.len()).rev().filter(|i| !seen.contains(i)));
+        if !crate::catalog::REGIONS.iter().any(|p| p.0 == db.region) {
+            db.region = "EC".into();
+        }
+        db.list_sort = db.list_sort.min(3);
         for list in &mut db.lists {
+            list.order = list.order.min(5);
             list.ids.retain(|i| *i < n);
         }
         for v in &mut db.volumes {
@@ -178,6 +198,30 @@ impl Library {
     pub fn volume(&self) -> f32 {
         self.volumes[0]
     }
+    pub fn ordered_lists(&self) -> Vec<usize> {
+        let mut v = self.list_order.clone();
+        match self.list_sort {
+            1 => v.sort_by_key(|&i| std::cmp::Reverse(i)),
+            2 => v.sort_by_cached_key(|&i| self.lists[i].name.to_lowercase()),
+            3 => v.sort_by_key(|&i| std::cmp::Reverse(self.lists[i].ids.len())),
+            _ => {}
+        }
+        v.sort_by_key(|&i| !self.lists[i].pinned);
+        v
+    }
+    pub fn ordered_songs(&self, i: usize) -> Vec<Id> {
+        let l = &self.lists[i];
+        let mut v = l.ids.clone();
+        match l.order {
+            1 => v.reverse(),
+            2 => v.sort_by_cached_key(|&k| self.tracks[k].title.to_lowercase()),
+            3 => v.sort_by_cached_key(|&k| self.tracks[k].artist.to_lowercase()),
+            4 => v.sort_by_cached_key(|&k| self.tracks[k].album.to_lowercase()),
+            5 => v.sort_by_key(|&k| self.tracks[k].seconds),
+            _ => {}
+        }
+        v
+    }
     pub fn add_list(&mut self, name: &str) -> Option<usize> {
         let name = name.trim();
         if name.is_empty()
@@ -190,8 +234,9 @@ impl Library {
         }
         self.lists.push(Playlist {
             name: name.to_owned(),
-            ids: vec![],
+            ..Default::default()
         });
+        self.list_order.insert(0, self.lists.len() - 1);
         Some(self.lists.len() - 1)
     }
 }

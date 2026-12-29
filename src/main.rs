@@ -79,6 +79,8 @@ fn icon() -> IconData {
 }
 mod desktop;
 mod raster;
+#[cfg(windows)]
+mod taskbar;
 fn main() -> Result<(), winit::error::EventLoopError> {
     let exit = desktop::run();
     extractor_service::shutdown();
@@ -157,6 +159,14 @@ impl App {
                 if self.db.write(path).is_err() {
                     self.note("No se pudieron guardar los cambios.");
                     self.dirty = Some(Instant::now());
+                } else {
+                    for key in self.desk.old_pics.drain(..) {
+                        if !self.db.lists.iter().any(|l| l.art.contains(&key)) {
+                            let _ = std::fs::remove_file(
+                                path.with_file_name("playlists").join(format!("{key}.jpg")),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -200,7 +210,7 @@ impl App {
                 .filter(|i| db.offline.contains(i))
                 .collect(),
 
-            Page::List(i) => db.lists[i].ids.clone(),
+            Page::List(i) => db.ordered_songs(i),
         };
         let q = self.query.trim().to_lowercase();
         if !q.is_empty() {
@@ -360,6 +370,25 @@ impl App {
     }
     fn draw(&mut self, ctx: &Context) {
         self.poll(ctx);
+        if self.now.id.is_some()
+            && ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::M))
+        {
+            self.desk.mini = !self.desk.mini;
+            ctx.request_repaint();
+            return;
+        }
+        if self.desk.mini {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.desk.mini = false;
+                ctx.request_repaint();
+                return;
+            }
+            if ctx.input(|i| i.key_pressed(Key::Space)) {
+                self.toggle();
+            }
+            self.miniature(ctx);
+            return;
+        }
         let drops: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -369,6 +398,9 @@ impl App {
         });
         let mut audio = vec![];
         for file in drops {
+            if self.new_list.is_some() {
+                continue;
+            }
             let ext = file
                 .extension()
                 .and_then(|p| p.to_str())
