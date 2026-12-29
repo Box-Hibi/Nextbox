@@ -882,11 +882,28 @@ fn station_reader(url: &str, stop: Cancel) -> Result<Playback> {
         .timeout_read(Duration::from_secs(8))
         .redirects(0)
         .build();
-    let response = agent
-        .get(url)
-        .set("Icy-MetaData", "0")
-        .call()
-        .map_err(|_| error)?;
+    let mut address = url::Url::parse(url).map_err(|_| error)?;
+    let mut redirects = 0;
+    let response = loop {
+        if stop.load(Ordering::Relaxed) || !station_url(address.as_str()) {
+            return Err(error);
+        }
+        let r = agent
+            .get(address.as_str())
+            .set("Icy-MetaData", "0")
+            .call()
+            .map_err(|_| error)?;
+        if !matches!(r.status(), 301 | 302 | 303 | 307 | 308) {
+            break r;
+        }
+        if redirects >= 3 {
+            return Err(error);
+        }
+        address = address
+            .join(r.header("Location").ok_or(error)?)
+            .map_err(|_| error)?;
+        redirects += 1;
+    };
     if response.status() != 200
         || !matches!(
             response.content_type(),

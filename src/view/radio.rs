@@ -21,7 +21,8 @@ impl Station {
     }
 }
 fn stations(region: &str) -> Vec<Station> {
-    if !region.is_empty() && !catalog::REGIONS.iter().any(|(c, _)| *c == region) {
+    if !region.is_empty() && (region.len() != 2 || !region.bytes().all(|c| c.is_ascii_uppercase()))
+    {
         return vec![];
     }
     let Ok(agent) = catalog::agent() else {
@@ -46,11 +47,14 @@ fn stations(region: &str) -> Vec<Station> {
             reply.into_reader().take(2_500_000),
         ) {
             let mut seen = std::collections::HashSet::new();
-            return items
+            let rows: Vec<_> = items
                 .into_iter()
                 .filter_map(|v| serde_json::from_value::<Station>(v).ok())
                 .filter(|s| s.usable() && seen.insert(s.url_resolved.clone()))
                 .collect();
+            if !rows.is_empty() {
+                return rows;
+            }
         }
     }
     vec![]
@@ -68,6 +72,10 @@ pub(crate) struct Radio {
     stopped: bool,
     started: bool,
     search: String,
+    add: bool,
+    custom: String,
+    url: String,
+    code: String,
 }
 #[cfg(test)]
 fn project(lat: f32, lon: f32, angle: f32) -> Option<Vec2> {
@@ -108,7 +116,7 @@ impl Radio {
         }
         if !self.stopped && !reduce && !hit.hovered() {
             self.angle += ui.input(|i| i.stable_dt.min(0.1)) * 0.08;
-            ui.ctx().request_repaint_after(Duration::from_millis(85));
+            ui.ctx().request_repaint_after(Duration::from_millis(46));
         }
         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let (st, ct) = self.tilt.sin_cos();
@@ -136,13 +144,15 @@ impl Radio {
             for x in (-180..180).step_by(step) {
                 let (f, g) = (lat as f32, x as f32);
                 let d = step as f32;
-                let mut poly = vec![];
+                let mut poly = [(Pos2::ZERO, 0f32); 4];
+                let mut count = 0;
                 for (u, v) in [(f, g), (f + d, g), (f + d, g + d), (f, g + d)] {
                     if let Some(pt) = point(u, v) {
-                        poly.push((pt, light(u, v)))
+                        poly[count] = (pt, light(u, v));
+                        count += 1;
                     }
                 }
-                if poly.len() != 4 {
+                if count != 4 {
                     continue;
                 }
                 let j = mesh.vertices.len() as u32;
@@ -158,18 +168,19 @@ impl Radio {
             }
         }
         p.add(mesh);
-        let mut line = Vec::new();
+        // Draw separate coastline segments. Near-coincident projected vertices
+        // can produce unbounded miter joins at the horizon.
+        let stroke = Stroke::new(1.25, Color32::from_rgb(131, 207, 205));
+        let mut last: Option<Pos2> = None;
         for &(x, y) in COASTS.iter() {
-            if let Some(pos) = point(y, x) {
-                line.push(pos)
-            } else if line.len() > 1 {
-                p.add(Shape::line(
-                    std::mem::take(&mut line),
-                    Stroke::new(1.15, Color32::from_rgb(131, 207, 205)),
-                ));
-            } else {
-                line.clear()
+            let current = point(y, x);
+            if let (Some(a), Some(b)) = (last, current) {
+                let d = a.distance(b);
+                if d > 0.35 && d < rad * 0.32 && r.intersects(Rect::from_two_pos(a, b)) {
+                    p.line_segment([a, b], stroke);
+                }
             }
+            last = current;
         }
         p.circle_stroke(center, rad, Stroke::new(1.5, GREEN.gamma_multiply(0.55)));
         if let Some(sun) = point(dec.to_degrees(), lon) {
@@ -228,10 +239,11 @@ impl App {
         }
         let mut station = None;
         let mut close = false;
+        let mut changed = false;
         let result = Modal::new("world-radio".into())
             .frame(dialog_frame(ctx))
             .show(ctx, |ui| {
-                ui.set_width(695.);
+                ui.set_width((ctx.screen_rect().width() - 110.).clamp(695., 1060.));
                 ui.spacing_mut().item_spacing.y = 10.;
                 close = heading(ui, "Radio del mundo");
                 let line = band(ui, 34.);
@@ -256,15 +268,114 @@ impl App {
                 }
                 ui.put(
                     rect(line.right() - 265., line.top(), 265., 32.),
-                    TextEdit::singleline(&mut radio.search)
-                        .hint_text("Buscar emisora o código de país"),
+                    TextEdit::singleline(&mut radio.search).hint_text("Filtrar emisoras"),
                 );
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("country")
+                        .selected_text(if radio.region == "saved" {
+                            "Mis radios"
+                        } else if radio.region.is_empty() {
+                            "País"
+                        } else {
+                            catalog::region_name(&radio.region)
+                        })
+                        .show_ui(ui, |ui| {
+                            for &(code, name) in catalog::REGIONS {
+                                if ui.selectable_label(radio.region == code, name).clicked() {
+                                    change = Some(code)
+                                }
+                            }
+                        });
+                    ui.add(
+                        TextEdit::singleline(&mut radio.code)
+                            .char_limit(2)
+                            .desired_width(55.)
+                            .hint_text("ISO"),
+                    );
+                    if ui.button("Ir al país").clicked()
+                        && radio.code.len() == 2
+                        && radio.code.bytes().all(|c| c.is_ascii_alphabetic())
+                    {
+                        radio.request(ctx, &radio.code.to_ascii_uppercase());
+                    }
+                    if ui.button("Mis radios").clicked() {
+                        radio.rx = None;
+                        radio.region = "saved".into();
+                        radio.search.clear();
+                    }
+                    if ui
+                        .button(if radio.add {
+                            "Cerrar editor"
+                        } else {
+                            "+ Añadir emisora"
+                        })
+                        .clicked()
+                    {
+                        radio.add = !radio.add;
+                    }
+                });
+                if radio.add {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut radio.custom)
+                                .desired_width(140.)
+                                .char_limit(60)
+                                .hint_text("Nombre"),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut radio.url)
+                                .desired_width(305.)
+                                .hint_text("Enlace directo MP3 · HTTPS"),
+                        );
+                        if ui
+                            .add_enabled(
+                                !radio.custom.trim().is_empty()
+                                    && stream::station_url(radio.url.trim()),
+                                Button::new("Guardar"),
+                            )
+                            .clicked()
+                        {
+                            self.db.stations.retain(|(_, u)| u != radio.url.trim());
+                            self.db
+                                .stations
+                                .push((radio.custom.trim().into(), radio.url.trim().into()));
+                            changed = true;
+                            radio.rx = None;
+                            radio.region = "saved".into();
+                            radio.search.clear();
+                            radio.custom.clear();
+                            radio.url.clear();
+                            radio.add = false;
+                        }
+                    });
+                }
+                if radio.region == "saved" {
+                    radio.rows = self
+                        .db
+                        .stations
+                        .iter()
+                        .map(|(n, u)| Station {
+                            name: n.clone(),
+                            url_resolved: u.clone(),
+                            countrycode: "Personal".into(),
+                            geo_lat: None,
+                            geo_long: None,
+                            codec: "MP3".into(),
+                            hls: 0,
+                        })
+                        .collect();
+                }
                 if let Some(key) = change.filter(|c| *c != radio.region) {
                     radio.request(ctx, key);
                 }
-                let main = band(ui, (ctx.screen_rect().height() - 194.).clamp(280., 354.));
-                let d = (main.height() - 38.).min(302.);
-                let globe = rect(main.left() + (306. - d) * 0.5, main.top(), d, d);
+                let main = band(
+                    ui,
+                    (ctx.screen_rect().height() - if radio.add { 292. } else { 250. })
+                        .clamp(236., 560.),
+                );
+                let d = (main.height() - 38.).min(main.width() * 0.49);
+                let side = (d + 16.).max(306.);
+                let globe = rect(main.left() + (side - d) * 0.5, main.top(), d, d);
                 station = radio.globe(ui, globe, self.db.reduce_motion);
                 if !self.db.reduce_motion
                     && btn(
@@ -309,11 +420,11 @@ impl App {
                     13.,
                     DIM,
                 );
-                let mut list = panel(ui, main.with_min_x(main.left() + 321.));
+                let mut list = panel(ui, main.with_min_x(main.left() + side + 12.));
                 if radio.rx.is_some() {
                     for i in 0..6 {
                         let y = main.top() + i as f32 * 55.;
-                        let x = main.left() + 324.;
+                        let x = main.left() + side + 14.;
                         motion::skeleton(&list, rect(x, y, 40., 40.), 20);
                         motion::skeleton(&list, rect(x + 55., y + 7., 205., 11.), 6);
                         motion::skeleton(&list, rect(x + 55., y + 28., 75., 7.), 4);
@@ -354,6 +465,33 @@ impl App {
                                 if !ui.is_rect_visible(row) {
                                     continue;
                                 }
+                                let saved = self
+                                    .db
+                                    .stations
+                                    .iter()
+                                    .any(|(_, u)| u == &item.url_resolved);
+                                if btn(
+                                    ui,
+                                    row.right() - 17.,
+                                    row.center().y,
+                                    if saved { ic::MINUS_CIRCLE } else { ic::PLUS },
+                                    if saved {
+                                        "Quitar de Mis radios"
+                                    } else {
+                                        "Guardar en Mis radios"
+                                    },
+                                    GREEN,
+                                ) {
+                                    if saved {
+                                        self.db.stations.retain(|(_, u)| u != &item.url_resolved)
+                                    } else {
+                                        self.db
+                                            .stations
+                                            .push((item.name.clone(), item.url_resolved.clone()))
+                                    }
+                                    changed = true;
+                                }
+                                let row = row.with_max_x(row.right() - 35.);
                                 let res = hit(ui, row, Sense::click());
                                 if res.hovered() {
                                     block(ui, row, 11, glass::white(16));
@@ -421,6 +559,9 @@ impl App {
         if close || result.should_close() {
             radio.open = false;
         }
+        if changed {
+            self.changed()
+        }
     }
 }
 #[test]
@@ -443,3 +584,34 @@ static COASTS: std::sync::LazyLock<Vec<(f32, f32)>> = std::sync::LazyLock::new(|
         })
         .collect()
 });
+
+#[test]
+fn coastline_does_not_flood_the_globe() {
+    let ctx = Context::default();
+    let mut radio = Radio {
+        angle: 1.2,
+        stopped: true,
+        ..Default::default()
+    };
+    let mut raster = crate::raster::Raster::default();
+    let mut pixels = vec![0u32; 512 * 512];
+    for _ in 0..2 {
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(rect(0., 0., 512., 512.)),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    radio.globe(ui, rect(16., 16., 480., 480.), false);
+                });
+            },
+        );
+        raster.paint(&mut pixels, 512, &ctx, out);
+    }
+    let coast = pixels
+        .iter()
+        .filter(|&&c| ((c >> 16) & 255) > 90 && ((c >> 8) & 255) > 155)
+        .count();
+    assert!(coast < 512 * 512 / 5, "coastline overflow {coast}");
+}

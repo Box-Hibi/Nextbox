@@ -88,7 +88,6 @@ pub fn configure(ctx: &Context) {
     style.visuals.override_text_color = Some(WHITE);
     style.animation_time = 0.;
     ctx.set_style(style);
-    ctx.on_end_pass("Nextbox ripple", Arc::new(motion::ripple));
 }
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
@@ -475,6 +474,8 @@ fn track_menu(res: &Response, remote: bool, remove: bool, saved: bool) -> Option
 
 #[derive(Default)]
 pub(super) struct Desktop {
+    section: usize,
+    remove: Option<usize>,
     selected: Option<(usize, std::collections::HashSet<Id>)>,
     pub(super) radio: radio::Radio,
     back: Vec<Location>,
@@ -504,6 +505,43 @@ pub(super) struct Desktop {
     studio: playlists::Studio,
 }
 impl App {
+    fn remove_playlist(&mut self, i: usize) {
+        let old = self.db.lists.remove(i);
+        self.desk
+            .old_pics
+            .extend(old.art.into_iter().filter(|n| *n != 0));
+        self.db.list_order.retain(|n| *n != i);
+        for n in &mut self.db.list_order {
+            if *n > i {
+                *n -= 1
+            }
+        }
+        for history in [&mut self.desk.back, &mut self.desk.forward] {
+            history.retain_mut(|loc| match &mut loc.0 {
+                Page::List(k) if *k == i => false,
+                Page::List(k) if *k > i => {
+                    *k -= 1;
+                    true
+                }
+                _ => true,
+            });
+        }
+        self.desk.selected = None;
+        self.desk.rename = None;
+        self.desk.studio = Default::default();
+        if let Page::List(k) = self.page {
+            if k == i {
+                self.set_page(Page::Library)
+            } else if k > i {
+                self.set_page(Page::List(k - 1))
+            }
+        }
+        self.changed();
+        self.save_db();
+        if self.dirty.is_none() {
+            self.note("Playlist eliminada")
+        }
+    }
     fn location(&self) -> Location {
         Location(self.page, self.online.feed.clone(), self.desk.all)
     }
@@ -839,8 +877,30 @@ impl App {
             self.updates.settings(ctx);
             return;
         }
-        if self.connect.open {
-            self.connect.settings(ctx);
+        if let Some(i) = self.desk.remove {
+            let mut discard = false;
+            let mut cancel = false;
+            let confirmation = Modal::new("remove-playlist".into())
+                .frame(dialog_frame(ctx))
+                .show(ctx, |ui| {
+                    ui.set_width(360.);
+                    ui.heading("¿Eliminar playlist?");
+                    ui.label(&self.db.lists[i].name);
+                    ui.weak("Las canciones y las descargas se conservan.");
+                    ui.add_space(12.);
+                    ui.horizontal(|ui| {
+                        cancel = ui.button("Cancelar").clicked();
+                        discard = ui
+                            .button(RichText::new("Eliminar playlist").color(Color32::LIGHT_RED))
+                            .clicked();
+                    });
+                });
+            if discard {
+                self.remove_playlist(i)
+            }
+            if discard || cancel || confirmation.should_close() {
+                self.desk.remove = None;
+            }
             return;
         }
         if !self.scene.settings {
@@ -856,31 +916,37 @@ impl App {
                     .fill(Color32::from_rgb(21, 23, 29)),
             )
             .show(ctx, |ui| {
-                ui.set_width(472.);
-                ui.spacing_mut().item_spacing.y = 8.;
-                let (bar, _) = ui.allocate_exact_size(vec2(472., 28.), Sense::hover());
-                title(ui, bar.left(), bar.center().y, "Ajustes", 23., WHITE, 320.);
-                if ui
-                    .put(
-                        rect(bar.right() - 138., bar.top(), 104., 28.),
-                        Button::new("Actualizar").corner_radius(12),
-                    )
-                    .clicked()
-                {
-                    self.updates.open = true;
+                let w=(ctx.screen_rect().width()-104.).clamp(684.,1010.);
+                let h=(ctx.screen_rect().height()-110.).clamp(375.,665.);
+                ui.set_width(w);ui.set_min_height(h);
+                ui.spacing_mut().item_spacing.y=12.;
+                let bar=ui.allocate_exact_size(vec2(w,36.),Sense::hover()).0;
+                title(ui,bar.left(),bar.center().y,"Ajustes",26.,WHITE,320.);
+                if btn(ui,bar.right()-14.,bar.center().y,ic::X,"Cerrar",DIM){close=true}
+                let left=rect(bar.left(),bar.bottom()+18.,190.,h-60.);
+                let mut nav=panel(ui,left);nav.spacing_mut().item_spacing.y=8.;
+                for (i,label) in ["Reproducción","Apariencia","Nextbox Connect","Sonido","Almacenamiento","Actualizaciones"].iter().enumerate(){
+                    let r=nav.allocate_exact_size(vec2(184.,43.),Sense::hover()).0;
+                    let res=hit(&mut nav,r,Sense::click());
+                    if res.clicked(){
+                        match i {
+                            3=>self.desk.sound=true,
+                            4=>self.storage.start(ctx,false),
+                            5=>self.updates.open=true,
+                            _=>self.desk.section=i
+                        }
+                    }
+                    let active=self.desk.section==i;
+                    if active||res.hovered(){block(&nav,r,12,if active{Color32::from_rgb(30,68,68)}else{glass::white(18)})}
+                    title(&nav,r.left()+13.,r.center().y,label,15.,if active{GREEN}else{WHITE},164.);
                 }
-                if ui
-                    .put(
-                        rect(bar.right() - 290., bar.top(), 145., 28.),
-                        Button::new("Nextbox Connect").corner_radius(12),
-                    )
-                    .clicked()
-                {
-                    self.connect.open = true;
-                }
-                if btn(ui, bar.right() - 14., bar.center().y, ic::X, "Cerrar", DIM) {
-                    close = true
-                }
+                let right=rect(left.right()+20.,left.top(),w-210.,h-58.);
+                let mut body=panel(ui,right);
+                ScrollArea::vertical().id_salt(("pref",self.desk.section)).max_height(right.height()).show(&mut body,|ui|{
+                ui.set_width((right.width()-12.).max(472.));
+                ui.spacing_mut().item_spacing.y=14.;
+                if self.desk.section==2 {self.connect.settings(ui);return;}
+                if self.desk.section==1{
                 let (section, _) = ui.allocate_exact_size(vec2(472., 22.), Sense::hover());
                 title(
                     ui,
@@ -998,7 +1064,8 @@ impl App {
                 let reduce = self.db.reduce_motion;
                 let mut motion = !self.db.player.still;
                 ui.spacing_mut().item_spacing.y = 8.;
-                let switches = ui.allocate_exact_size(vec2(472., 94.), Sense::hover()).0;
+                ui.add_space(12.);
+                let switches=ui.allocate_exact_size(vec2(ui.available_width(),244.),Sense::hover()).0;
                 for (k, (icon, name, tip, on)) in [
                     (
                         ic::WAVES,
@@ -1029,16 +1096,29 @@ impl App {
                 .enumerate()
                 {
                     let r = rect(
-                        switches.left() + (k % 2) as f32 * 240.,
-                        switches.top() + (k / 2) as f32 * 51.,
-                        232.,
-                        43.,
+                        switches.left(),
+                        switches.top() + k as f32 * 62., switches.width(), 52.,
                     );
                     changed |= toggle_row(ui, r, icon, name, tip, on, reduce);
                 }
                 self.db.player.still = !motion;
                 audio_cache::ENABLED
                     .store(self.db.disk_audio, std::sync::atomic::Ordering::Release);
+                return;
+                }
+                ui.heading("Reproducción");
+                ui.weak("Elige cómo continúa tu música.");
+                let r=ui.allocate_exact_size(vec2(ui.available_width(),58.),Sense::hover()).0;
+                changed|=toggle_row(ui,r,ic::WAVES,"Recomendaciones infinitas","Amplía la cola con música relacionada",&mut self.db.infinite,self.db.reduce_motion);
+                ui.strong("Afinidad musical");
+                ui.horizontal(|ui|{
+                    for(i,title)in ["Equilibrado","Mismo artista","Radio similar"].iter().enumerate(){
+                    if ui.add_sized([142.,38.],Button::new(*title).selected(self.db.affinity==i).corner_radius(12)).clicked(){
+                        self.db.affinity=i;changed=true;
+                    }}
+                });
+                ui.weak("Se añaden hasta 20 temas cuando quedan cinco en la cola. Repetir tiene prioridad.");
+                ui.add_space(8.);
                 let remaining = self
                     .desk
                     .sleep
@@ -1054,7 +1134,8 @@ impl App {
                     20.,
                     Color32::from_rgb(179, 175, 255),
                 );
-                title(ui, x + 28., y, "Temporizador", 15., WHITE, 150.);
+                #[cfg(test)] ui.ctx().data_mut(|d|d.insert_temp("timer-test".into(),[pos2(x+377.,y+31.),pos2(row.right()-24.,y)]));
+title(ui, x + 28., y, "Temporizador", 15., WHITE, 150.);
                 let mut action = None;
                 if let Some(d) = remaining {
                     title(
@@ -1151,8 +1232,11 @@ impl App {
                 ) {
                     self.storage.start(ctx, false);
                 }
+                });
+                if self.desk.section!=2 {self.connect.hide_code()}
             });
         if close || result.should_close() {
+            self.connect.hide_code();
             self.scene.settings = false;
         }
         if changed {
@@ -1175,7 +1259,7 @@ impl App {
             )
         {
             self.scene.settings = true;
-            self.connect.open = true;
+            self.desk.section = 2;
         }
         let mid = 78.;
         Image::new(&self.logo).paint_at(ui, rect(mid - 17., 13., 34., 34.));
@@ -1435,6 +1519,13 @@ impl App {
                         {
                             l.pinned = !l.pinned;
                             self.changed();
+                            ui.close_menu();
+                        }
+                        if ui
+                            .button(RichText::new("Eliminar playlist").color(Color32::LIGHT_RED))
+                            .clicked()
+                        {
+                            self.desk.remove = Some(i);
                             ui.close_menu();
                         }
                         if ui.button("Editar playlist").clicked() {
@@ -1785,15 +1876,19 @@ impl App {
                 };
             }
             sort_width += 38.;
-            if flyout(
+            let choice = flyout(
                 ui,
                 pos2(x + 164., y),
                 32.,
-                &[(ic::LINK, "Compartir enlace", ())],
+                &[
+                    (ic::LINK, "Copiar enlace", false),
+                    (ic::TRASH, "Eliminar playlist", true),
+                ],
                 false,
-            )
-            .is_some()
-            {
+            );
+            if choice == Some(true) {
+                self.desk.remove = Some(k)
+            } else if choice == Some(false) {
                 match crate::imports::share(&self.db, k) {
                     Ok(link) => {
                         ui.ctx().copy_text(link);
@@ -3000,7 +3095,12 @@ mod checks {
             }
             let _ = ctx.run(i, |ctx| app.options(ctx));
         };
-        for (n, p) in [pos2(597., 436.), pos2(637., 399.)].into_iter().enumerate() {
+        for _ in 0..4 {
+            input(&mut app, Pos2::ZERO, None);
+        }
+        for n in 0..2 {
+            let p = ctx.data(|d| d.get_temp::<[Pos2; 2]>("timer-test".into()).unwrap()[n]);
+            assert!(rect(0., 0., 850., 545.).contains(p));
             for down in [None, None, None, Some(true), Some(false)] {
                 input(&mut app, p, down);
             }
@@ -3018,6 +3118,30 @@ mod checks {
                 assert!(app.desk.sleep.is_none())
             }
         }
+    }
+    #[test]
+    fn deletion_repairs_indices_and_keeps_queue() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None, vec![]);
+        for label in ["a", "b", "c"] {
+            app.db.add_list(label).unwrap();
+        }
+        app.set_page(Page::List(2));
+        app.desk
+            .back
+            .push(Location(Page::List(1), Feed::Home, false));
+        app.desk
+            .forward
+            .push(Location(Page::List(2), Feed::Home, false));
+        app.queue = vec![0, 1];
+        app.remove_playlist(1);
+        assert!(
+            app.page == Page::List(1)
+                && app.desk.back.is_empty()
+                && app.desk.forward[0].0 == Page::List(1)
+        );
+        assert_eq!(app.db.list_order, vec![1, 0]);
+        assert_eq!(app.queue, vec![0, 1]);
     }
     #[test]
     fn reorder_keeps_song_and_position() {

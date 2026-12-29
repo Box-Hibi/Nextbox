@@ -114,7 +114,7 @@ struct Request {
 #[derive(Default)]
 pub struct Connect {
     done: Option<(mpsc::SyncSender<Request>, Receiver<Request>)>,
-    pub open: bool,
+
     pub online: bool,
     link: Option<Link>,
     path: Option<PathBuf>,
@@ -183,163 +183,154 @@ impl Connect {
             }
         }
     }
-    pub fn settings(&mut self, ctx: &Context) {
-        let mut close = false;
-        let dialog = Modal::new("connect".into()).frame(
-            Frame::window(&ctx.style())
-                .corner_radius(20)
-                .inner_margin(22)
-                .fill(Color32::from_rgb(20, 24, 31)),
-        );
-        let dialog = dialog.show(ctx, |ui| {
-            ui.set_width(448.);
-            ui.horizontal(|ui| {
-                ui.heading("Nextbox Connect");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = ui.button("Volver").clicked()
-                });
+    pub fn settings(&mut self, ui: &mut Ui) {
+        let context = ui.ctx().clone();
+        let ctx = &context;
+        ui.heading("Nextbox Connect");
+        ui.weak("Escanea el QR con Nextbox en tu red privada y confirma aquí.");
+        ui.horizontal(|ui| {
+            ui.strong(machine());
+            ui.label(if self.online {
+                "Control remoto activo"
+            } else if self.link.is_some() {
+                "Esperando teléfono"
+            } else {
+                "Desactivado"
             });
-            ui.add_space(10.);
-            ui.horizontal(|ui| {
-                ui.strong(machine());
-                ui.label(if self.online {
-                    "Control remoto activo"
-                } else if self.link.is_some() {
-                    "Esperando teléfono"
-                } else {
-                    "Desactivado"
-                });
-            });
-            if self.link.is_none() {
-                let ips = addresses();
-                if !ips.iter().any(|a| Some(a.0) == self.address) {
-                    self.address = ips.first().map(|a| a.0)
-                }
-                ui.horizontal_wrapped(|ui| {
-                    for (ip, _) in ips {
-                        ui.selectable_value(&mut self.address, Some(ip), ip.to_string());
-                    }
-                });
-                ui.label("Cuando Windows lo solicite, permite solo redes privadas.");
-                if ui.button("Activar en esta red").clicked() {
-                    self.start(ctx)
-                }
-            } else if let Some(l) = &self.link {
-                let hub = l.hub.clone();
-                let address = l.address;
-                let mut disable = false;
-                let mut h = hub.lock().unwrap();
-                ui.horizontal(|ui| {
-                    ui.label(format!("{} · TCP {PORT}", address));
-                    if ui.button("Desactivar").clicked() {
-                        h.config.enabled = false;
-                        if h.config.save(&h.path) {
-                            disable = true;
-                        } else {
-                            self.fail = "No se guardó la preferencia".into();
-                        }
-                    }
-                });
-                drop(h);
-                if disable {
-                    self.done = None;
-                    self.results.clear();
-                    self.link = None;
-                    self.qr = None;
-                    self.online = false;
-                    return;
-                }
-                let mut h = hub.lock().unwrap();
-                if h.pending
-                    .as_ref()
-                    .is_some_and(|p| p.until <= Instant::now())
-                {
-                    h.pending = None;
-                }
-                if let Some(p) = &h.pending {
-                    self.qr = None;
-                    ui.group(|ui| {
-                        ui.strong(format!("¿Vincular el teléfono de {}?", p.from));
-                        ui.horizontal(|ui| {
-                            for (label, yes) in [("Permitir", true), ("Rechazar", false)] {
-                                if ui.button(label).clicked() {
-                                    let _ = p.accept.send(yes);
-                                }
-                            }
-                        });
-                    });
-                    ctx.request_repaint_after(Duration::from_millis(300));
-                } else {
-                    let ttl = h.qr.as_ref().map_or(0, |v| {
-                        v.1.saturating_duration_since(Instant::now())
-                            .as_secs_f32()
-                            .ceil() as u64
-                    });
-                    if ttl == 0 {
-                        self.qr = None;
-                        h.qr = None;
-                    }
-                    if let Some(q) = &self.qr {
-                        ui.vertical_centered(|ui| {
-                            ui.image(q);
-                            ui.label(format!("Escanea desde Nextbox en Android · {ttl} s"));
-                            if ui.button("Ocultar y anular QR").clicked() {
-                                h.qr = None
-                            }
-                        });
-                        ctx.request_repaint_after(Duration::from_millis(500));
-                    } else if h.config.peers.len() < 12
-                        && ui.button("Vincular teléfono · Mostrar QR").clicked()
-                    {
-                        let data = make_qr(&mut h);
-                        if let Ok(code) = qrcode::QrCode::new(data.as_bytes()) {
-                            let w = code.width();
-                            let scale = (255 / (w + 8)).max(1);
-                            let d = (w + 8) * scale;
-                            let mut image = ColorImage::new([d, d], Color32::WHITE);
-                            for y in 0..w * scale {
-                                for x in 0..w * scale {
-                                    if code[(x / scale, y / scale)] == qrcode::Color::Dark {
-                                        image[(x + 4 * scale, y + 4 * scale)] = Color32::BLACK;
-                                    }
-                                }
-                            }
-                            self.qr =
-                                Some(ctx.load_texture("Vincular", image, TextureOptions::NEAREST));
-                        }
-                    }
-                }
-                ui.separator();
-                ui.strong("Dispositivos vinculados");
-                if h.config.peers.is_empty() {
-                    ui.weak("Aún no hay teléfonos vinculados.");
-                }
-                ScrollArea::vertical().max_height(80.).show(ui, |ui| {
-                    for peer in h.config.peers.clone() {
-                        ui.horizontal(|ui| {
-                            ui.label(format!("Android · {}", &peer[..6]));
-                            if h.active.contains_key(&peer) && ui.button("Desconectar").clicked() {
-                                h.active.remove(&peer);
-                            }
-                            if ui.button("Desvincular").clicked() && !h.revoke(&peer) {
-                                self.fail = "No se pudo guardar la desvinculación".into();
-                            }
-                        });
-                    }
-                });
-            }
-            if !self.fail.is_empty() {
-                ui.colored_label(Color32::LIGHT_RED, &self.fail);
-            }
         });
-        if close || dialog.should_close() {
-            self.open = false;
-            self.qr = None;
-            if let Some(l) = &self.link {
-                let mut h = l.hub.lock().unwrap();
-                h.qr = None;
+        if self.link.is_none() {
+            let ips = addresses();
+            if !ips.iter().any(|a| Some(a.0) == self.address) {
+                self.address = ips.first().map(|a| a.0)
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (ip, _) in ips {
+                    ui.selectable_value(&mut self.address, Some(ip), ip.to_string());
+                }
+            });
+            ui.label("Cuando Windows lo solicite, permite solo redes privadas.");
+            if ui.button("Activar en esta red").clicked() {
+                self.start(ctx)
+            }
+        } else if let Some(l) = &self.link {
+            let hub = l.hub.clone();
+            let address = l.address;
+            let mut disable = false;
+            let mut h = hub.lock().unwrap();
+            ui.horizontal(|ui| {
+                ui.label(format!("Red local · {} · TCP {PORT}", address));
+                if ui.button("Desactivar").clicked() {
+                    h.config.enabled = false;
+                    if h.config.save(&h.path) {
+                        disable = true;
+                    } else {
+                        self.fail = "No se guardó la preferencia".into();
+                    }
+                }
+            });
+            drop(h);
+            if disable {
+                self.done = None;
+                self.results.clear();
+                self.link = None;
+                self.qr = None;
+                self.online = false;
+                return;
+            }
+            let mut h = hub.lock().unwrap();
+            if h.pending
+                .as_ref()
+                .is_some_and(|p| p.until <= Instant::now())
+            {
                 h.pending = None;
             }
+            if let Some(p) = &h.pending {
+                self.qr = None;
+                ui.group(|ui| {
+                    ui.strong(format!(
+                        "¿Vincular el teléfono de {}? · {} s",
+                        p.from,
+                        p.until.saturating_duration_since(Instant::now()).as_secs() + 1
+                    ));
+                    ui.horizontal(|ui| {
+                        for (label, yes) in [("Permitir", true), ("Rechazar", false)] {
+                            if ui.button(label).clicked() {
+                                let _ = p.accept.send(yes);
+                            }
+                        }
+                    });
+                });
+                ctx.request_repaint_after(Duration::from_millis(300));
+            } else {
+                let ttl = h.qr.as_ref().map_or(0, |v| {
+                    v.1.saturating_duration_since(Instant::now())
+                        .as_secs_f32()
+                        .ceil() as u64
+                });
+                if ttl == 0 {
+                    self.qr = None;
+                    h.qr = None;
+                }
+                if let Some(q) = &self.qr {
+                    ui.vertical_centered(|ui| {
+                        ui.image(q);
+                        ui.label(format!("Escanea desde Nextbox en Android · {ttl} s"));
+                        if ui.button("Ocultar y anular QR").clicked() {
+                            h.qr = None
+                        }
+                    });
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                } else if h.config.peers.len() < 12
+                    && ui.button("Vincular teléfono · Mostrar QR").clicked()
+                {
+                    let data = make_qr(&mut h);
+                    if let Ok(code) = qrcode::QrCode::new(data.as_bytes()) {
+                        let w = code.width();
+                        let scale = (255 / (w + 8)).max(1);
+                        let d = (w + 8) * scale;
+                        let mut image = ColorImage::new([d, d], Color32::WHITE);
+                        for y in 0..w * scale {
+                            for x in 0..w * scale {
+                                if code[(x / scale, y / scale)] == qrcode::Color::Dark {
+                                    image[(x + 4 * scale, y + 4 * scale)] = Color32::BLACK;
+                                }
+                            }
+                        }
+                        self.qr =
+                            Some(ctx.load_texture("Vincular", image, TextureOptions::NEAREST));
+                    }
+                }
+            }
+            ui.weak("Si falla, verifica la IP, la hora y el permiso de red privada de Windows.");
+            ui.separator();
+            ui.strong("Dispositivos vinculados");
+            if h.config.peers.is_empty() {
+                ui.weak("Aún no hay teléfonos vinculados.");
+            }
+            ScrollArea::vertical().max_height(80.).show(ui, |ui| {
+                for peer in h.config.peers.clone() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Android · {}", &peer[..6]));
+                        if h.active.contains_key(&peer) && ui.button("Desconectar").clicked() {
+                            h.active.remove(&peer);
+                        }
+                        if ui.button("Desvincular").clicked() && !h.revoke(&peer) {
+                            self.fail = "No se pudo guardar la desvinculación".into();
+                        }
+                    });
+                }
+            });
+        }
+        if !self.fail.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &self.fail);
+        }
+    }
+    pub fn hide_code(&mut self) {
+        self.qr = None;
+        if let Some(l) = &self.link {
+            let mut h = l.hub.lock().unwrap();
+            h.qr = None;
+            h.pending = None;
         }
     }
 }

@@ -9,80 +9,6 @@ fn quiet(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>("low-motion".into()).unwrap_or(false))
 }
 
-#[derive(Clone, Copy)]
-struct Wave {
-    widget: Id,
-    layer: LayerId,
-    bounds: Rect,
-    origin: Pos2,
-    start: f64,
-}
-
-// Paint in the widget's own layer after its icon and background. Reading egui's
-// resolved click also covers modal controls without intercepting scroll or drag.
-pub fn ripple(ctx: &Context) {
-    let key = Id::new("click-wave");
-    let previous = ctx.data_mut(|d| d.remove_temp::<Option<Wave>>(key).flatten());
-    if quiet(ctx) {
-        return;
-    }
-    let now = ctx.input(|i| i.time);
-    let click = ctx
-        .interaction_snapshot(|s| s.clicked)
-        .and_then(|id| ctx.read_response(id))
-        .filter(|r| r.enabled() && r.clicked_by(PointerButton::Primary) && r.sense.senses_click())
-        .and_then(|r| {
-            Some(Wave {
-                widget: r.id,
-                layer: r.layer_id,
-                bounds: r.interact_rect,
-                origin: r.interact_pointer_pos()?,
-                start: now,
-            })
-        });
-    let Some(wave) = click.or(previous) else {
-        return;
-    };
-    let t = ((now - wave.start) / 0.42).clamp(0., 1.) as f32;
-    if t >= 1. || !wave.bounds.is_positive() {
-        return;
-    }
-    let Some(r) = ctx.read_response(wave.widget) else {
-        return;
-    };
-    if r.layer_id != wave.layer || r.interact_rect != wave.bounds {
-        return;
-    }
-    let p = ctx.layer_painter(wave.layer).with_clip_rect(wave.bounds);
-    // Inscribe the halo in the control. A rectangular scissor cuts a circular button at its corners.
-    let reach = (wave.bounds.height().min(wave.bounds.width()) * 0.5 - 2.).min(34.);
-    if reach <= 3. {
-        return;
-    }
-    let center = wave.bounds.center();
-    let origin = pos2(
-        wave.origin.x.clamp(
-            wave.bounds.left() + reach + 2.,
-            wave.bounds.right() - reach - 2.,
-        ),
-        center.y,
-    );
-    let radius = 3. + (reach - 3.) * (1. - (1. - t).powi(3));
-    let alpha = (1. - t).powi(2);
-    p.circle_filled(
-        origin,
-        radius,
-        Color32::from_rgba_unmultiplied(75, 222, 215, (85. * alpha) as u8),
-    );
-    p.circle_stroke(
-        origin,
-        radius,
-        Stroke::new(1.7_f32, Color32::from_white_alpha((169. * alpha) as u8)),
-    );
-    ctx.data_mut(|d| d.insert_temp(key, Some(wave)));
-    ctx.request_repaint_after(Duration::from_millis(16));
-}
-
 #[derive(Default, Clone)]
 struct Visible {
     pass: u64,
@@ -111,17 +37,17 @@ pub fn transition(ui: &Ui, key: Id) -> f32 {
         }
         last.1
     });
-    if quiet(ui.ctx()) || now - start >= 0.22 {
+    if quiet(ui.ctx()) || now - start >= 0.15 {
         return 1.;
     }
     ui.ctx().request_repaint_after(Duration::from_millis(16));
-    1. - (1. - ((now - start) / 0.22) as f32).powi(3)
+    1. - (1. - ((now - start) / 0.15) as f32).powi(3)
 }
 pub fn reveal(ui: &Ui, key: Id, delay: f64) -> f32 {
     if quiet(ui.ctx()) {
         return 1.;
     }
-    let t = ((age(ui.ctx(), key) - delay) / 0.27).clamp(0., 1.) as f32;
+    let t = ((age(ui.ctx(), key) - delay) / 0.18).clamp(0., 1.) as f32;
     if t < 1. {
         ui.ctx().request_repaint_after(Duration::from_millis(16));
     }
@@ -241,49 +167,6 @@ mod tests {
         assert_eq!(frame(3.7, false).2, Duration::MAX);
         assert!(!frame(3.8, true).0);
         assert_eq!(frame(3.9, true).2, Duration::MAX);
-    }
-    #[test]
-    fn ripple_follows_real_click_and_expires() {
-        let ctx = Context::default();
-        ctx.on_end_pass("wave-test", std::sync::Arc::new(ripple));
-        let origin = pos2(62., 71.);
-        let frame = |t, down: Option<bool>, low| {
-            let mut i = input(t);
-            i.events.push(Event::PointerMoved(origin));
-            if let Some(pressed) = down {
-                i.events.push(Event::PointerButton {
-                    pos: origin,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                });
-            }
-            let out = ctx.run(i, |c| {
-                reduced(c, low);
-                CentralPanel::default().show(c, |ui| {
-                    ui.interact(
-                        Rect::from_min_max(pos2(50., 50.), pos2(126., 90.)),
-                        "test-button".into(),
-                        Sense::click(),
-                    );
-                });
-            });
-            out.shapes.iter().find_map(|s| match &s.shape {
-                Shape::Circle(c) if c.center == pos2(70., 70.) => {
-                    assert!(c.radius <= 18.);
-                    assert_eq!(s.clip_rect.width(), 76.);
-                    Some(c.radius)
-                }
-                _ => None,
-            })
-        };
-        assert!(frame(0., None, false).is_none());
-        frame(0.1, Some(true), false);
-        let small = frame(0.2, Some(false), false).unwrap();
-        assert!(frame(0.31, None, false).unwrap() > small);
-        assert!(frame(0.7, None, false).is_none());
-        frame(0.8, Some(true), true);
-        assert!(frame(0.9, Some(false), true).is_none());
     }
     #[test]
     fn entry_restarts_only_when_item_reenters_view() {

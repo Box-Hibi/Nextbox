@@ -111,6 +111,20 @@ pub fn request(
     if !crate::catalog::valid_id(id) {
         return Err(UNAVAILABLE);
     }
+    static VIDEO_WAITING: AtomicUsize = AtomicUsize::new(0);
+    struct Waiting(bool);
+    impl Drop for Waiting {
+        fn drop(&mut self) {
+            if self.0 {
+                VIDEO_WAITING.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let _waiting = Waiting(mode == "video");
+    if _waiting.0 {
+        VIDEO_WAITING.fetch_add(1, Ordering::Relaxed);
+    }
+    let budget = Duration::from_secs(if mode == "video" { 12 } else { 45 });
     let priority = match mode {
         "warm" | "offline" => 2,
         "video" => 1,
@@ -141,10 +155,12 @@ pub fn request(
     });
     let start = Instant::now();
     let mut guard = loop {
-        if cancel.load(Ordering::Relaxed) || start.elapsed() > Duration::from_secs(45) {
+        if cancel.load(Ordering::Relaxed) || start.elapsed() > budget {
             return Err(OFFLINE);
         }
-        if priority == 0 || !foreground() {
+        if priority == 0
+            || (!foreground() && (priority == 1 || VIDEO_WAITING.load(Ordering::Relaxed) == 0))
+        {
             match state.try_lock() {
                 Ok(g) => break g,
                 Err(std::sync::TryLockError::WouldBlock) => {}
@@ -175,7 +191,8 @@ pub fn request(
     loop {
         if cancel.load(Ordering::Relaxed)
             || (priority > 0 && foreground())
-            || start.elapsed() > Duration::from_secs(45)
+            || (mode == "warm" && VIDEO_WAITING.load(Ordering::Relaxed) > 0)
+            || start.elapsed() > budget
         {
             *guard = None;
             return Err(OFFLINE);
