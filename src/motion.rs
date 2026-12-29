@@ -43,6 +43,15 @@ pub fn transition(ui: &Ui, key: Id) -> f32 {
     ui.ctx().request_repaint_after(Duration::from_millis(16));
     1. - (1. - ((now - start) / 0.15) as f32).powi(3)
 }
+pub fn shown(ctx: &Context, key: Id) {
+    let now = ctx.input(|i| i.time);
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Visible>("onscreen-items".into())
+            .items
+            .insert(key, (now - 1., pass));
+    });
+}
 pub fn reveal(ui: &Ui, key: Id, delay: f64) -> f32 {
     if quiet(ui.ctx()) {
         return 1.;

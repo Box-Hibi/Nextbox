@@ -1,6 +1,6 @@
 # Nextbox para Windows
 
-Versión 0.14.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.15.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Instalación
 
@@ -8,11 +8,16 @@ Cierra la versión portable, descarga Nextbox-Setup.exe desde la beta privada de
 
 ## Cambios de esta versión
 
+Orbe incorpora un globo de día y noche con mapas de NASA GIBS incluidos en el programa. Usa la rueda para acercarte y arrastra para girar. De día y De noche muestran la hora de 32 capitales. Pulsa un país para ir a su ubicación y consultar sus emisoras. En Radios puedes buscar por nombre, país o provincia, guardar con + y ver Mis radios con el marcador. El volumen se comparte con Nextbox. Cerrar el mapa libera las texturas sin detener la señal. Las coordenadas y los enlaces dependen del directorio.
+
+La pestaña Artista del panel derecho pide la ficha sin salir de la página actual. La cola tiene desplazamiento propio. En Ajustes las seis secciones se abren dentro del mismo panel. Para diagnosticar una demora, usa Ajustes → Almacenamiento → Copiar diagnóstico de audio. El informe incluye tiempos de preparación y de primera imagen sin enlaces ni títulos.
+
+
 En Ajustes → Reproducción activa Recomendaciones infinitas para continuar pistas del catálogo con sugerencias de la radio de la canción. El modo Mismo artista le da prioridad. Funciona con conexión y sin repetición. En Radio puedes guardar emisoras MP3 HTTPS o buscar por código de país de dos letras. Para borrar una playlist, usa clic derecho y confirma. Las copias importadas se renombran automáticamente.
 
 Abre **Ajustes → Nextbox Connect**, activa la interfaz privada, pulsa **Vincular teléfono** y escanea el QR con Android. Confirma el vínculo en la PC. Para configurar las actualizaciones entra en **Ajustes → Actualizaciones**. Consulta [protocolo, pruebas y firma](CONNECT.md).
 
-Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. En Video usa **⋯ → Asociar video de YouTube** para elegir un clip por enlace o volver a la búsqueda automática. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
+Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. En Video usa **⋯ → Buscar o asociar videoclip** para elegir un resultado de YouTube Music, un enlace de YouTube o un MP4 propio, o volver a la búsqueda automática. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
 
 ## Interfaz y radio
 
@@ -70,7 +75,7 @@ Usa **Espacio** para reproducir o pausar y **Ctrl + izquierda o derecha** para c
 
 Al abrir aparece **Inicio**, con recomendaciones públicas de YouTube Music para Ecuador. Escribe el nombre de una canción o artista y pulsa **Enter** o la lupa. Cambia el país de **Top** desde Ajustes. El selector afecta las listas nacionales que ofrezca el catálogo. No necesitas importar archivos para usar estas funciones.
 
-Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio utiliza el proceso residente de HikibiBox de Box-Hibi/Nextbox-PC, adaptado a Rust y al reproductor de Nextbox. El audio de primer plano tiene prioridad. El modo Video comprueba el clip asociado, el tipo del elemento y coincidencias de título y artista. El motor intenta resolver una fuente H.264 de hasta 720p. Durante la reproducción también se puede preparar en memoria el enlace de la siguiente pista. Se descarta al cambiar la cola o si caduca. El extractor comprueba el formato seleccionado. Nextbox prefiere WebM/Opus, después M4A/AAC y MP3 si están disponibles. Las descargas autorizadas siguen en M4A. El primer bloque solicitado es de 32 KiB. Hay reintentos limitados ante lecturas interrumpidas y un intento de reconexión para retomar la posición si se corta la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
+Al pulsar una portada se prepara la cola en segundo plano y puedes seguir navegando. La versión de escritorio utiliza el proceso residente de HikibiBox de Box-Hibi/Nextbox-PC, adaptado a Rust y al reproductor de Nextbox. El audio de primer plano tiene prioridad. El modo Video comprueba el clip asociado, el tipo del elemento y coincidencias de título y artista. El motor intenta resolver una fuente H.264 de hasta 720p. Durante la reproducción también se puede preparar en memoria el enlace de la siguiente pista. Se descarta al cambiar la cola o si caduca. El lector nativo comprueba el primer bloque de audio y reutiliza la preparación de la siguiente pista cuando coincide. Nextbox prefiere WebM/Opus, después M4A/AAC y MP3 si están disponibles. Las descargas autorizadas siguen en M4A. El primer bloque solicitado es de 32 KiB. Hay reintentos limitados ante lecturas interrumpidas y un intento de reconexión para retomar la posición si se corta la reproducción. Si el proveedor rechaza la solicitud o no ofrece un formato compatible, Nextbox muestra el error dentro de la aplicación. Pulsa reproducir para reintentar o pasa a otra canción.
 
 Usa contenido al que tengas acceso autorizado. El catálogo se consulta sin cuenta. Las búsquedas y los identificadores se envían al proveedor. Las carátulas provienen de sus servidores de imágenes. Las imágenes se conservan como JPEG en covers y portraits junto a la biblioteca. Las fotos de artistas se preparan en segundo plano cuando el catálogo proporciona su canal. Los datos biográficos proceden del catálogo de YouTube Music y pueden incluir extractos de Wikipedia, disponibles con [atribución y licencia CC BY-SA](https://es.wikipedia.org/wiki/Wikipedia:Derechos_de_autor). El programa no inserta publicidad ni abre páginas externas. La disponibilidad depende del proveedor. Se reutilizan hasta diez enlaces recientes durante tres minutos, solo en memoria. La caché de audio es opcional y se activa en Ajustes para contenido autorizado. Las fichas de las canciones en cola se guardan localmente para poder usarlas en favoritas, historial y playlists. La biblioteca de Android todavía no se sincroniza.
 

@@ -52,7 +52,7 @@ fn disc(ui: &Ui, r: Rect, img: Option<&TextureHandle>, accent: Color32) {
     );
     picture(ui, r, img, 10);
 }
-fn counter(s: &str) -> String {
+pub(super) fn counter(s: &str) -> String {
     let value = s.replace(['\u{a0}', '\u{202f}'], " ");
     let mut parts = value.split_whitespace();
     let Some(n) = parts.next() else {
@@ -68,12 +68,31 @@ fn counter(s: &str) -> String {
     }
 }
 impl App {
+    fn prepare_player(&self, res: &Response) {
+        // Load the runtime only. Hover must never start a stream or query a track.
+        if !cfg!(test) && res.hovered() && !self.now.playing && !self.now.loading {
+            let now = Instant::now();
+            let start = res.ctx.data_mut(|d| {
+                let t = d.get_temp_mut_or_insert_with("runtime-init".into(), || None::<Instant>);
+                if t.is_none_or(|a| a.elapsed().as_secs() >= 90) {
+                    *t = Some(now);
+                    true
+                } else {
+                    false
+                }
+            });
+            if start {
+                self.engine.send(Command::Prime);
+            }
+        }
+    }
     pub(super) fn song_line(&self, ui: &mut Ui, row: Rect, i: usize) -> Choice {
         let s = &self.online.songs[i];
         let x = row.left();
         let end = row.right();
         let y = row.center().y;
         let res = hit(ui, row.with_max_x(end - 44.), Sense::click());
+        self.prepare_player(&res);
         let current = self
             .now
             .id
@@ -113,6 +132,7 @@ impl App {
         let d = r.width();
         let art = rect(r.left(), r.top(), d, d);
         let res = hit(ui, art, Sense::click());
+        self.prepare_player(&res);
         let lift = glass::spring(
             ui.ctx(),
             res.id.with("lift"),
@@ -325,7 +345,7 @@ impl App {
         } else {
             self.online.feed.title()
         };
-        block(ui, r, 12, PANEL);
+        block(ui, r, 20, PANEL);
         if home && count > 0 {
             let current = self.desk.featured % count;
             let palette = self
@@ -338,6 +358,12 @@ impl App {
             let mut bg = ui.new_child(UiBuilder::new().max_rect(r));
             bg.set_clip_rect(r.with_max_y(r.top() + 54.).intersect(ui.clip_rect()));
             glass::field(&bg, r.with_max_y(r.top() + 54. + h), palette, 1.8, true);
+            for i in 0..20 {
+                let cut = 20. - (400. - (19.5 - i as f32).powi(2)).sqrt();
+                for x in [r.left(), r.right() - cut] {
+                    block(&bg, rect(x, r.top() + i as f32, cut, 1.), 0, BG);
+                }
+            }
         }
         title(
             ui,
@@ -566,7 +592,12 @@ impl App {
                         let area = rect(x + (k % cols) as f32 * pitch, top, size, size + 57.);
                         if ui.is_rect_visible(area) {
                             let key = ui.id().with(("card", &self.online.songs[i].id));
-                            let f = motion::reveal(ui, key, (k % cols) as f64 * 0.018);
+                            let f = if ui.input(|i| i.smooth_scroll_delta.y.abs() > 0.2) {
+                                motion::shown(ui.ctx(), key);
+                                1.
+                            } else {
+                                motion::reveal(ui, key, (k % cols) as f64 * 0.006)
+                            };
                             let opacity = ui.opacity();
                             ui.multiply_opacity(0.15 + 0.85 * f);
                             action = action.or(self.tile(

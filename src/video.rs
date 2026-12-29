@@ -22,9 +22,15 @@ impl Drop for Video {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed)
     }
 }
-fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::error::Error>> {
+type Opened = (native::Reader, ColorImage);
+fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error::Error>> {
+    let mut reader = native::Reader::open(path)?;
+    let pic = reader.frame(at)?.ok_or("Sin imagen en esta posición")?;
+    Ok((reader, pic))
+}
+fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Opened, Box<dyn std::error::Error>> {
     match file {
-        Source::File(path) => Ok(native::Reader::open(path)?),
+        Source::File(path) => open_at(path, at),
         Source::Catalog(key, title, artist, channel, chosen) => {
             // Race the two metadata lookups. Only resolve one candidate at a time.
             let (tx, rx) = mpsc::channel();
@@ -46,7 +52,6 @@ fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::err
                 let secondary = tx.clone();
                 let cancelled = stop.clone();
                 thread::spawn(move || {
-                    thread::sleep(Duration::from_millis(450));
                     if !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
                         let _ = secondary.send(catalog::find_video(&song));
                     }
@@ -54,6 +59,8 @@ fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::err
             }
             drop(tx);
             let mut attempted = Vec::new();
+            let begin = Instant::now();
+            let mut reason = "No hay coincidencia · Elige un videoclip";
             while let Ok(candidate) = rx.recv_timeout(Duration::from_secs(9)) {
                 if stop.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
@@ -66,6 +73,7 @@ fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::err
                 if stop.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
+                reason = "La fuente no ofreció video compatible";
                 let Ok(urls) = stream::resolve(&clip, "video", stop) else {
                     continue;
                 };
@@ -73,12 +81,16 @@ fn reader(file: &Source, stop: &Stop) -> Result<native::Reader, Box<dyn std::err
                     if stop.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
-                    if let Ok(r) = native::Reader::open(std::path::Path::new(&url)) {
+                    let path = std::path::Path::new(&url);
+                    reason = "Windows no pudo abrir este video";
+                    if let Ok(r) = open_at(path, at) {
+                        crate::audio_cache::log("video_imagen", begin, "ok");
                         return Ok(r);
                     }
+                    crate::audio_cache::log("video_imagen", begin, "fallo");
                 }
             }
-            Err("Sin video compatible".into())
+            Err(reason.into())
         }
     }
 }
@@ -96,7 +108,11 @@ impl Video {
                 let wake = ctx.clone();
                 thread::spawn(move || {
                     let run = || -> Result<(), Box<dyn std::error::Error>> {
-                        let mut reader = reader(&file, &stop)?;
+                        let (mut reader, first) = reader(&file, &stop, position)?;
+                        if results.send(Ok(first)).is_err() {
+                            return Ok(());
+                        }
+                        wake.request_repaint();
                         if stop.load(std::sync::atomic::Ordering::Relaxed) {
                             return Ok(());
                         }
@@ -116,11 +132,17 @@ impl Video {
                         }
                         Ok(())
                     };
-                    if run().is_err() {
+                    if let Err(e) = run() {
                         let _ = results.send(Err(match file {
-                            Source::Catalog(..) => {
-                                "Sin clip disponible · Usa ⋯ para asociar un video"
-                            }
+                            Source::Catalog(..) => match e.to_string().as_str() {
+                                "No hay coincidencia · Elige un videoclip" => {
+                                    "Sin coincidencia automática"
+                                }
+                                "La fuente no ofreció video compatible" => {
+                                    "La fuente no ofreció video compatible"
+                                }
+                                _ => "Windows no pudo leer el videoclip",
+                            },
                             _ => "No se pudo leer el video. Prueba un MP4 con H.264.",
                         }
                         .into()));
@@ -139,6 +161,9 @@ impl Video {
             self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             self.worker = None;
             self.error = Some("Tiempo agotado · Reintenta desde ⋯".into());
+        }
+        if self.frame.is_none() && self.error.is_none() && self.worker.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
         let Some((ask, receive)) = &self.worker else {
             return;
@@ -382,6 +407,8 @@ fn decode_windows_mp4() {
     assert!(pic.pixels[0].r() > 175);
     assert!(reader.frame(0.6).unwrap().is_some());
     assert!(reader.frame(0.1).unwrap().is_some());
+    drop(reader);
+    assert_eq!(open_at(path, 0.58).unwrap().1.size, [96, 64]);
 }
 
 pub fn youtube_link(text: &str) -> Option<String> {
@@ -395,6 +422,11 @@ pub fn youtube_link(text: &str) -> Option<String> {
     }
     let id = match u.host_str()? {
         "youtu.be" => u.path().strip_prefix('/')?.to_owned(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com"
+            if u.path().starts_with("/shorts/") || u.path().starts_with("/embed/") =>
+        {
+            u.path().split('/').nth(2)?.to_owned()
+        }
         "youtube.com" | "www.youtube.com" | "music.youtube.com" | "m.youtube.com"
             if u.path() == "/watch" =>
         {
@@ -408,6 +440,10 @@ pub fn youtube_link(text: &str) -> Option<String> {
 fn clip_links() {
     assert_eq!(
         youtube_link("https://youtu.be/abcdefghijk?t=1").as_deref(),
+        Some("abcdefghijk")
+    );
+    assert_eq!(
+        youtube_link("https://www.youtube.com/shorts/abcdefghijk?si=abc").as_deref(),
         Some("abcdefghijk")
     );
     assert!(youtube_link("https://10.0.0.1/watch?v=abcdefghijk").is_none());

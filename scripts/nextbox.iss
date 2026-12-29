@@ -1,7 +1,7 @@
 [Setup]
 AppId=Box-Hibi.Nextbox.Desktop
 AppName=Nextbox
-AppVersion=0.14.0
+AppVersion=0.15.0
 AppPublisher=Box-Hibi
 DefaultDirName={localappdata}\Programs\Nextbox
 DisableDirPage=yes

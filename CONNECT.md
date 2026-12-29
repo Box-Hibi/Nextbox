@@ -1,4 +1,4 @@
-# Nextbox Connect y distribución de Windows 0.14.0
+# Nextbox Connect y distribución de Windows 0.15.0
 
 ## Primer uso
 
@@ -58,7 +58,7 @@ Para publicar una nueva versión, aumenta el número de versión, comprueba las 
 - src/updates.rs, scripts/install.ps1, scripts/sign.py, assets/actualizaciones.pub y .github/workflows/windows.yml gestionan publicación e instalación.
 - src/catalog.rs, src/gallery.rs, src/video.rs y src/media.rs gestionan búsqueda y asociación del clip.
 - src/view.rs, src/view/explore.rs, src/view/notices.rs, src/motion.rs, src/imports.rs y src/downloads.rs gestionan acciones, portadas, enlaces y selección múltiple.
-- src/view/radio.rs y assets/land.txt incluyen las costas de [Natural Earth 1:110m](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) con iluminación solar aproximada según UTC.
+- src/view/radio.rs adapta el diseño Orbe. assets/orbe0.jpg y assets/orbe1.jpg son mosaicos Web Mercator de [NASA GIBS](https://nasa-gibs.github.io/gibs-api-docs/) derivados de BlueMarble_ShadedRelief_Bathymetry y VIIRS_Black_Marble (2016), nivel 3. La posición solar es aproximada. Las luces nocturnas son históricas.
 - assets/services.txt contiene iconos rasterizados y recoloreados de Simple Icons v14 y Deezer de Font Awesome Free 6.7.2 © 2024 Fonticons, Inc. bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Las marcas pertenecen a sus titulares.
 
 ## Cambios de la beta 0.14

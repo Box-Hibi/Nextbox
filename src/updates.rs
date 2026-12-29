@@ -170,7 +170,6 @@ fn install(r: Release, token: &str) -> Fallible<()> {
 }
 #[derive(Default)]
 pub struct Updates {
-    pub open: bool,
     pub exit: bool,
     pub notify: bool,
     token: String,
@@ -256,73 +255,89 @@ impl Updates {
             }
         }
     }
-    pub fn settings(&mut self, ctx: &Context) {
-        let mut close = false;
-        let modal = Modal::new("updates".into()).frame(
-            Frame::window(&ctx.style())
-                .inner_margin(22)
-                .corner_radius(20),
-        );
-        let out = modal.show(ctx, |ui| {
-            ui.set_width(424.);
-            ui.heading("Actualizaciones");
-            ui.label(concat!(
-                "Nextbox para Windows  ·  ",
-                env!("CARGO_PKG_VERSION")
-            ));
-            ui.add_space(10.);
-            ui.label("Repositorio privado de GitHub");
-            ui.weak("Token de solo lectura para Box-Hibi/Nextbox. Windows protege el acceso.");
-            ui.add_enabled_ui(self.work.is_none(), |ui| {
-                if ui
-                    .add(
-                        TextEdit::singleline(&mut self.draft)
-                            .password(true)
-                            .desired_width(420.)
-                            .hint_text("Token de GitHub"),
-                    )
-                    .changed()
-                {
-                    self.ready = None
-                }
+    pub fn settings(&mut self, ui: &mut Ui, ctx: &Context) {
+        ui.heading("Actualizaciones");
+        Frame::new()
+            .inner_margin(18)
+            .fill(Color32::from_rgb(27, 47, 55))
+            .corner_radius(16)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            !self.draft.trim().is_empty(),
-                            Button::new("Guardar y buscar"),
-                        )
-                        .clicked()
-                    {
-                        self.token = self.draft.trim().to_owned();
-                        if path().is_some_and(|p| vault::save(&p, self.token.as_bytes()).is_ok()) {
-                            self.run(ctx, false)
+                    ui.label(
+                        RichText::new(egui_phosphor::regular::ARROWS_CLOCKWISE)
+                            .size(36.)
+                            .color(Color32::from_rgb(95, 226, 215)),
+                    );
+                    ui.add_space(8.);
+                    ui.vertical(|ui| {
+                        ui.strong(concat!(
+                            "Nextbox para Windows  ·  ",
+                            env!("CARGO_PKG_VERSION")
+                        ));
+                        ui.label(if self.message.is_empty() {
+                            "Configura el acceso para buscar versiones firmadas."
                         } else {
-                            self.message = "No se pudo proteger el acceso.".into()
-                        }
-                    }
-                    if ui.button("Quitar acceso").clicked() {
-                        if let Some(p) = path() {
-                            if !p.exists() || fs::remove_file(p).is_ok() {
-                                self.draft.clear();
-                                self.token.clear();
-                                self.ready = None;
-                                self.message = "Acceso eliminado.".into()
-                            } else {
-                                self.message = "No se pudo borrar el acceso.".into()
-                            }
-                        }
-                    }
+                            self.message.as_str()
+                        });
+                    });
                 });
-                if self.ready.is_some() && ui.button("Actualizar y reiniciar Nextbox").clicked() {
-                    self.run(ctx, true)
+                if self.work.is_some() {
+                    ui.spinner();
                 }
             });
-            ui.label(&self.message);
-            close = ui.button("Volver").clicked();
-        });
-        if close || out.should_close() {
-            self.open = false
+        if !self.token.is_empty()
+            && self.work.is_none()
+            && ui.button("Buscar actualizaciones").clicked()
+        {
+            self.run(ctx, false);
         }
+        ui.label("Repositorio privado de GitHub");
+        ui.weak("Token de solo lectura para Box-Hibi/Nextbox. Windows protege el acceso.");
+        ui.add_enabled_ui(self.work.is_none(), |ui| {
+            if ui
+                .add(
+                    TextEdit::singleline(&mut self.draft)
+                        .password(true)
+                        .desired_width(420.)
+                        .hint_text("Token de GitHub"),
+                )
+                .changed()
+            {
+                self.ready = None
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        !self.draft.trim().is_empty(),
+                        Button::new("Guardar y buscar"),
+                    )
+                    .clicked()
+                {
+                    self.token = self.draft.trim().to_owned();
+                    if path().is_some_and(|p| vault::save(&p, self.token.as_bytes()).is_ok()) {
+                        self.run(ctx, false)
+                    } else {
+                        self.message = "No se pudo proteger el acceso.".into()
+                    }
+                }
+                if ui.button("Quitar acceso").clicked() {
+                    if let Some(p) = path() {
+                        if !p.exists() || fs::remove_file(p).is_ok() {
+                            self.draft.clear();
+                            self.token.clear();
+                            self.ready = None;
+                            self.message = "Acceso eliminado.".into()
+                        } else {
+                            self.message = "No se pudo borrar el acceso.".into()
+                        }
+                    }
+                }
+            });
+            if self.ready.is_some() && ui.button("Actualizar y reiniciar Nextbox").clicked() {
+                self.run(ctx, true)
+            }
+        });
     }
 }
 #[test]

@@ -30,7 +30,7 @@ impl Raster {
             let size = delta.image.size();
             let pixels = match delta.image {
                 ImageData::Font(f) => f.srgba_pixels(None).collect::<Vec<_>>(),
-                ImageData::Color(img) => img.pixels.clone(),
+                ImageData::Color(img) => std::sync::Arc::unwrap_or_clone(img).pixels,
             };
             if let Some([x, y]) = delta.pos {
                 let Some(texture) = self.textures.get_mut(&id) else {

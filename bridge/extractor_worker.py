@@ -31,10 +31,11 @@ def resolve(request):
     choices = {
         'audio': 'bestaudio[ext=webm][acodec^=opus][protocol=https]/bestaudio[ext=m4a][protocol=https]/bestaudio[ext=mp3][protocol=https]',
         'offline': 'bestaudio[ext=m4a][protocol=https]',
-        'video': 'bestvideo[ext=mp4][vcodec^=avc][height<=720][protocol=https]/best[ext=mp4][vcodec^=avc][height<=720][protocol=https]'
+        'video': 'best[ext=mp4][vcodec^=avc][height<=720][protocol=https]/bestvideo[ext=mp4][vcodec^=avc][height<=720][protocol=https]'
     }
     if key not in players:
-        opts = dict(common, check_formats='selected', format=choices[key])
+        # Rust validates the initial range and decodes it as part of playback.
+        opts = dict(common, check_formats='selected' if key != 'audio' else False, format=choices[key])
         players[key] = yt_dlp.YoutubeDL(opts)
     info = players[key].extract_info(target, download=False)
     if (not info or info.get('id') != target[-11:] or info.get('is_live')

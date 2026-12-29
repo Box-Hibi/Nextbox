@@ -187,17 +187,64 @@ impl Connect {
         let context = ui.ctx().clone();
         let ctx = &context;
         ui.heading("Nextbox Connect");
-        ui.weak("Escanea el QR con Nextbox en tu red privada y confirma aquí.");
-        ui.horizontal(|ui| {
-            ui.strong(machine());
-            ui.label(if self.online {
+        use egui_phosphor::regular as icons;
+        let c = Color32::from_rgb(95, 226, 215);
+        let r = ui
+            .allocate_exact_size(vec2(ui.available_width(), 108.), Sense::hover())
+            .0;
+        let p = ui.painter();
+        p.rect_filled(r, 18, Color32::from_rgb(23, 41, 51));
+        let a = r.center_top() + vec2(-r.width() * 0.27, 38.);
+        let b = r.center_top() + vec2(r.width() * 0.27, 38.);
+        for (point, icon, label) in [
+            (a, icons::DESKTOP, machine()),
+            (b, icons::DEVICE_MOBILE, "Nextbox Android".into()),
+        ] {
+            p.text(
+                point,
+                Align2::CENTER_CENTER,
+                icon,
+                FontId::proportional(38.),
+                c,
+            );
+            p.text(
+                point + vec2(0., 36.),
+                Align2::CENTER_CENTER,
+                label.chars().take(21).collect::<String>(),
+                FontId::proportional(15.),
+                Color32::WHITE,
+            );
+        }
+        let mid = a.lerp(b, 0.5);
+        for i in 0..15 {
+            p.circle_filled(
+                (a + vec2(34., 0.)).lerp(b - vec2(34., 0.), i as f32 / 14.),
+                2.,
+                if self.online {
+                    c
+                } else {
+                    Color32::from_gray(103)
+                },
+            );
+        }
+        p.circle_filled(mid, 19., Color32::from_rgb(31, 66, 72));
+        p.text(
+            mid,
+            Align2::CENTER_CENTER,
+            icons::WIFI_HIGH,
+            FontId::proportional(21.),
+            c,
+        );
+        ui.colored_label(
+            c,
+            if self.online {
                 "Control remoto activo"
             } else if self.link.is_some() {
                 "Esperando teléfono"
             } else {
-                "Desactivado"
-            });
-        });
+                "Conexión desactivada"
+            },
+        );
         if self.link.is_none() {
             let ips = addresses();
             if !ips.iter().any(|a| Some(a.0) == self.address) {
@@ -301,7 +348,9 @@ impl Connect {
                     }
                 }
             }
-            ui.weak("Si falla, verifica la IP, la hora y el permiso de red privada de Windows.");
+            if self.qr.is_none() {
+                ui.weak("Conecta los dos equipos a la misma red y confirma la solicitud en la PC.");
+            }
             ui.separator();
             ui.strong("Dispositivos vinculados");
             if h.config.peers.is_empty() {
