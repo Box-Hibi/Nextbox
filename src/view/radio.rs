@@ -168,18 +168,19 @@ impl Radio {
             }
         }
         p.add(mesh);
-        let mut line = Vec::new();
+        // Draw separate coastline segments. Near-coincident projected vertices
+        // can produce unbounded miter joins at the horizon.
+        let stroke = Stroke::new(1.25, Color32::from_rgb(131, 207, 205));
+        let mut last: Option<Pos2> = None;
         for &(x, y) in COASTS.iter() {
-            if let Some(pos) = point(y, x) {
-                line.push(pos)
-            } else if line.len() > 1 {
-                p.add(Shape::line(
-                    std::mem::take(&mut line),
-                    Stroke::new(1.15, Color32::from_rgb(131, 207, 205)),
-                ));
-            } else {
-                line.clear()
+            let current = point(y, x);
+            if let (Some(a), Some(b)) = (last, current) {
+                let d = a.distance(b);
+                if d > 0.35 && d < rad * 0.32 && r.intersects(Rect::from_two_pos(a, b)) {
+                    p.line_segment([a, b], stroke);
+                }
             }
+            last = current;
         }
         p.circle_stroke(center, rad, Stroke::new(1.5, GREEN.gamma_multiply(0.55)));
         if let Some(sun) = point(dec.to_degrees(), lon) {
@@ -583,3 +584,34 @@ static COASTS: std::sync::LazyLock<Vec<(f32, f32)>> = std::sync::LazyLock::new(|
         })
         .collect()
 });
+
+#[test]
+fn coastline_does_not_flood_the_globe() {
+    let ctx = Context::default();
+    let mut radio = Radio {
+        angle: 1.2,
+        stopped: true,
+        ..Default::default()
+    };
+    let mut raster = crate::raster::Raster::default();
+    let mut pixels = vec![0u32; 512 * 512];
+    for _ in 0..2 {
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(rect(0., 0., 512., 512.)),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    radio.globe(ui, rect(16., 16., 480., 480.), false);
+                });
+            },
+        );
+        raster.paint(&mut pixels, 512, &ctx, out);
+    }
+    let coast = pixels
+        .iter()
+        .filter(|&&c| ((c >> 16) & 255) > 90 && ((c >> 8) & 255) > 155)
+        .count();
+    assert!(coast < 512 * 512 / 5, "coastline overflow {coast}");
+}
