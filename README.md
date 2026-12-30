@@ -1,6 +1,6 @@
 # Nextbox para Windows
 
-Versión 0.16.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.17.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Instalación
 
@@ -21,7 +21,7 @@ En Ajustes → Reproducción activa Recomendaciones infinitas para continuar pis
 
 Abre **Ajustes → Nextbox Connect**, activa la interfaz privada, pulsa **Vincular teléfono** y escanea el QR con Android. Confirma el vínculo en la PC. Para configurar las actualizaciones entra en **Ajustes → Actualizaciones**. Consulta [protocolo, pruebas y firma](CONNECT.md).
 
-Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. En Video usa **⋯ → Buscar o asociar videoclip** para elegir un resultado de YouTube Music, un enlace de YouTube o un MP4 propio, o volver a la búsqueda automática. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
+Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. Video selecciona un solo clip automáticamente. Si falta, el aviso se retira a los pocos segundos. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
 
 ## Interfaz y radio
 
@@ -42,7 +42,7 @@ Pulsa la portada de la barra inferior o **F11** para ampliar el reproductor. Pul
 - **Carrusel** coloca la canción activa en el centro, con hasta cuatro portadas por lado según la cola y el espacio disponible. Las portadas laterales permiten cambiar de canción.
 - **Hikiwi** centra la portada, la desplaza a la izquierda al mostrar letras y aprovecha la ventana completa para el video.
 - **Escritorio** muestra el video de la canción de fondo cuando está disponible y el movimiento está activo. Haz doble clic en la hora para desbloquearla. Arrástrala, elige números clásicos, ligeros o digitales y escoge un color. Pulsa **Listo**, **Esc** o haz doble clic de nuevo para fijarla. **Restablecer** recupera la posición, el color y la tipografía iniciales.
-- **Cristal** mantiene la portada o el video en el centro y presenta los controles y el panel de lectura con una ligera inclinación. **Letra** y **A continuación** alternan entre la letra y la cola. **Aa** cambia el tamaño de la letra.
+- **Cristal** mantiene la portada o el video en el centro y presenta los controles y el panel de lectura en perspectiva. Puedes regular la profundidad del 0 al 100 % desde Apariencia. El temporizador, el sonido y Connect tienen paneles flotantes. Desde la pestaña de cola puedes cambiar el orden o retirar una pista. **Letra** y **A continuación** alternan entre la letra y la cola. **Aa** cambia el tamaño de la letra.
 
 El fondo toma sus tonos de la carátula. Puedes detener el fondo, reducir el movimiento, ocultar la letra sobre el video y compactar la biblioteca. El temporizador pausa la música en la sesión actual. Pulsa un intervalo o escribe entre 1 y 1440 minutos y pulsa **Personalizado**. La X junto al contador lo cancela.
 
@@ -106,7 +106,7 @@ Los avisos breves y el panel de la campana aparecen arriba a la derecha, debajo 
 ```json
 [{"id":"aviso-1","title":"Actualización disponible","body":"Ya puedes probar la siguiente versión."}]
 ```
-La aplicación consulta el canal al iniciar, al abrir la campana y como máximo una vez por hora durante el uso normal. Los mensajes son texto y se marcan como leídos localmente. Sin ese archivo no se conecta a ningún canal de avisos. Las actualizaciones son manuales.
+La aplicación consulta el canal al iniciar, al abrir la campana y como máximo una vez por hora durante el uso normal. Los mensajes son texto y se marcan como leídos localmente. Sin ese archivo no se conecta a ningún canal de avisos. La búsqueda de actualizaciones firmadas es independiente. En Ajustes → Actualizaciones configura una vez un token de solo lectura de contenido para el repositorio privado. La app comprueba la versión al iniciar y cada cuatro horas. Desde la campana puedes confirmar la descarga verificada y el reinicio.
 
 ## Desarrollo
 

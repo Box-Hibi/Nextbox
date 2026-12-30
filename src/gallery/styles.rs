@@ -21,6 +21,7 @@ impl Style {
 }
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) quick: Option<Quick>,
     pub(super) offset: usize,
     pub(super) tab: usize,
     pub(super) up_next: bool,
@@ -92,17 +93,27 @@ fn atmosphere(l: &Layout, screen: Rect, palette: [Color32; 2], phase: f32) {
 #[derive(Clone, Copy)]
 pub(super) struct Tilt {
     center: Pos2,
-    rotation: egui::emath::Rot2,
+    depth: f32,
+    width_factor: f32,
 }
 impl Tilt {
-    fn new(center: Pos2, degrees: f32) -> Self {
+    // The inside edge recedes towards the cover. The outside edge comes
+    // forward. The verticals stay vertical and both sides share a horizon.
+    fn new(center: Pos2, half_width: f32, strength: f32) -> Self {
         Self {
             center,
-            rotation: egui::emath::Rot2::from_angle(degrees.to_radians()),
+            depth: strength * 0.145 / half_width,
+            width_factor: 1. - 0.115 * strength.abs(),
         }
     }
     fn apply(self, p: Pos2) -> Pos2 {
-        self.center + self.rotation * (p - self.center)
+        let d = p - self.center;
+        self.center + vec2(d.x * self.width_factor, d.y) / (1. + self.depth * d.x)
+    }
+    fn unproject(self, p: Pos2) -> Pos2 {
+        let d = p - self.center;
+        let x = d.x / (self.width_factor - self.depth * d.x).max(0.2);
+        self.center + vec2(x, d.y * (1. + self.depth * x))
     }
     fn bounds(self, r: Rect) -> Rect {
         let mut result = Rect::NOTHING;
@@ -117,14 +128,13 @@ impl Tilt {
         result
     }
     fn target(self, r: Rect, pointer: Option<Pos2>) -> Rect {
-        // Align the hit band with the pointer's x coordinate along a sloped
-        // slider or row. An axis-aligned bounding box overlaps adjacent rows.
-        let center = self.apply(r.center());
-        let axis = self.rotation * Vec2::X;
-        let dx = pointer
-            .map_or(0., |p| p.x - center.x)
-            .clamp(-r.width() * 0.5, r.width() * 0.5);
-        Rect::from_center_size(center + vec2(0., dx * axis.y / axis.x), r.size())
+        let mut hit = self.bounds(r);
+        if let Some(cursor) = pointer {
+            let x = self.unproject(cursor).x.clamp(r.left(), r.right());
+            hit.min.y = self.apply(pos2(x, r.top())).y;
+            hit.max.y = self.apply(pos2(x, r.bottom())).y;
+        }
+        hit
     }
 }
 impl Layout {
@@ -132,15 +142,7 @@ impl Layout {
         self.tilt
             .map_or(r, |t| t.target(r, ui.input(|i| i.pointer.interact_pos())))
     }
-    fn tilted(
-        &self,
-        ui: &mut Ui,
-        x: f32,
-        y: f32,
-        degrees: f32,
-        draw: impl FnOnce(&mut Ui, &Layout),
-    ) {
-        let tilt = Tilt::new(self.at(x, y), degrees);
+    fn tilted(&self, ui: &mut Ui, tilt: Tilt, draw: impl FnOnce(&mut Ui, &Layout)) {
         let layer = ui.layer_id();
         let first = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0);
         draw(
@@ -183,6 +185,13 @@ impl Layout {
 }
 
 impl Layout {
+    fn slider(&self, ui: &mut Ui, r: Rect, value: f32) -> Option<f32> {
+        let map = |pos: Pos2| {
+            let p = self.tilt.map_or(pos, |t| t.unproject(pos));
+            ((p.x - r.left()) / r.width()).clamp(0., 1.)
+        };
+        view::slider_mapped(ui, r, self.hit_rect(ui, r), value, map)
+    }
     fn frost(&self, r: Rect) {
         let rad = 33. * self.s;
         let mut mesh = Mesh::default();
@@ -484,12 +493,7 @@ impl App {
         };
         let pos = self.now.pos;
         let bar = l.area(x, y, w, 22.);
-        if let Some(v) = view::slider_at(
-            ui,
-            bar,
-            l.hit_rect(ui, bar),
-            (pos / duration.max(1.)).clamp(0., 1.),
-        ) {
+        if let Some(v) = l.slider(ui, bar, (pos / duration.max(1.)).clamp(0., 1.)) {
             if duration > 0. {
                 self.engine.send(Command::Seek(v * duration));
             }
@@ -543,7 +547,7 @@ impl App {
             self.adjust();
         }
         let bar = l.area(x, y, w, 23.);
-        if let Some(v) = view::slider_at(ui, bar, l.hit_rect(ui, bar), v) {
+        if let Some(v) = l.slider(ui, bar, v) {
             self.muted = false;
             self.db.volumes[0] = v;
             self.adjust();
@@ -605,7 +609,10 @@ impl App {
         if l.icon(ui, 53., 52., ic::CARET_DOWN, "Volver · Esc", white(192)) {
             self.gallery.open = false
         }
-        l.tilted(ui, 198., 430., -4.6, |ui, l| {
+        let depth = self.db.player.depth as f32 / 100.;
+        let left = Tilt::new(l.at(198., 430.), 166. * l.s, depth);
+        let right = Tilt::new(l.at(1172., 430.), 208. * l.s, -depth);
+        l.tilted(ui, left, |ui, l| {
             let r = l.area(198., 430., 332., 244.);
             for i in (1..=8).rev() {
                 let d = i as f32 * l.s;
@@ -627,7 +634,7 @@ impl App {
             }
             self.track_caption(ui, l, id, 55., 347., 161., 20.);
             if l.button(ui, 235., 356., ic::WAVEFORM, "Sonido", 26., WHITE) {
-                self.open_prefs(3)
+                self.gallery.toggle_quick(Quick::Sound)
             }
             self.like_button(ui, l, id, 277., 356.);
             self.timeline(ui, l, 198., 396., 291., false);
@@ -643,36 +650,25 @@ impl App {
             (ic::LIST_PLUS, "Añadir a playlist", 0),
             (ic::SHUFFLE, "Aleatorio", 1),
             (ic::REPEAT, repeat_label, 2),
-            (ic::LINK, "Asociar videoclip", 3),
             (ic::TEXT_T, "Ajustar letra", 4),
             (ic::PICTURE_IN_PICTURE, "Minirreproductor", 5),
             (ic::GEAR_SIX, "Ajustes", 6),
         ];
-        if self.db.mode == Mode::Video {
-            actions.push((ic::ARROW_CLOCKWISE, "Reintentar video", 8));
-        }
+
         if self.db.remote.contains_key(&id) {
             actions.push((ic::DOWNLOAD_SIMPLE, "Descargar / gestionar", 7));
         }
-        match view::flyout(
-            ui,
-            Tilt::new(l.at(198., 430.), -4.6).apply(l.at(321., 356.)),
-            39. * l.s,
-            &actions,
-            false,
-        ) {
+        match view::flyout(ui, left.apply(l.at(321., 356.)), 39. * l.s, &actions, false) {
             Some(0) => self.adding = Some(id),
             Some(1) => self.mix_queue(),
             Some(2) => {
                 self.repeat = self.repeat.next();
                 self.engine.send(Command::Repeat(self.repeat))
             }
-            Some(3) => self.pick_clip(id, ui.ctx()),
             Some(4) => self.gallery.edit = Some(Edit::Text),
             Some(5) => self.desk.mini = true,
             Some(6) => self.open_prefs(1),
             Some(7) => self.request_download(id),
-            Some(8) => self.gallery.video = Default::default(),
             _ => {}
         }
         let video = self.db.mode == Mode::Video;
@@ -704,29 +700,10 @@ impl App {
             self.cover(ui, art, id);
         }
         if video && missing {
-            let badge = l.area(666., 252., 290., 38.);
-            l.round(badge, 19., Color32::from_black_alpha(166));
-            let loading = self.gallery.video.error.is_none()
-                && (self.db.remote.contains_key(&id)
-                    || self
-                        .db
-                        .extras
-                        .get(&id)
-                        .is_some_and(|e| e.clip.is_some() || e.video_id.is_some())
-                    || self.cache.items.get(&id).is_some_and(|a| a.clip.is_some()));
-            l.text(
-                666.,
-                252.,
-                if loading {
-                    "Cargando video…"
-                } else {
-                    "Buscar videoclip"
-                },
-                16.,
-                WHITE,
-            );
-            if l.hit(ui, "buscar-clip", badge).clicked() {
-                self.pick_clip(id, ui.ctx());
+            if let Some(msg) = self.gallery.video.badge(ui.ctx()) {
+                let badge = l.area(666., 252., 250., 38.);
+                l.round(badge, 19., Color32::from_black_alpha(166));
+                l.text(666., 252., msg, 16., WHITE);
             }
         }
         let pill = l.area(666., 606., 221., 48.);
@@ -747,7 +724,7 @@ impl App {
         {
             self.custom_mode(Mode::Video)
         }
-        l.tilted(ui, 1172., 430., -3.7, |ui, l| {
+        l.tilted(ui, right, |ui, l| {
             let up = self.gallery.custom.up_next;
             l.panel(l.area(1093., 113., 258., 48.), 24., 131);
             if l.pill(ui, 1019., 113., 102., "Letra", "", !up, true) {
@@ -780,35 +757,46 @@ impl App {
                 self.crystal_words(ui, l, id);
             }
             for (i, (ic, name, section)) in [
-                (ic::MOON, "Temporizador", 0),
-                (ic::HEADPHONES, "Ajustes de sonido", 3),
-                (ic::SPEAKER_HIFI, "Nextbox Connect", 2),
+                (ic::MOON, "Temporizador", Quick::Timer),
+                (ic::HEADPHONES, "Sonido y ecualizador", Quick::Sound),
+                (ic::SPEAKER_HIFI, "Nextbox Connect", Quick::Devices),
             ]
             .into_iter()
             .enumerate()
             {
-                if l.icon(ui, 1005. + i as f32 * 90., 752., ic, name, white(199)) {
-                    self.open_prefs(section)
+                if l.icon(
+                    ui,
+                    1011. + i as f32 * 106.,
+                    752.,
+                    ic,
+                    name,
+                    if self.gallery.custom.quick == Some(section) {
+                        view::accent()
+                    } else {
+                        white(212)
+                    },
+                ) {
+                    if self.gallery.custom.quick == Some(Quick::Devices) {
+                        self.connect.hide_code();
+                    }
+                    self.gallery.toggle_quick(section)
                 }
             }
             if let Some(song) = self.db.remote.get(&id) {
-                if l.icon(ui, 1275., 752., ic::SHARE, "Copiar enlace", white(199)) {
+                if l.icon(ui, 1329., 752., ic::SHARE, "Copiar enlace", white(199)) {
                     ui.ctx()
                         .copy_text(format!("https://music.youtube.com/watch?v={}", song.id));
                     self.note("Enlace copiado");
                 }
             } else if l.icon(
                 ui,
-                1275.,
+                1329.,
                 752.,
                 ic::LIST_PLUS,
                 "Añadir a playlist",
                 white(199),
             ) {
                 self.adding = Some(id)
-            }
-            if l.icon(ui, 1365., 752., ic::QUEUE, "Editar cola", white(199)) {
-                self.show_queue();
             }
         });
     }
@@ -828,9 +816,6 @@ impl App {
             } else {
                 l.text(1172., 386., ic::MUSIC_NOTES, 40., white(175));
                 l.text(1172., 435., "Letra no disponible", 22., white(191));
-                if l.pill(ui, 1172., 497., 210., "Ver la cola", ic::QUEUE, true, false) {
-                    self.gallery.custom.up_next = true;
-                }
             }
             return;
         };
@@ -922,6 +907,21 @@ impl App {
             }
         }
     }
+    fn edit_next(&mut self, i: usize, to: Option<usize>) {
+        let Some(current) = self.now.id else { return };
+        if i <= self.now.index || i >= self.queue.len() {
+            return;
+        }
+        if let Some(j) = to {
+            if j <= self.now.index || j >= self.queue.len() {
+                return;
+            }
+            self.queue.swap(i, j);
+        } else {
+            self.queue.remove(i);
+        }
+        self.sync_queue(current)
+    }
     fn song_rows(
         &mut self,
         ui: &mut Ui,
@@ -960,7 +960,15 @@ impl App {
             let Some(&id) = self.queue.get(i) else { break };
             let y = top + step * (k as f32 + 0.5);
             let r = l.area(left + w / 2., y, w, step - 4.);
-            let hit = l.hit(ui, &format!("song-{i}"), r);
+            let hit = l.hit(
+                ui,
+                &format!("song-{i}"),
+                if desk {
+                    r
+                } else {
+                    r.with_max_x(r.right() - 107. * l.s)
+                },
+            );
             if hit.hovered() {
                 l.round(r, 12., white(21));
             }
@@ -973,7 +981,7 @@ impl App {
                 if desk { 16. } else { 18. },
                 "strong",
                 WHITE,
-                w - 114.,
+                w - if desk { 114. } else { 184. },
                 true,
             );
             l.label(
@@ -983,10 +991,52 @@ impl App {
                 14.,
                 "strong",
                 white(171),
-                w - 112.,
+                w - if desk { 112. } else { 184. },
                 true,
             );
-            if song.seconds > 0 {
+            if !desk {
+                let x = left + w - 90.;
+                if i > self.now.index + 1
+                    && l.button(
+                        ui,
+                        x,
+                        y,
+                        ic::CARET_UP,
+                        &format!("Subir · {i}"),
+                        19.,
+                        white(189),
+                    )
+                {
+                    self.edit_next(i, Some(i - 1));
+                    break;
+                }
+                if i + 1 < self.queue.len()
+                    && l.button(
+                        ui,
+                        x + 36.,
+                        y,
+                        ic::CARET_DOWN,
+                        &format!("Bajar · {i}"),
+                        19.,
+                        white(189),
+                    )
+                {
+                    self.edit_next(i, Some(i + 1));
+                    break;
+                }
+                if l.button(
+                    ui,
+                    x + 72.,
+                    y,
+                    ic::X,
+                    &format!("Quitar · {i}"),
+                    18.,
+                    white(182),
+                ) {
+                    self.edit_next(i, None);
+                    break;
+                }
+            } else if song.seconds > 0 {
                 l.text(
                     left + w - 21.,
                     y,
@@ -1452,7 +1502,7 @@ mod tests {
                 }
             };
             app.db.player.select(Style::Crystal);
-            let left = Tilt::new(pos2(198., 430.), -4.6);
+            let left = Tilt::new(pos2(198., 430.), 166., 0.62);
             let volume = left.apply(pos2(103., 520.));
             click(&mut app, volume.x, volume.y);
             assert!((app.db.volume() - 0.085).abs() < 0.02);
@@ -1462,15 +1512,34 @@ mod tests {
             click(&mut app, 719., 606.);
             assert_eq!(app.db.mode, Mode::Video);
             assert!(app.gallery.custom.up_next);
-            click(&mut app, 1019., 113.);
+            let right = Tilt::new(pos2(1172., 430.), 208., -0.62);
+            let lyrics = right.apply(pos2(1019., 113.));
+            click(&mut app, lyrics.x, lyrics.y);
             assert!(!app.gallery.custom.up_next);
             click(&mut app, 613., 606.);
             assert_eq!(app.db.mode, Mode::Normal);
-            let aa = Tilt::new(pos2(1172., 430.), -3.7).apply(pos2(1361., 113.));
+            let aa = right.apply(pos2(1361., 113.));
             click(&mut app, aa.x, aa.y);
             assert_eq!(app.db.player.font, 1.25);
-            click(&mut app, 1144., 113.);
+            let queue = right.apply(pos2(1144., 113.));
+            click(&mut app, queue.x, queue.y);
             assert!(app.gallery.custom.up_next);
+            assert!(!app.desk.queue_open);
+            let down = right.apply(pos2(1323., 230.5));
+            click(&mut app, down.x, down.y);
+            assert_eq!(app.queue[2], 3);
+            let up = right.apply(pos2(1287., 301.5));
+            click(&mut app, up.x, up.y);
+            assert_eq!(app.queue[2], 2);
+            for (i, k) in [Quick::Timer, Quick::Sound, Quick::Devices]
+                .into_iter()
+                .enumerate()
+            {
+                let at = right.apply(pos2(1011. + 106. * i as f32, 752.));
+                click(&mut app, at.x, at.y);
+                assert!(app.gallery.custom.quick == Some(k) && !app.scene.settings);
+                app.gallery.close_quick();
+            }
             app.db.player.select(Style::Desktop);
             app.gallery.reset_style();
             click(&mut app, 764., 44.);
@@ -1485,6 +1554,111 @@ mod tests {
             assert_eq!(app.now.id, Some(1));
             assert!(app.now.playing);
             assert_eq!(app.queue, (0..9).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Quick {
+    Timer,
+    Sound,
+    Devices,
+}
+impl Gallery {
+    fn toggle_quick(&mut self, panel: Quick) {
+        self.custom.quick = if self.custom.quick == Some(panel) {
+            None
+        } else {
+            Some(panel)
+        };
+    }
+    pub(crate) fn close_quick(&mut self) -> bool {
+        self.custom.quick.take().is_some()
+    }
+}
+impl App {
+    pub(super) fn crystal_popover(&mut self, ctx: &Context) {
+        let Some(which) = self.gallery.custom.quick else {
+            return;
+        };
+        if self.scene.settings
+            || self.adding.is_some()
+            || self.gallery.edit.is_some()
+            || self.offline.selected.is_some()
+        {
+            self.gallery.close_quick();
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let s = (screen.width() / 1440.).min(screen.height() / 860.);
+        let anchor = screen.center() + vec2(679., 254.) * s;
+        let mut close = false;
+        let result = Area::new(egui::Id::new(("crystal_quick", which as u8)))
+            .order(Order::Foreground)
+            .movable(false)
+            .pivot(Align2::RIGHT_BOTTOM)
+            .fixed_pos(anchor)
+            .show(ctx, |ui| {
+                view::prefs::surface(ctx)
+                    .inner_margin(16)
+                    .fill(Color32::from_rgba_unmultiplied(22, 23, 37, 245))
+                    .show(ui, |ui| {
+                        view::prefs::style(ui);
+                        ui.set_width(match which {
+                            Quick::Timer => 480.,
+                            Quick::Sound => 451.,
+                            Quick::Devices => 340.,
+                        });
+                        let top = ui.available_rect_before_wrap().right_top();
+                        let button =
+                            Rect::from_center_size(top + vec2(-14., 14.), Vec2::splat(28.));
+                        close = view::prefs::key(ui, button, ic::X, "", false);
+                        ScrollArea::vertical()
+                            .max_height((anchor.y - screen.top() - 56.).max(150.))
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| match which {
+                                Quick::Timer => {
+                                    ui.heading("Pausar la música");
+                                    ui.add_space(10.);
+                                    self.timer_controls(ui, ctx)
+                                }
+                                Quick::Sound => self.sound_settings(ui, ctx),
+                                Quick::Devices => self.connect.quick_controls(ui),
+                            });
+                    });
+            });
+        if close
+            || ctx.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !result.response.rect.contains(p))
+            })
+        {
+            self.gallery.close_quick();
+            if which == Quick::Devices {
+                self.connect.hide_code();
+            }
+        }
+    }
+}
+#[test]
+fn perspective_is_mirrored_and_invertible() {
+    for depth in [0., 0.62, 1.] {
+        let left = Tilt::new(Pos2::ZERO, 166., depth);
+        let right = Tilt::new(Pos2::ZERO, 166., -depth);
+        for x in [-166., -50., 10., 166.] {
+            let p = pos2(x, 122.);
+            let a = left.apply(p);
+            let b = right.apply(pos2(-x, 122.));
+            assert!((a.x + b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001);
+            assert!(left.unproject(a).distance(p) < 0.001);
+            if depth == 0. {
+                assert_eq!(p, a)
+            }
+        }
+        if depth > 0. {
+            assert!(left.apply(pos2(-166., 122.)).y > left.apply(pos2(166., 122.)).y);
         }
     }
 }

@@ -21,7 +21,7 @@ common = dict(quiet=True, no_warnings=True, logger=Quiet(), noplaylist=True,
 # Retain extractor objects, downloaded player scripts and HTTP sessions across tracks.
 players = {}
 
-# Only return the selected URL over the private pipe. No cookies or credentials.
+# Preserve the media request context. Never forward cookies or authorization.
 def resolve(request):
     target = request['target']
     key = request['mode']
@@ -46,7 +46,10 @@ def resolve(request):
         raise ValueError()
     if info.get('vcodec' if key.startswith('video') else 'acodec') in (None, 'none'):
         raise ValueError()
-    return {'id':info['id'], 'url':info['url']}
+    headers = {name.lower(): value for name, value in (info.get('http_headers') or {}).items()
+               if name.lower() in ('user-agent', 'accept', 'accept-language', 'referer', 'origin')
+               and isinstance(value, str)}
+    return {'id': info['id'], 'url': info['url'], 'headers': headers}
 
 def handle_line(line):
     # Request/response and serialized text must die before waiting on stdin.

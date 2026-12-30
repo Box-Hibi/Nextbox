@@ -481,3 +481,105 @@ fn make_qr(h: &mut Shared) -> String {
 fn error(id: u64) -> Value {
     json!({"type":"error","id":id})
 }
+
+impl Connect {
+    pub(crate) fn quick_controls(&mut self, ui: &mut Ui) {
+        use egui_phosphor::regular as icons;
+        use view::prefs::action;
+        ui.heading("Nextbox Connect");
+        ui.add_space(9.);
+        ui.colored_label(
+            view::accent(),
+            if self.online {
+                "Control remoto activo"
+            } else if self.link.is_some() {
+                "Esperando teléfono"
+            } else {
+                "Desactivado"
+            },
+        );
+        ui.label(format!("{}  ·  Esta PC", machine()));
+        ui.add_space(8.);
+        if let Some(link) = &self.link {
+            let hub = link.hub.clone();
+            let mut h = hub.lock().unwrap();
+            if let Some(p) = h.pending.as_ref().filter(|p| p.until > Instant::now()) {
+                ui.label(format!("Solicitud de {}", p.from));
+                ui.horizontal(|ui| {
+                    for (name, yes) in [("Permitir", true), ("Rechazar", false)] {
+                        if action(ui, if yes { icons::CHECK } else { icons::X }, name, yes) {
+                            let _ = p.accept.send(yes);
+                        }
+                    }
+                });
+            } else if let Some(q) = &self.qr {
+                let ttl = h.qr.as_ref().map_or(0, |(_, until)| {
+                    until.saturating_duration_since(Instant::now()).as_secs()
+                });
+                if ttl > 0 {
+                    ui.vertical_centered(|ui| {
+                        ui.image(q);
+                        ui.weak(format!("Escanea desde Android · {ttl} s"));
+                    });
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                } else {
+                    self.qr = None;
+                    h.qr = None;
+                }
+            } else if h.config.peers.len() < 12
+                && action(ui, icons::QR_CODE, "Vincular teléfono", true)
+            {
+                self.issue(ui.ctx(), &mut h);
+            }
+            for peer in h.config.peers.clone() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Android · {}", &peer[..6]));
+                    if h.active.contains_key(&peer) {
+                        if action(ui, icons::POWER, "Desconectar", false) {
+                            h.active.remove(&peer);
+                        }
+                    } else {
+                        ui.weak("Sin conexión");
+                    }
+                });
+            }
+            if action(ui, icons::POWER, "Desactivar Connect", false) {
+                h.config.enabled = false;
+                if h.config.save(&h.path) {
+                    self.done = None;
+                    self.results.clear();
+                    self.link = None;
+                    self.qr = None;
+                    self.online = false;
+                } else {
+                    h.config.enabled = true;
+                    self.fail = "No se pudo guardar el cambio".into();
+                }
+            }
+        } else {
+            let ips = addresses();
+            if !ips.iter().any(|a| Some(a.0) == self.address) {
+                self.address = ips.first().map(|a| a.0);
+            }
+            if ips.is_empty() {
+                ui.weak("Conecta la PC a tu red local.");
+            }
+            for (ip, _) in ips {
+                if action(
+                    ui,
+                    icons::DESKTOP,
+                    &ip.to_string(),
+                    self.address == Some(ip),
+                ) {
+                    self.address = Some(ip);
+                }
+            }
+            if self.address.is_some() && action(ui, icons::WIFI_HIGH, "Activar en esta red", true) {
+                self.start(ui.ctx());
+            }
+        }
+        if !self.fail.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &self.fail);
+        }
+    }
+}

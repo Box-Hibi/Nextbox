@@ -311,7 +311,7 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.updates.poll(ctx);
         if std::mem::take(&mut self.updates.notify) {
-            self.note("Nueva versión disponible · Abre la campana para actualizar");
+            self.note("Nueva versión disponible · Actualizar");
         }
         self.online.poll(ctx);
         self.download_poll(ctx);
@@ -477,7 +477,9 @@ impl App {
             && !ctx.memory(|m| m.any_popup_open())
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
-            if self.gallery.finish_clock_edit() {
+            if self.gallery.close_quick() {
+                self.connect.hide_code();
+            } else if self.gallery.finish_clock_edit() {
                 self.changed();
             } else if self.gallery.edit.is_some() {
                 self.gallery.edit = None;
@@ -539,6 +541,25 @@ impl App {
             self.db.player.subtitles = false;
             self.gallery.hide();
             self.window(ctx);
+        }
+        if self.gallery.open
+            && !self.scene.settings
+            && self.updates.available()
+            && self.message.as_ref().is_some_and(|(s, t)| {
+                s.starts_with("Nueva versión disponible") && t.elapsed().as_secs() < 8
+            })
+        {
+            Area::new("version-player".into())
+                .order(Order::Foreground)
+                .anchor(Align2::RIGHT_TOP, vec2(-18., 18.))
+                .show(ctx, |ui| {
+                    view::prefs::surface(ctx).show(ui, |ui| {
+                        ui.set_width(298.);
+                        ui.strong("Nueva versión disponible");
+                        self.updates.prompt(ui, ctx);
+                    });
+                });
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
         if self.gallery.open && self.desk.thumbs.is_empty() {
             // Keep the last small row thumbnails until the library is visible again.

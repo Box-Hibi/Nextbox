@@ -1,15 +1,18 @@
 // The song is the master clock. The video worker never opens an audio output.
 use super::*;
+mod relay;
 type FrameResult = Result<ColorImage, String>;
 #[derive(Clone, PartialEq)]
 pub enum Source {
     File(PathBuf),
+    Missing(Id),
     Catalog(String, String, String, String, Option<String>, u16),
 }
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
 pub struct Video {
     started: Option<Instant>,
+    failed_at: Option<Instant>,
     path: Option<Source>,
     stop: Stop,
     worker: Option<(mpsc::Sender<f32>, Receiver<FrameResult>)>,
@@ -23,91 +26,111 @@ impl Drop for Video {
     }
 }
 type Opened = (native::Reader, ColorImage);
+type Session = (native::Reader, ColorImage, Option<relay::Relay>);
 fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error::Error>> {
     let mut reader = native::Reader::open(path)?;
     let pic = reader.frame(at)?.ok_or("Sin imagen en esta posición")?;
     Ok((reader, pic))
 }
-fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Opened, Box<dyn std::error::Error>> {
-    match file {
-        Source::File(path) => open_at(path, at),
-        Source::Catalog(key, title, artist, channel, chosen, quality) => {
-            // Race the two metadata lookups. Only resolve one candidate at a time.
-            let (tx, rx) = mpsc::channel();
-            if let Some(id) = chosen {
-                let _ = tx.send(Some(id.clone()));
-            } else {
-                let song = catalog::Song {
-                    id: key.clone(),
-                    name: title.clone(),
-                    artist: artist.clone(),
-                    channel: channel.clone(),
-                    art: String::new(),
-                };
-                let primary = tx.clone();
-                let id = key.clone();
-                thread::spawn(move || {
-                    let _ = primary.send(catalog::video_id(&id));
-                });
-                let secondary = tx.clone();
-                let cancelled = stop.clone();
-                thread::spawn(move || {
-                    if !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                        let _ = secondary.send(catalog::find_video(&song));
-                    }
-                });
+fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::error::Error>> {
+    let Source::Catalog(key, title, artist, channel, chosen, quality) = file else {
+        let Source::File(path) = file else {
+            return Err("missing".into());
+        };
+        let (r, pic) = open_at(path, at)?;
+        return Ok((r, pic, None));
+    };
+    let begin = Instant::now();
+    let clip = if let Some(clip) = chosen {
+        clip.clone()
+    } else {
+        let song = catalog::Song {
+            id: key.clone(),
+            name: title.clone(),
+            artist: artist.clone(),
+            channel: channel.clone(),
+            art: String::new(),
+        };
+        let (tx, rx) = mpsc::channel();
+        let other = tx.clone();
+        let id = key.clone();
+        thread::spawn(move || {
+            let _ = tx.send(catalog::video_id(&id));
+        });
+        thread::spawn(move || {
+            let _ = other.send(catalog::find_video(&song));
+        });
+        loop {
+            let left = Duration::from_secs(6).saturating_sub(begin.elapsed());
+            if left.is_zero() || stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("timeout".into());
             }
-            drop(tx);
-            let mut attempted = Vec::new();
-            let begin = Instant::now();
-            let mut reason = "No hay coincidencia · Elige un videoclip";
-            while let Ok(candidate) = rx.recv_timeout(Duration::from_secs(9)) {
-                if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    break;
-                }
-                let Some(clip) = candidate else { continue };
-                if attempted.contains(&clip) {
-                    continue;
-                }
-                attempted.push(clip.clone());
-                if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    break;
-                }
-                reason = "La fuente no ofreció video compatible";
-                let Ok(urls) = stream::resolve(
-                    &clip,
-                    match quality {
-                        480 => "video480",
-                        720 => "video720",
-                        1080 => "video1080",
-                        _ => "video",
-                    },
-                    stop,
-                ) else {
-                    continue;
-                };
-                for url in urls {
-                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                        break;
-                    }
-                    let path = std::path::Path::new(&url);
-                    reason = "Windows no pudo abrir este video";
-                    if let Ok(r) = open_at(path, at) {
-                        crate::audio_cache::log("video_imagen", begin, "ok");
-                        return Ok(r);
-                    }
-                    crate::audio_cache::log("video_imagen", begin, "fallo");
-                }
+            if let Some(id) = rx.recv_timeout(left)? {
+                break id;
             }
-            Err(reason.into())
         }
+    };
+    let mode = match quality {
+        480 => "video480",
+        720 => "video720",
+        1080 => "video1080",
+        _ => "video",
+    };
+    // A foreground song request may preempt the single worker. Resume the same
+    // video only once when that happens, within the original deadline.
+    let links = match stream::resolve(&clip, mode, stop) {
+        Err(stream::OFFLINE)
+            if !stop.load(std::sync::atomic::Ordering::Relaxed)
+                && begin.elapsed() < Duration::from_secs(9) =>
+        {
+            stream::resolve(&clip, mode, stop)?
+        }
+        r => r?,
+    };
+    let url = links.into_iter().next().ok_or("source")?;
+    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("cancel".into());
     }
+    let relay = relay::Relay::start(url, stop.clone())?;
+    let path = std::path::Path::new(&relay.url);
+    let (r, pic) = open_at(path, at)?;
+    audio_cache::log("video_imagen", begin, "ok");
+    Ok((r, pic, Some(relay)))
 }
 impl Video {
+    pub fn has_unbound_frame(&self) -> bool {
+        self.frame.is_some() && self.path.is_none()
+    }
+    pub fn badge(&self, ctx: &Context) -> Option<&'static str> {
+        if self.frame.is_some() {
+            return None;
+        }
+        if let Some(failed) = self.failed_at {
+            let left = Duration::from_millis(2700).saturating_sub(failed.elapsed());
+            if left.is_zero() {
+                return None;
+            }
+            ctx.request_repaint_after(left);
+            return Some("Video no disponible");
+        }
+        self.path.as_ref().map(|_| "Cargando video…")
+    }
+    fn fail(&mut self) {
+        self.worker = None;
+        self.frame = None;
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        self.error = Some("Video no disponible".into());
+        self.failed_at = Some(Instant::now());
+    }
     pub fn update(&mut self, ctx: &Context, path: Option<&Source>, position: f32) {
         if self.path.as_ref() != path {
             *self = Self::default();
             if let Some(source) = path {
+                if matches!(source, Source::Missing(_)) {
+                    self.path = Some(source.clone());
+                    self.fail();
+                    return;
+                }
                 let file = source.clone();
                 let stop = self.stop.clone();
                 self.path = Some(file.clone());
@@ -117,7 +140,7 @@ impl Video {
                 let wake = ctx.clone();
                 thread::spawn(move || {
                     let run = || -> Result<(), Box<dyn std::error::Error>> {
-                        let (mut reader, first) = reader(&file, &stop, position)?;
+                        let (mut reader, first, _relay) = reader(&file, &stop, position)?;
                         if results.send(Ok(first)).is_err() {
                             return Ok(());
                         }
@@ -141,20 +164,10 @@ impl Video {
                         }
                         Ok(())
                     };
-                    if let Err(e) = run() {
-                        let _ = results.send(Err(match file {
-                            Source::Catalog(..) => match e.to_string().as_str() {
-                                "No hay coincidencia · Elige un videoclip" => {
-                                    "Sin coincidencia automática"
-                                }
-                                "La fuente no ofreció video compatible" => {
-                                    "La fuente no ofreció video compatible"
-                                }
-                                _ => "Windows no pudo leer el videoclip",
-                            },
-                            _ => "No se pudo leer el video. Prueba un MP4 con H.264.",
-                        }
-                        .into()));
+                    let started = Instant::now();
+                    if run().is_err() {
+                        audio_cache::log("video", started, "sin imagen");
+                        let _ = results.send(Err("Video no disponible".into()));
                         wake.request_repaint();
                     }
                 });
@@ -165,11 +178,9 @@ impl Video {
             && self.error.is_none()
             && self
                 .started
-                .is_some_and(|t| t.elapsed() > Duration::from_secs(20))
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(15))
         {
-            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.worker = None;
-            self.error = Some("Tiempo agotado · Reintenta desde ⋯".into());
+            self.fail();
         }
         if self.frame.is_none() && self.error.is_none() && self.worker.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -183,7 +194,10 @@ impl Video {
         }
         for result in receive.try_iter() {
             match result {
-                Err(msg) => self.error = Some(msg),
+                Err(_) => {
+                    self.fail();
+                    return;
+                }
                 Ok(img) => {
                     if let Some(t) = &mut self.frame {
                         t.set(img, TextureOptions::LINEAR)
@@ -250,7 +264,9 @@ mod native {
     }
     impl Reader {
         pub fn open(path: &std::path::Path) -> Res<Self> {
-            let remote = path.to_str().is_some_and(crate::stream::permitted);
+            let remote = path
+                .to_str()
+                .is_some_and(|s| s.starts_with("http://127.0.0.1:"));
             if !remote && !path.is_file() {
                 return Err("Video inexistente".into());
             }
@@ -420,45 +436,6 @@ fn decode_windows_mp4() {
     assert_eq!(open_at(path, 0.58).unwrap().1.size, [96, 64]);
 }
 
-pub fn youtube_link(text: &str) -> Option<String> {
-    let u = url::Url::parse(text.trim()).ok()?;
-    if u.scheme() != "https"
-        || u.port().is_some()
-        || u.password().is_some()
-        || !u.username().is_empty()
-    {
-        return None;
-    }
-    let id = match u.host_str()? {
-        "youtu.be" => u.path().strip_prefix('/')?.to_owned(),
-        "youtube.com" | "www.youtube.com" | "m.youtube.com"
-            if u.path().starts_with("/shorts/") || u.path().starts_with("/embed/") =>
-        {
-            u.path().split('/').nth(2)?.to_owned()
-        }
-        "youtube.com" | "www.youtube.com" | "music.youtube.com" | "m.youtube.com"
-            if u.path() == "/watch" =>
-        {
-            u.query_pairs().find(|x| x.0 == "v")?.1.into_owned()
-        }
-        _ => return None,
-    };
-    catalog::valid_id(&id).then_some(id)
-}
-#[test]
-fn clip_links() {
-    assert_eq!(
-        youtube_link("https://youtu.be/abcdefghijk?t=1").as_deref(),
-        Some("abcdefghijk")
-    );
-    assert_eq!(
-        youtube_link("https://www.youtube.com/shorts/abcdefghijk?si=abc").as_deref(),
-        Some("abcdefghijk")
-    );
-    assert!(youtube_link("https://10.0.0.1/watch?v=abcdefghijk").is_none());
-    assert!(youtube_link("https://youtube.com.evil.me/watch?v=abcdefghijk").is_none())
-}
-
 #[test]
 fn stalled_video_releases_pending_requests() {
     let ctx = Context::default();
@@ -467,5 +444,8 @@ fn stalled_video_releases_pending_requests() {
     v.path = Some(path.clone());
     v.started = Some(Instant::now() - Duration::from_secs(21));
     v.update(&ctx, Some(&path), 0.);
+    assert_eq!(v.badge(&ctx), Some("Video no disponible"));
+    v.failed_at = Some(Instant::now() - Duration::from_secs(3));
+    assert_eq!(v.badge(&ctx), None);
     assert!(v.error.is_some() && v.stop.load(std::sync::atomic::Ordering::Relaxed));
 }

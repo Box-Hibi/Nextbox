@@ -137,7 +137,7 @@ pub fn request(
     mode: &str,
     cancel: &AtomicBool,
     promoted: Option<&AtomicBool>,
-) -> Result<String, &'static str> {
+) -> Result<crate::stream::MediaLink, &'static str> {
     use crate::stream::{permitted, FORMAT, MISSING, OFFLINE, UNAVAILABLE};
     if !crate::catalog::valid_id(id) {
         return Err(UNAVAILABLE);
@@ -238,11 +238,12 @@ pub fn request(
                 if v["ok"] != true || v["data"]["id"] != id {
                     return Err(UNAVAILABLE);
                 }
-                return v["data"]["url"]
+                let url = v["data"]["url"]
                     .as_str()
                     .filter(|s| permitted(s))
                     .map(str::to_owned)
-                    .ok_or(FORMAT);
+                    .ok_or(FORMAT)?;
+                return Ok(crate::stream::MediaLink::new(url, &v["data"]["headers"]));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             _ => {
