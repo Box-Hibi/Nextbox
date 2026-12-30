@@ -161,3 +161,21 @@ fn android_peer() {
     assert_eq!(a.db.lists.len(), 1);
     assert!(hub.lock().unwrap().config.peers.is_empty());
 }
+
+#[test]
+fn identity_survives_network_changes_and_restart() {
+    let a = Ipv4Addr::new(192, 168, 1, 22);
+    let b = Ipv4Addr::new(192, 168, 1, 35);
+    let mut c = Config::default();
+    c.select_ip(a).unwrap();
+    c.peers.push("paired".into());
+    let key = c.key.clone();
+    let cert = c.cert.clone();
+    c.select_ip(b).unwrap();
+    assert_ne!(cert, c.cert);
+    let mut c: Config = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+    c.select_ip(a).unwrap();
+    assert_eq!(cert, c.cert);
+    assert_eq!(key, c.key);
+    assert_eq!(c.peers, ["paired"]);
+}

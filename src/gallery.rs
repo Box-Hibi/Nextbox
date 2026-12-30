@@ -1,7 +1,10 @@
 use super::*;
+mod clock;
+mod styles;
 use egui::epaint::{Mesh, Vertex};
 use egui_phosphor::regular as ic;
 use serde::{Deserialize, Serialize};
+pub use styles::Style;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Mode {
@@ -17,6 +20,7 @@ pub struct Gallery {
     clips: Option<Receiver<Vec<catalog::Song>>>,
     pick: Option<(Id, Receiver<Option<PathBuf>>)>,
     pub open: bool,
+    custom: styles::State,
     pub neighbors: Vec<Id>,
     pub video: video::Video,
     pub(crate) search: media::LyricSearch,
@@ -34,6 +38,7 @@ impl Gallery {
         self.pick = None;
         self.past = old.filter(|&o| o != id);
         self.since = now;
+        self.custom.offset = 0;
         self.scroll = 0;
         self.search = Default::default();
         self.pending_seek = None;
@@ -57,6 +62,7 @@ impl Gallery {
         }
     }
     pub fn hide(&mut self) {
+        self.custom.edit_clock = false;
         self.video = Default::default();
         self.edit = None;
         self.past = None;
@@ -79,6 +85,7 @@ struct Layout {
     p: Painter,
     s: f32,
     o: Pos2,
+    tilt: Option<styles::Tilt>,
 }
 impl Layout {
     fn text_at(&self, p: Pos2, t: &str, sz: f32, c: Color32) -> Rect {
@@ -140,7 +147,11 @@ impl Layout {
     }
     fn hit(&self, ui: &mut Ui, key: &str, r: Rect) -> Response {
         let res = ui
-            .interact(r, ui.make_persistent_id(("controls", key)), Sense::click())
+            .interact(
+                self.hit_rect(ui, r),
+                ui.make_persistent_id(("controls", key)),
+                Sense::click(),
+            )
             .on_hover_cursor(CursorIcon::PointingHand);
         if res.hovered() {
             self.round(r, 28., Color32::from_black_alpha(10));
@@ -254,6 +265,8 @@ pub enum Edit {
 #[serde(default)]
 pub struct Preferences {
     pub minimal: bool,
+    pub style: Option<Style>,
+    clock: clock::Clock,
     pub still: bool,
     #[serde(skip)]
     pub subtitles: bool,
@@ -261,6 +274,7 @@ pub struct Preferences {
     pub captions: [f32; 2],
     pub font: f32,
     pub caption_size: f32,
+    pub quality: u16,
     pub zoom: f32,
     pub fill: bool,
     pub offset: [f32; 2],
@@ -269,12 +283,15 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             minimal: false,
+            style: None,
+            clock: Default::default(),
             still: false,
             subtitles: false,
             lyrics: [0.67, 0.49],
             captions: [0.74, 0.27],
             font: 1.,
             caption_size: 1.,
+            quality: 0,
             zoom: 1.,
             fill: false,
             offset: [0., 0.],
@@ -282,7 +299,24 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    pub fn selected(&self) -> Style {
+        self.style.unwrap_or(if self.minimal {
+            Style::Hikiwi
+        } else {
+            Style::Carousel
+        })
+    }
+    pub fn select(&mut self, style: Style) {
+        self.style = Some(style);
+        self.minimal = style == Style::Hikiwi;
+    }
+
     pub fn sanitize(&mut self) {
+        if ![0, 480, 720, 1080].contains(&self.quality) {
+            self.quality = 0;
+        }
+        self.clock.sanitize();
+        self.minimal = self.selected() == Style::Hikiwi;
         self.zoom = self.zoom.clamp(0.5, 2.5);
         self.font = self.font.clamp(0.65, 1.65);
         self.caption_size = self.caption_size.clamp(0.65, 1.65);
@@ -392,6 +426,7 @@ impl App {
                 p: painter,
                 s: l.s,
                 o: l.o,
+                tilt: None,
             };
             let bounds = card(
                 &layer,
@@ -1001,7 +1036,11 @@ impl App {
             pos2(x + (bob - 1.) * 51. * s, y),
             vec2((48. + (bob - index).abs() * 9.) * s, 36. * s),
         );
-        ui.painter().rect_filled(active, 19, glass::white(35));
+        let modes = Rect::from_center_size(pos2(x, y), vec2(160., 44.) * s);
+        ui.painter()
+            .rect_filled(modes, 22, Color32::from_black_alpha(100));
+        view::prefs::rim(ui, modes, 22, glass::white(38));
+        ui.painter().rect_filled(active, 19, glass::white(48));
         ui.painter().rect_stroke(
             active,
             19,
@@ -1033,6 +1072,12 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
+        for px in [39. * s, screen.right() - 39. * s] {
+            ui.painter()
+                .circle_filled(pos2(px, y), 19. * s, Color32::from_black_alpha(92));
+            ui.painter()
+                .circle_stroke(pos2(px, y), 19. * s, Stroke::new(1., glass::white(36)));
+        }
         let mut icon = |px: f32, key: &str, sign: &str, on: bool| {
             let p = pos2(px, y);
             let res = l.hit(ui, key, Rect::from_center_size(p, Vec2::splat(39. * s)));
@@ -1055,6 +1100,7 @@ impl App {
         }
         #[derive(Clone, Copy)]
         enum Tool {
+            Desk,
             Link,
             Retry,
             Mini,
@@ -1071,6 +1117,9 @@ impl App {
             (ic::QUEUE, "Cola de reproducción", Tool::Queue),
             (ic::PICTURE_IN_PICTURE, "Minirreproductor", Tool::Mini),
         ];
+        if self.db.player.selected() == Style::Desktop && mode != Mode::Normal {
+            actions.push((ic::HOUSE, "Volver a Escritorio", Tool::Desk));
+        }
         if mode == Mode::Video {
             actions.push((ic::LINK, "Buscar o asociar videoclip", Tool::Link));
             actions.push((ic::ARROW_CLOCKWISE, "Reintentar video", Tool::Retry));
@@ -1093,23 +1142,8 @@ impl App {
         }
         actions.push((ic::GEAR_SIX, "Ajustes", Tool::Settings));
         match view::flyout(ui, pos2(right, y), 39. * s, &actions, false) {
-            Some(Tool::Link) => {
-                let t = &self.db.tracks[id];
-                self.gallery.choices.clear();
-                self.gallery.clips = Some(catalog::clip_choices(
-                    t.title.clone(),
-                    t.artist.clone(),
-                    ui.ctx().clone(),
-                ));
-                self.gallery.url = self
-                    .db
-                    .extras
-                    .get(&id)
-                    .and_then(|x| x.video_id.as_ref())
-                    .map(|k| format!("https://youtu.be/{k}"))
-                    .unwrap_or_default();
-                self.gallery.edit = Some(Edit::Link)
-            }
+            Some(Tool::Desk) => self.custom_mode(Mode::Normal),
+            Some(Tool::Link) => self.pick_clip(id, ui.ctx()),
             Some(Tool::Retry) => self.gallery.video = Default::default(),
             Some(Tool::Mini) => self.desk.mini = true,
             Some(Tool::Download) => {
@@ -1128,6 +1162,24 @@ impl App {
             None => {}
         }
     }
+    fn pick_clip(&mut self, id: Id, ctx: &Context) {
+        let t = &self.db.tracks[id];
+        self.gallery.choices.clear();
+        self.gallery.clips = Some(catalog::clip_choices(
+            t.title.clone(),
+            t.artist.clone(),
+            ctx.clone(),
+        ));
+        self.gallery.url = self
+            .db
+            .extras
+            .get(&id)
+            .and_then(|x| x.video_id.as_ref())
+            .map(|k| format!("https://youtu.be/{k}"))
+            .unwrap_or_default();
+        self.gallery.edit = Some(Edit::Link)
+    }
+
     fn editor(&mut self, ctx: &Context) {
         let Some(edit) = self.gallery.edit else {
             return;
@@ -1136,81 +1188,108 @@ impl App {
         let mut changed = false;
         if edit == Edit::Link {
             let Some(id) = self.now.id else { return };
-            let r = Modal::new("video-source".into()).show(ctx, |ui| {
-                ui.set_width(495.);
-                ui.spacing_mut().item_spacing.y = 9.;
-                ui.heading("Elegir videoclip");
-                ui.strong(&self.db.tracks[id].title);
-                if let Some(rows) = self.gallery.clips.as_ref().and_then(|r| r.try_recv().ok()) {
-                    self.gallery.choices = rows;
-                    self.gallery.clips = None;
-                }
-                if self.gallery.clips.is_some() {
-                    ui.label("Buscando en YouTube Music…");
-                } else if self.gallery.choices.is_empty() {
-                    ui.weak("Sin resultados. Prueba un enlace o un archivo de tu PC.");
-                }
-                ScrollArea::vertical().max_height(196.).show(ui, |ui| {
-                    for item in &self.gallery.choices {
-                        let text = format!("{}  ·  {}", item.name, item.artist);
-                        if ui
-                            .add_sized(
-                                [485., 33.],
-                                Button::new(RichText::new(text).size(14.))
-                                    .truncate()
-                                    .corner_radius(9),
-                            )
-                            .clicked()
-                        {
-                            self.db.extras.entry(id).or_default().video_id = Some(item.id.clone());
-                            self.gallery.video = Default::default();
-                            done = true;
-                        }
-                    }
-                });
-                ui.separator();
-                ui.add(
-                    TextEdit::singleline(&mut self.gallery.url)
-                        .desired_width(487.)
-                        .hint_text("Enlace de YouTube"),
-                );
-                let found = video::youtube_link(&self.gallery.url);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(found.is_some(), Button::new("Usar video"))
-                        .clicked()
+            let r = Modal::new("video-source".into())
+                .area(
+                    Modal::default_area("video-source".into())
+                        .anchor(Align2::RIGHT_TOP, vec2(-18., 62.)),
+                )
+                .backdrop_color(Color32::TRANSPARENT)
+                .frame(
+                    Frame::window(&ctx.style())
+                        .inner_margin(18)
+                        .corner_radius(20)
+                        .fill(Color32::from_rgba_unmultiplied(26, 25, 35, 245)),
+                )
+                .show(ctx, |ui| {
+                    ui.set_width(362.);
+                    view::prefs::style(ui);
+                    ui.spacing_mut().button_padding = vec2(10., 8.);
+                    ui.spacing_mut().item_spacing.y = 9.;
+                    ui.heading("Elegir videoclip");
+                    ui.strong(&self.db.tracks[id].title);
+                    if let Some(rows) = self.gallery.clips.as_ref().and_then(|r| r.try_recv().ok())
                     {
-                        self.db.extras.entry(id).or_default().video_id = found;
-                        self.changed();
-                        done = true
+                        self.gallery.choices = rows;
+                        self.gallery.clips = None;
                     }
-                    if ui
-                        .add_enabled(self.gallery.pick.is_none(), Button::new("MP4 de mi PC"))
-                        .clicked()
-                    {
-                        let (tx, rx) = mpsc::channel();
-                        let wake = ctx.clone();
-                        self.gallery.pick = Some((id, rx));
-                        thread::spawn(move || {
-                            let _ = tx.send(view::playlists::choose_media(true));
-                            wake.request_repaint();
+                    if self.gallery.clips.is_some() {
+                        ui.label("Buscando en YouTube Music…");
+                    } else if self.gallery.choices.is_empty() {
+                        ui.weak("Sin resultados. Prueba un enlace o un archivo de tu PC.");
+                    }
+                    ScrollArea::vertical()
+                        .max_height((ctx.screen_rect().height() - 315.).clamp(88., 250.))
+                        .show(ui, |ui| {
+                            for item in &self.gallery.choices {
+                                let text = format!("{}  ·  {}", item.name, item.artist);
+                                if ui
+                                    .add_sized(
+                                        [354., 44.],
+                                        Button::new(RichText::new(text).size(14.))
+                                            .truncate()
+                                            .corner_radius(9),
+                                    )
+                                    .clicked()
+                                {
+                                    self.db.extras.entry(id).or_default().video_id =
+                                        Some(item.id.clone());
+                                    self.gallery.video = Default::default();
+                                    done = true;
+                                }
+                            }
                         });
-                    }
-                    if ui.button("Búsqueda automática").clicked() {
-                        let extra = self.db.extras.entry(id).or_default();
-                        extra.video_id = None;
-                        extra.clip = None;
-                        self.cache.items.remove(&id);
-                        self.cache.plan(&self.db, &self.gallery.neighbors);
-                        self.gallery.video = Default::default();
-                        self.changed();
-                        done = true
-                    }
-                    if ui.button("Cancelar").clicked() {
-                        done = true
-                    }
+                    ui.separator();
+                    ui.add(
+                        TextEdit::singleline(&mut self.gallery.url)
+                            .desired_width(350.)
+                            .hint_text("Enlace de YouTube"),
+                    );
+                    let found = video::youtube_link(&self.gallery.url);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled_ui(found.is_some(), |ui| {
+                                view::prefs::action(ui, ic::CHECK, "Usar video", true)
+                            })
+                            .inner
+                        {
+                            self.db.extras.entry(id).or_default().video_id = found;
+                            self.changed();
+                            done = true
+                        }
+                        if ui
+                            .add_enabled_ui(self.gallery.pick.is_none(), |ui| {
+                                view::prefs::action(ui, ic::MONITOR_PLAY, "MP4 de mi PC", false)
+                            })
+                            .inner
+                        {
+                            let (tx, rx) = mpsc::channel();
+                            let wake = ctx.clone();
+                            self.gallery.pick = Some((id, rx));
+                            thread::spawn(move || {
+                                let _ = tx.send(view::playlists::choose_media(true));
+                                wake.request_repaint();
+                            });
+                        }
+                        if view::prefs::action(
+                            ui,
+                            ic::MAGNIFYING_GLASS,
+                            "Búsqueda automática",
+                            false,
+                        ) {
+                            let extra = self.db.extras.entry(id).or_default();
+                            extra.video_id = None;
+                            extra.clip = None;
+                            self.cache.items.remove(&id);
+                            self.cache.plan(&self.db, &self.gallery.neighbors);
+                            self.gallery.video = Default::default();
+                            self.changed();
+                            done = true
+                        }
+                        if view::prefs::action(ui, ic::X, "Cancelar", false) {
+                            done = true
+                        }
+                    });
                 });
-            });
             if let Some((key, rx)) = &self.gallery.pick {
                 if let Ok(p) = rx.try_recv() {
                     if let Some(path) = p.filter(|f| {
@@ -1238,36 +1317,24 @@ impl App {
             return;
         }
         let p = &mut self.db.player;
+        let compact = ctx.screen_rect().height() < 665. || ctx.screen_rect().width() < 975.;
+        let width = if compact { 286. } else { 342. };
         let result = Modal::new("size".into())
-            .frame(
-                Frame::window(&ctx.style())
-                    .corner_radius(16)
-                    .inner_margin(24),
-            )
+            .area(Modal::default_area("size".into()).anchor(Align2::RIGHT_TOP, vec2(-18., 62.)))
+            .backdrop_color(Color32::TRANSPARENT)
+            .frame(view::prefs::surface(ctx))
             .show(ctx, |ui| {
-                ui.set_width(315.);
-                ui.spacing_mut().item_spacing.y = 15.;
-                ui.spacing_mut().slider_width = 305.;
+                ui.set_width(width);
+                view::prefs::style(ui);
+                ui.spacing_mut().item_spacing.y = if compact { 6. } else { 12. };
+                ui.spacing_mut().slider_width = width - 10.;
                 if edit == Edit::Video {
-                    ui.heading("Tamaño del video");
-                    ui.horizontal(|ui| {
-                        if ui.selectable_label(!p.fill, "Encajar").clicked() {
-                            p.fill = false;
-                            p.zoom = 1.;
-                            p.offset = [0.; 2];
-                            changed = true;
-                        }
-                        if ui.selectable_label(p.fill, "Llenar pantalla").clicked() {
-                            p.fill = true;
-                            p.zoom = 1.;
-                            p.offset = [0.; 2];
-                            changed = true;
-                        }
-                    });
-                    ui.label(format!("Zoom   {:.0} %", p.zoom * 100.));
-                    changed |= ui
-                        .add(Slider::new(&mut p.zoom, 0.5..=2.5).show_value(false))
-                        .changed();
+                    changed |= view::prefs::editor(
+                        ui,
+                        p,
+                        self.gallery.video.frame.as_ref(),
+                        self.db.reduce_motion,
+                    );
                 } else {
                     ui.heading("Tamaño de la letra");
                     let size = if self.db.mode == Mode::Video {
@@ -1289,33 +1356,47 @@ impl App {
                             .changed();
                     }
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("Restablecer").clicked() {
-                        let defaults = Preferences::default();
-                        if edit == Edit::Text {
-                            if let Some(id) = self.now.id {
-                                self.db.extras.entry(id).or_default().sync_ms = 0;
-                            }
+                let row = ui
+                    .allocate_exact_size(
+                        vec2(width, if compact { 35. } else { 42. }),
+                        Sense::hover(),
+                    )
+                    .0;
+                if view::prefs::key(
+                    ui,
+                    row.with_max_x(row.center().x - 4.),
+                    ic::ARROW_COUNTER_CLOCKWISE,
+                    "Restablecer",
+                    false,
+                ) {
+                    let defaults = Preferences::default();
+                    if edit == Edit::Text {
+                        if let Some(id) = self.now.id {
+                            self.db.extras.entry(id).or_default().sync_ms = 0;
                         }
-                        if edit == Edit::Video {
-                            p.zoom = 1.;
-                            p.fill = false;
-                            p.offset = [0.; 2]
-                        } else if self.db.mode == Mode::Video {
-                            p.caption_size = 1.;
-                            p.captions = defaults.captions
-                        } else {
-                            p.font = 1.;
-                            p.lyrics = defaults.lyrics
-                        }
-                        changed = true;
                     }
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Listo").clicked() {
-                            done = true;
-                        }
-                    });
-                });
+                    if edit == Edit::Video {
+                        p.quality = 0;
+                        p.subtitles = defaults.subtitles;
+                        p.zoom = 1.;
+                        p.fill = false;
+                        p.offset = [0.; 2]
+                    } else if self.db.mode == Mode::Video {
+                        p.caption_size = 1.;
+                        p.captions = defaults.captions
+                    } else {
+                        p.font = 1.;
+                        p.lyrics = defaults.lyrics
+                    }
+                    changed = true;
+                }
+                done = view::prefs::key(
+                    ui,
+                    row.with_min_x(row.center().x + 4.),
+                    ic::CHECK,
+                    "Listo",
+                    true,
+                );
             });
         if done || result.should_close() {
             self.gallery.edit = None;
@@ -1328,7 +1409,19 @@ impl App {
     pub fn player(&mut self, ctx: &Context) {
         let Some(id) = self.now.id else { return };
         let mode = self.db.mode;
-        if mode == Mode::Lyrics || (mode == Mode::Video && self.db.player.subtitles) {
+        let style = self.db.player.selected();
+        let desktop = style == Style::Desktop && mode == Mode::Normal;
+        let crystal = style == Style::Crystal;
+        if crystal && mode == Mode::Video && self.gallery.custom.last_mode != Mode::Video {
+            self.gallery.custom.up_next = true;
+        }
+        self.gallery.custom.last_mode = mode;
+        let words = if crystal {
+            !self.gallery.custom.up_next
+        } else {
+            mode == Mode::Lyrics || mode == Mode::Video && self.db.player.subtitles
+        };
+        if words {
             self.gallery.search.update(
                 ctx,
                 id,
@@ -1337,7 +1430,12 @@ impl App {
                 self.cache.items.get_mut(&id),
             );
         }
-        let clip = if mode == Mode::Video {
+        let clip = if mode == Mode::Video
+            || desktop
+                && !self.db.player.still
+                && !self.db.reduce_motion
+                && self.gallery.custom.tab == 0
+        {
             let t = &self.db.tracks[id];
             let remote = self.db.remote.get(&id);
             let chosen = self.db.extras.get(&id).and_then(|x| x.video_id.clone());
@@ -1357,6 +1455,7 @@ impl App {
                     t.artist.clone(),
                     remote.map(|s| s.channel.clone()).unwrap_or_default(),
                     chosen,
+                    self.db.player.quality,
                 ))
             } else {
                 None
@@ -1387,13 +1486,15 @@ impl App {
             ctx.request_repaint();
         }
         if self.now.playing {
-            ctx.request_repaint_after(Duration::from_millis(if clip.is_some() {
-                33
-            } else if mode == Mode::Lyrics && !self.db.reduce_motion {
-                35
-            } else {
-                500
-            }));
+            ctx.request_repaint_after(Duration::from_millis(
+                if clip.is_some() && self.gallery.video.error.is_none() {
+                    33
+                } else if words && !self.db.reduce_motion {
+                    35
+                } else {
+                    500
+                },
+            ));
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::BLACK))
@@ -1404,7 +1505,12 @@ impl App {
                     p: ui.painter().clone(),
                     s,
                     o: screen.center() - vec2(800., 450.) * s,
+                    tilt: None,
                 };
+                if desktop || crystal {
+                    self.custom_player(ui, id, style, palette, age);
+                    return;
+                }
                 self.scene.paint(
                     ui,
                     palette,
@@ -1434,6 +1540,12 @@ impl App {
         self.editor(ctx);
         self.dialog(ctx);
         self.options(ctx);
+        if desktop && self.gallery.custom.tab == 2 && !self.scene.settings {
+            self.engine
+                .eq
+                .meters
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 
@@ -1453,5 +1565,52 @@ mod tests {
         assert_eq!(p.zoom, 2.5);
         assert_eq!(p.offset, [-1., 1.]);
         assert!(fit(area, 1., &p).contains_rect(area));
+    }
+}
+
+#[test]
+fn video_editor_controls_and_small_screen() {
+    for (w, h) in [(850., 545.), (1366., 820.)] {
+        let ctx = Context::default();
+        let mut a = App::new(&ctx, None, vec![]);
+        a.gallery.edit = Some(Edit::Video);
+        let frame = |app: &mut App, p: Pos2, down: Option<bool>| {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                ..Default::default()
+            };
+            input.events.push(Event::PointerMoved(p));
+            if let Some(pressed) = down {
+                input.events.push(Event::PointerButton {
+                    pos: p,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(input, |c| app.editor(c));
+        };
+        for _ in 0..4 {
+            frame(&mut a, Pos2::ZERO, None);
+        }
+        let click = |app: &mut App, index: usize| {
+            let p = ctx.data(|d| d.get_temp::<[Pos2; 5]>("test-editor".into()).unwrap()[index]);
+            assert!(p.x > w * 0.5 && p.y < h);
+            for down in [None, Some(true), Some(false)] {
+                frame(app, p, down);
+            }
+        };
+        click(&mut a, 0);
+        assert_eq!(a.db.player.quality, 1080);
+        click(&mut a, 1);
+        assert!(a.db.player.fill);
+        click(&mut a, 2);
+        assert!(a.db.player.subtitles);
+        click(&mut a, 3);
+        assert!(!a.db.player.fill);
+        assert!(!a.db.player.subtitles);
+        assert_eq!(a.db.player.quality, 0);
+        click(&mut a, 4);
+        assert!(a.gallery.edit.is_none());
     }
 }

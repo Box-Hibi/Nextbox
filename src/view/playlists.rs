@@ -232,7 +232,7 @@ impl App {
                     self.emblem(ui, Page::List(i), tile)
                 } else {
                     block(ui, tile, 10, TILE);
-                    glyph(ui, tile.center(), ic::IMAGE, 28., GREEN);
+                    glyph(ui, tile.center(), ic::IMAGE, 28., accent());
                 }
             }
             if slot == 1 {

@@ -92,6 +92,7 @@ impl Sun {
 struct Atlas {
     maps: Option<[image::RgbImage; 2]>,
     index: Vec<(usize, f32, usize, f32, f32, f32)>,
+    fast: bool,
     projection: Option<(usize, f32, f32)>,
     rendered: Option<(f32, i64)>,
     texture: Option<TextureHandle>,
@@ -108,7 +109,8 @@ impl Atlas {
         now: chrono::DateTime<chrono::Utc>,
     ) {
         let sun = Sun::now(now);
-        let n = (r.width() * ctx.pixels_per_point()).clamp(240., 820.) as usize;
+        let n = (r.width() * ctx.pixels_per_point())
+            .clamp(240., if self.fast { 396. } else { 920. }) as usize;
         let maps = self.maps.get_or_insert_with(|| {
             [
                 include_bytes!("../../assets/orbe0.jpg").as_slice(),
@@ -156,13 +158,22 @@ impl Atlas {
                 .map(|i| sun.c * ((i as f32 - w as f32 * 0.5) / m - sun.lon).cos())
                 .collect();
             for &(i, b, row, a, c, z) in &self.index {
-                let column = ((b + dx) as usize) % w;
+                let fx = b + dx;
+                let column = (fx as usize) % w;
                 let px = 3 * (row + column);
                 let day = (0.47 + 4.8 * (a * sun.s + c * light[column])).clamp(0., 1.);
                 let rim = (1. - z).powi(4);
                 let rgb = [0, 1, 2].map(|k| {
-                    let d = maps[0].as_raw()[px + k] as f32;
-                    let l = maps[1].as_raw()[px + k] as f32;
+                    let sample = |map: &image::RgbImage| {
+                        let a = map.as_raw()[px + k] as f32;
+                        if self.fast {
+                            return a;
+                        }
+                        let next = 3 * (row + (column + 1) % w);
+                        a + (map.as_raw()[next + k] as f32 - a) * fx.fract()
+                    };
+                    let d = sample(&maps[0]);
+                    let l = sample(&maps[1]);
                     let f = day * (d * 1.09 + 2.) + (1. - day) * l * [1.48, 1.23, 1.03][k];
                     (f * (0.86 + 0.14 * z) + [38., 117., 192.][k] * rim + [1., 5., 11.][k]) as u8
                 });
@@ -337,7 +348,7 @@ impl Radio {
         }
         if !self.stopped && !reduce && !hit.hovered() {
             self.angle += ui.input(|i| i.stable_dt.min(0.1)) * 0.031;
-            ui.ctx().request_repaint_after(Duration::from_millis(80));
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let (st, ct) = self.tilt.sin_cos();
@@ -359,6 +370,13 @@ impl Radio {
                 );
             }
         }
+        let fast = self.target.is_some()
+            || hit.dragged()
+            || hit.hovered() && ui.input(|i| i.smooth_scroll_delta.y.abs() > 0.1);
+        if fast {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        }
+        self.atlas.fast = fast;
         self.atlas.draw(
             ui.ctx(),
             &p,
@@ -396,7 +414,7 @@ impl Radio {
         let mut nearest = None;
         let mut limit = 12.;
         // Coalesce overlapping markers, but still hit-test every visible station.
-        let pitch = 4.6;
+        let pitch = if fast { 10. } else { 5.8 };
         let cols = (r.width() / pitch).ceil() as usize + 1;
         let mut occupied = vec![false; cols * cols];
         for (i, s) in self.rows.iter().enumerate() {
@@ -419,7 +437,7 @@ impl Radio {
                     } else {
                         (1.5 * self.zoom.sqrt()).min(3.3)
                     };
-                    let col = if active { AMBER } else { GREEN };
+                    let col = if active { AMBER } else { accent() };
                     p.circle_filled(at, radius * 2.6, col.gamma_multiply(0.17));
                     p.circle_filled(at, radius, col);
                     if active {
@@ -533,7 +551,7 @@ impl App {
                     );
                 }
                 surface(ui, nav);
-                glyph(ui, pos2(x + 15., top + 32.), ic::PLANET, 31., GREEN);
+                glyph(ui, pos2(x + 15., top + 32.), ic::PLANET, 31., accent());
                 title(ui, x + 40., top + 32., "Orbe", 28., WHITE, w - 120.);
                 text(
                     ui,
@@ -553,7 +571,7 @@ impl App {
                     ic::BOOKMARK_SIMPLE,
                     "Mis radios",
                     if radio.region == "saved" {
-                        GREEN
+                        accent()
                     } else {
                         WHITE
                     },
@@ -827,7 +845,7 @@ impl App {
                                     dot,
                                     if active { ic::STOP } else { ic::PLAY },
                                     15.,
-                                    GREEN,
+                                    accent(),
                                 );
                             } else {
                                 ui.painter().circle_filled(dot, 9., c.gamma_multiply(0.11));
@@ -839,7 +857,7 @@ impl App {
                                 row.center().y - 9.,
                                 s.name.trim(),
                                 15.,
-                                if active { GREEN } else { WHITE },
+                                if active { accent() } else { WHITE },
                                 row.width() - 72.,
                             );
                             let mut sub = country(&s.countrycode).to_string();
@@ -873,7 +891,7 @@ impl App {
                                 } else {
                                     "Guardar en Mis radios"
                                 },
-                                if saved { GREEN } else { MIST },
+                                if saved { accent() } else { MIST },
                             ) {
                                 if saved {
                                     self.db.stations.retain(|(_, u)| u != &s.url_resolved);
@@ -942,7 +960,7 @@ impl App {
                         line.center().y,
                         ic::STOP,
                         "Detener radio",
-                        GREEN,
+                        accent(),
                     );
                     title(
                         ui,
@@ -963,7 +981,7 @@ impl App {
                             "En directo"
                         },
                         13.,
-                        GREEN,
+                        accent(),
                     );
                 } else {
                     glyph(
@@ -971,7 +989,7 @@ impl App {
                         line.left_center() + vec2(27., 0.),
                         ic::BROADCAST,
                         24.,
-                        GREEN,
+                        accent(),
                     );
                     let msg = if radio.selected.is_some() && self.now.error.is_some() {
                         "Emisora no disponible"

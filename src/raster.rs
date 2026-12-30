@@ -66,7 +66,14 @@ impl Raster {
                     v.pos = v.pos * scale;
                     v
                 });
-                triangle(target, width, tex, clip, vs);
+                triangle(
+                    target,
+                    width,
+                    tex,
+                    clip,
+                    vs,
+                    mesh.texture_id == TextureId::default(),
+                );
             }
         }
         for id in out.textures_delta.free {
@@ -75,7 +82,14 @@ impl Raster {
     }
 }
 
-fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut vs: [Vertex; 3]) {
+fn triangle(
+    target: &mut [u32],
+    width: usize,
+    tex: &ColorImage,
+    clip: Rect,
+    mut vs: [Vertex; 3],
+    font_atlas: bool,
+) {
     vs.sort_unstable_by(|a, b| a.pos.y.total_cmp(&b.pos.y));
     let [a, b, c] = vs;
     let ab = b.pos - a.pos;
@@ -95,6 +109,14 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
         && c.uv == a.uv
         && a.color == b.color
         && a.color == c.color;
+    // Rotated glyphs need subpixel coverage. Keep the original fast paths
+    // for axis-aligned text, backgrounds, covers and video.
+    let rotated_text = font_atlas
+        && a.uv != b.uv
+        && a.pos.y != b.pos.y
+        && b.pos.y != c.pos.y
+        && a.color == b.color
+        && b.color == c.color;
     let flat_color = a.color.to_array().map(u32::from);
     // Gradients over video need only one opacity per scanline.
     let vertical = a.uv == Pos2::ZERO
@@ -224,6 +246,27 @@ fn triangle(target: &mut [u32], width: usize, tex: &ColorImage, clip: Rect, mut 
             let u = cross(delta, ac) / det;
             let v = cross(ab, delta) / det;
             let uv = a.uv + (b.uv - a.uv) * u + (c.uv - a.uv) * v;
+            if rotated_text {
+                let x = (uv.x * tex.width() as f32 - 0.5).clamp(0., (tex.width() - 1) as f32);
+                let y = (uv.y * tex.height() as f32 - 0.5).clamp(0., (tex.height() - 1) as f32);
+                let left = x as usize;
+                let right = (left + 1).min(tex.width() - 1);
+                let top = y as usize;
+                let bottom = (top + 1).min(tex.height() - 1);
+                let lerp = |v: f32, w: f32, f: f32| v + (w - v) * f;
+                let row = |j: usize| {
+                    let pix = |i: usize| tex.pixels[j * tex.width() + i].a() as f32;
+                    lerp(pix(left), pix(right), x - left as f32)
+                };
+                let opacity = lerp(row(top), row(bottom), y - top as f32) / 255.;
+                *dest = blend(
+                    *dest,
+                    a.color
+                        .to_array()
+                        .map(|c| (c as f32 * opacity + 0.5) as u32),
+                );
+                continue;
+            }
             let tx = ((uv.x * tex.width() as f32) as usize).min(tex.width() - 1);
             let ty = ((uv.y * tex.height() as f32) as usize).min(tex.height() - 1);
             let sample = tex.pixels[ty * tex.width() + tx];
@@ -261,7 +304,7 @@ mod tests {
             [p(0., 0.), p(1., 0.), p(1., 1.)],
             [p(0., 0.), p(0., 1.), p(1., 1.)],
         ] {
-            triangle(&mut target, 8, &tex, clip, vertices);
+            triangle(&mut target, 8, &tex, clip, vertices, false);
         }
         for y in 0..4 {
             for x in 0..8 {
@@ -295,7 +338,7 @@ mod tests {
                 [p(0., 0.), p(1., 0.), p(1., 1.)],
                 [p(1., 1.), p(0., 1.), p(0., 0.)],
             ] {
-                triangle(&mut target, 64, &tex, clip, vs);
+                triangle(&mut target, 64, &tex, clip, vs, false);
             }
         };
         render(false);

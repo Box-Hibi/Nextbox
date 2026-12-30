@@ -102,7 +102,7 @@ impl App {
             block(ui, row, 9, glass::white(16))
         }
         if res.hovered() {
-            glyph(ui, pos2(x + 15., y), ic::PLAY, 16., GREEN)
+            glyph(ui, pos2(x + 15., y), ic::PLAY, 16., accent())
         } else {
             center(ui, pos2(x + 15., y), &(i + 1).to_string(), 13., DIM)
         }
@@ -119,7 +119,7 @@ impl App {
             y - 9.,
             &s.name,
             15.,
-            if current { GREEN } else { WHITE },
+            if current { accent() } else { WHITE },
             width,
         );
         title(ui, x + 92., y + 11., &s.artist, 13., DIM, width);
@@ -148,7 +148,7 @@ impl App {
                 a.right_bottom() - vec2(25., 25.),
                 36. * lift,
                 true,
-                GREEN,
+                accent(),
             );
         }
         let mut action = self.menu(&res, i);
@@ -176,7 +176,7 @@ impl App {
             artist_box.center().y,
             &song.artist,
             13.,
-            if link.hovered() { GREEN } else { DIM },
+            if link.hovered() { accent() } else { DIM },
             d - 34.,
         );
         if link
@@ -270,7 +270,7 @@ impl App {
             &s.artist,
             16.,
             if artist.hovered() {
-                GREEN
+                accent()
             } else {
                 glass::white(209)
             },
@@ -307,7 +307,7 @@ impl App {
                     Rect::from_center_size(p, Vec2::splat(if i == k { 8. } else { 6. })),
                     3,
                     if i == k {
-                        GREEN
+                        accent()
                     } else if resp.hovered() {
                         WHITE
                     } else {
@@ -563,7 +563,7 @@ impl App {
                                             25.,
                                         ),
                                         name,
-                                        if h.hovered() { GREEN } else { WHITE },
+                                        if h.hovered() { accent() } else { WHITE },
                                     );
                                     if h.clicked() {
                                         artist =
@@ -670,7 +670,7 @@ impl App {
         } else {
             format!("{n} seguidos")
         };
-        center(ui, pos2(x + w - 55., top + 39.), &status, 14., GREEN);
+        center(ui, pos2(x + w - 55., top + 39.), &status, 14., accent());
         if items.is_empty() {
             center(
                 ui,
@@ -756,7 +756,7 @@ impl App {
                         Stroke::new(
                             1.4_f32,
                             if h.hovered() || *following {
-                                GREEN
+                                accent()
                             } else {
                                 glass::white(33)
                             },
@@ -791,7 +791,7 @@ impl App {
                         } else if *following {
                             DIM
                         } else {
-                            GREEN
+                            accent()
                         },
                     );
                     if f.clicked() {
@@ -953,7 +953,7 @@ impl App {
                     ui,
                     rect(area.left(), area.bottom() + 8., d, 22.),
                     name,
-                    if res.hovered() { GREEN } else { WHITE },
+                    if res.hovered() { accent() } else { WHITE },
                 );
                 if res.on_hover_text(name).clicked() {
                     *go = Some(if bubbles {

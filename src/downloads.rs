@@ -74,13 +74,33 @@ impl Drop for Job {
 #[derive(Default)]
 pub struct Manager {
     pub selected: Option<Id>,
+    paused: bool,
     job: Option<Job>,
     wait: std::collections::VecDeque<Id>,
     pub notice: Option<String>,
 }
+impl Manager {
+    pub fn transfer(&self) -> Option<(Id, usize, usize)> {
+        self.job
+            .as_ref()
+            .map(|j| (j.id, j.percent.load(Relaxed), self.wait.len()))
+    }
+}
 impl App {
     pub fn download_poll(&mut self, ctx: &Context) {
+        if self.offline.job.is_none() && self.offline.paused && !self.offline.wait.is_empty() {
+            Area::new("download-resume".into())
+                .anchor(Align2::RIGHT_TOP, vec2(-110., 10.))
+                .show(ctx, |ui| {
+                    if ui.button("Reanudar descargas").clicked() {
+                        self.offline.paused = false;
+                        ctx.request_repaint();
+                    }
+                });
+            return;
+        }
         if self.offline.job.is_none() {
+            self.offline.paused = false;
             while let Some(id) = self.offline.wait.pop_front() {
                 let Some(key) = self.db.remote.get(&id).map(|x| x.id.clone()) else {
                     continue;
@@ -109,6 +129,7 @@ impl App {
         let Some(job) = &self.offline.job else { return };
         let pct = job.percent.load(Relaxed);
         let left = self.offline.wait.len();
+        let title = &self.db.tracks[job.id].title;
         Area::new("download-strip".into())
             .order(Order::Foreground)
             .anchor(
@@ -120,9 +141,22 @@ impl App {
                     .corner_radius(13)
                     .inner_margin(7)
                     .show(ui, |ui| {
-                        ui.set_width((ctx.screen_rect().width() * 0.305 - 119.).clamp(127., 232.));
+                        ui.set_width(268.);
+                        ui.visuals_mut().selection.bg_fill = view::accent();
+                        ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
                         ui.horizontal(|ui| {
                             ui.label(format!("{pct}% · {left} en cola"));
+                            if left > 0
+                                && ui
+                                    .small_button(if self.offline.paused {
+                                        "Reanudar"
+                                    } else {
+                                        "Pausar cola"
+                                    })
+                                    .clicked()
+                            {
+                                self.offline.paused = !self.offline.paused;
+                            }
                             if ui
                                 .small_button("×")
                                 .on_hover_text("Cancelar pista")
@@ -130,13 +164,14 @@ impl App {
                             {
                                 job.stop.store(true, Relaxed);
                             }
-                            if left > 0 && ui.small_button("Fin").clicked() {
+                            if left > 0 && ui.small_button("Vaciar").clicked() {
                                 job.stop.store(true, Relaxed);
                                 self.offline.wait.clear();
+                                self.offline.paused = false;
                             }
                         });
 
-                        ui.add(ProgressBar::new(pct as f32 / 100.).desired_height(4.));
+                        ui.add(ProgressBar::new(pct as f32 / 100.).desired_height(6.));
                     });
             });
 

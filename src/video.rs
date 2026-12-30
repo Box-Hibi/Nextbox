@@ -4,7 +4,7 @@ type FrameResult = Result<ColorImage, String>;
 #[derive(Clone, PartialEq)]
 pub enum Source {
     File(PathBuf),
-    Catalog(String, String, String, String, Option<String>),
+    Catalog(String, String, String, String, Option<String>, u16),
 }
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
@@ -31,7 +31,7 @@ fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error
 fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Opened, Box<dyn std::error::Error>> {
     match file {
         Source::File(path) => open_at(path, at),
-        Source::Catalog(key, title, artist, channel, chosen) => {
+        Source::Catalog(key, title, artist, channel, chosen, quality) => {
             // Race the two metadata lookups. Only resolve one candidate at a time.
             let (tx, rx) = mpsc::channel();
             if let Some(id) = chosen {
@@ -74,7 +74,16 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Opened, Box<dyn std::er
                     break;
                 }
                 reason = "La fuente no ofreció video compatible";
-                let Ok(urls) = stream::resolve(&clip, "video", stop) else {
+                let Ok(urls) = stream::resolve(
+                    &clip,
+                    match quality {
+                        480 => "video480",
+                        720 => "video720",
+                        1080 => "video1080",
+                        _ => "video",
+                    },
+                    stop,
+                ) else {
                     continue;
                 };
                 for url in urls {
@@ -364,7 +373,7 @@ mod native {
                     let valid = !data.is_null() && pitch >= 4 * w && pitch * h <= length as usize;
                     let frame = if valid {
                         let bytes = std::slice::from_raw_parts(data, length as usize);
-                        let down = 1.0_f32.min(960. / w as f32).min(540. / h as f32);
+                        let down = 1.0_f32.min(1920. / w as f32).min(1080. / h as f32);
                         let (ow, oh) = (
                             ((w as f32 * down) as usize).max(1),
                             ((h as f32 * down) as usize).max(1),
@@ -374,7 +383,7 @@ mod native {
                             let row = y * h / oh;
                             let base = if stride < 0 { h - row - 1 } else { row } * pitch;
                             for x in 0..ow {
-                                let p = base + 4 * (x * w / ow);
+                                let p = base + 4 * if ow == w { x } else { x * w / ow };
                                 pixels.push(Color32::from_rgb(
                                     bytes[p + 2],
                                     bytes[p + 1],

@@ -1,4 +1,4 @@
-# Nextbox Connect y distribución de Windows 0.15.0
+# Nextbox Connect y distribución de Windows 0.16.0
 
 ## Primer uso
 
@@ -66,3 +66,11 @@ Para publicar una nueva versión, aumenta el número de versión, comprueba las 
 [Corrección de Android](https://github.com/Box-Hibi/NyxBox/tree/fix/NextQR) desde 9ee013be5c9bf8d8d4a3b3f56f3b470a8af615cf. Solo se modifican ConnectClient.java y los mensajes de connect.js. Los errores de TLS genéricos se distinguen de una huella distinta, dirección incorrecta o fecha no válida. Si falla la negociación antes de abrir el socket, Android puede reintentar una vez con TLS 1.2 manteniendo la comprobación del certificado y de la IP. No se repite el envío del token en esa ruta. No hay cambios en el formato del QR.
 
 La aprobación local pasa a 35 segundos con espera de Android de 55 segundos. Con el cliente anterior, aprueba en los primeros 15 segundos. Si se cambia de IP se necesita un QR nuevo. La firma del instalador y el certificado local de Connect son independientes. No compartas capturas con el QR visible.
+
+## Revisión local 0.16.0
+
+El servicio de PC conserva la clave de la instalación y hasta ocho certificados de direcciones anteriores en el almacén protegido. Al volver a una de esas IP restaura el certificado exacto. Una dirección nueva exige elegir la interfaz y escanear un QR nuevo. Renovar anula el anterior. El panel enseña los primeros 12 caracteres de la huella para comparar. La comprobación del cliente utiliza los 64 caracteres de SHA-256.
+
+Los cambios locales de Android preparados sobre fix/NextQR se limitan a ConnectClient.java y connect.js. Se cancela el reintento anterior al abrir el escáner, se descartan eventos de sesiones anteriores y se indica la huella esperada si hay un fallo. El aviso de identidad por sí solo en una beta antigua no determina la causa de un fallo TLS. Si las huellas difieren, detén la vinculación y comprueba el equipo antes de escanear un nuevo código.
+
+Se ejecutaron 82 pruebas de Rust con éxito. De las dos opcionales, se corrió android_peer por separado con el cliente JVM mencionado arriba. Pasaron el rechazo de una huella errónea, el emparejamiento, búsqueda local, reproducción, pausa, salto, volumen bidireccional, avance, retroceso, aleatorio, repetición, envío y guardado de una lista de 99 entradas, reconexión con avance conservado y rechazo de credenciales revocadas y QR usado. La consulta de metadatos en vivo quedó fuera del ensayo. El destino Windows pasó cargo check. Quedan por validar el instalador, un Android físico, controles bloqueados, firewall, cambios de red y reproducción externa en Windows.

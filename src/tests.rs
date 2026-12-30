@@ -182,7 +182,7 @@ fn volume_repeat_and_playlist_controls() {
     for _ in 0..3 {
         frame(&ctx, &mut app, 850., 545., vec![]);
     }
-    click(&ctx, &mut app, pos2(100., 354.));
+    click(&ctx, &mut app, pos2(100., 394.));
     assert_eq!(app.visible, [0]);
 }
 #[test]
@@ -753,7 +753,7 @@ fn drag_playlist_and_song_from_sidebar_and_collection() {
             frame(&ctx, &mut app, 850., 545., ev);
         }
     };
-    drag(pos2(100., 354.), pos2(100., 402.));
+    drag(pos2(100., 394.), pos2(100., 442.));
     drag(pos2(390., 313.), pos2(390., 369.));
     assert_eq!(app.db.list_order, [0, 1]);
     assert_eq!(app.visible, [1, 0, 2]);
@@ -793,4 +793,26 @@ fn mini_buttons_switch_size_and_exit() {
 fn video_does_not_restore_caption_overlay() {
     let p: gallery::Preferences = serde_json::from_str(r#"{"subtitles":true}"#).unwrap();
     assert!(!p.subtitles);
+}
+
+#[test]
+fn likes_sort_and_removal() {
+    let dir = Temp::new();
+    let ctx = Context::default();
+    let mut a = sample(&ctx, &dir, 4);
+    a.like(3);
+    a.like(0);
+    a.like(2);
+    a.go(Page::Likes);
+    assert_eq!(a.visible, [3, 0, 2]);
+    a.db.favorites.order = 2;
+    a.filter();
+    assert_eq!(a.visible, [0, 2, 3]);
+    a.db.favorites.order = 1;
+    a.filter();
+    assert_eq!(a.visible, [2, 0, 3]);
+    a.like(0);
+    assert_eq!(a.visible, [2, 3]);
+    a.like(0);
+    assert_eq!(a.visible, [0, 2, 3]);
 }

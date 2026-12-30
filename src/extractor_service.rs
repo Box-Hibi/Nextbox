@@ -151,14 +151,14 @@ pub fn request(
             }
         }
     }
-    let _waiting = Waiting(mode == "video");
+    let _waiting = Waiting(mode.starts_with("video"));
     if _waiting.0 {
         VIDEO_WAITING.fetch_add(1, Ordering::Relaxed);
     }
-    let budget = Duration::from_secs(if mode == "video" { 12 } else { 45 });
+    let budget = Duration::from_secs(if mode.starts_with("video") { 12 } else { 45 });
     let mut priority = match mode {
         "warm" | "offline" => 2,
-        "video" => 1,
+        "video" | "video480" | "video720" | "video1080" => 1,
         _ => 0,
     };
     if priority == 0 {
@@ -166,7 +166,7 @@ pub fn request(
     }
     let mut _request = Priority(priority);
     let kind = match mode {
-        "video" | "offline" => mode,
+        "video" | "video480" | "video720" | "video1080" | "offline" | "m4a" => mode,
         _ => "audio",
     };
     let state = service();

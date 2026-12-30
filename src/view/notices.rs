@@ -60,6 +60,15 @@ pub(crate) struct Inbox {
     last: Option<Instant>,
     failed: bool,
 }
+pub(super) fn top(importing: bool, downloading: bool) -> f32 {
+    if importing && downloading {
+        128.
+    } else if downloading || importing {
+        80.
+    } else {
+        66.
+    }
+}
 impl App {
     pub(super) fn bell(&mut self, ui: &mut Ui, x: f32) {
         let inbox = &mut self.desk.inbox;
@@ -75,7 +84,7 @@ impl App {
             || self.db.seen_version != env!("CARGO_PKG_VERSION")
             || inbox.feed.iter().any(|n| !self.db.seen.contains(&n.id))
         {
-            ui.painter().circle_filled(pos2(x + 7., 22.), 3.5, GREEN);
+            ui.painter().circle_filled(pos2(x + 7., 22.), 3.5, accent());
         }
         if hit {
             inbox.open = true;
@@ -95,103 +104,149 @@ impl App {
         }
     }
     pub(super) fn notices(&mut self, ctx: &Context) {
+        let top = top(self.desk.importer.busy(), self.offline.transfer().is_some());
         let inbox = &mut self.desk.inbox;
         let mut close = false;
         let out = Modal::new("notices".into())
-            .frame(dialog_frame(ctx))
+            .area(Modal::default_area("notices".into()).anchor(Align2::RIGHT_TOP, vec2(-18., top)))
+            .backdrop_color(Color32::TRANSPARENT)
+            .frame(prefs::surface(ctx))
             .show(ctx, |ui| {
-                ui.set_width(415.);
-                ui.spacing_mut().item_spacing.y = 11.;
-                close = heading(ui, "Notificaciones");
-                if self.updates.available()
-                    && ui.button("Nueva versión disponible · Actualizar").clicked()
-                {
-                    self.desk.section = 5;
-                    self.scene.settings = true;
-                    close = true;
-                }
-                let r = band(ui, 84.);
-                glass::field(ui, r, glass::DEFAULT, 2., true);
-                ui.painter()
-                    .circle_filled(r.left_center() + vec2(38., 0.), 23., glass::white(30));
-                center(ui, r.left_center() + vec2(38., 0.), ic::BELL, 25., WHITE);
+                ui.set_width(352.);
+                ui.spacing_mut().item_spacing.y = 13.;
+                let head = band(ui, 32.);
+                center(
+                    ui,
+                    head.left_center() + vec2(11., 0.),
+                    ic::BELL_RINGING,
+                    22.,
+                    accent(),
+                );
                 title(
                     ui,
-                    r.left() + 78.,
-                    r.top() + 28.,
-                    concat!("Nextbox  ", env!("CARGO_PKG_VERSION")),
-                    20.,
+                    head.left() + 34.,
+                    head.center().y,
+                    "Notificaciones",
+                    21.,
                     WHITE,
-                    286.,
+                    275.,
+                );
+                close = btn(
+                    ui,
+                    head.right() - 14.,
+                    head.center().y,
+                    ic::X,
+                    "Cerrar",
+                    DIM,
+                );
+                if self.updates.available() {
+                    let action = band(ui, 42.);
+                    if prefs::key(
+                        ui,
+                        action,
+                        ic::ARROWS_CLOCKWISE,
+                        "Revisar actualización",
+                        true,
+                    ) {
+                        self.desk.section = 5;
+                        self.scene.settings = true;
+                        close = true;
+                    }
+                }
+                if let Some(note) = &self.offline.notice {
+                    let line = band(ui, 64.);
+                    block(ui, line, 15, glass::white(13));
+                    prefs::rim(ui, line, 15, glass::white(18));
+                    let icon = line.left_center() + vec2(29., 0.);
+                    block(
+                        ui,
+                        Rect::from_center_size(icon, Vec2::splat(36.)),
+                        12,
+                        accent().gamma_multiply(0.15),
+                    );
+                    center(ui, icon, ic::DOWNLOAD_SIMPLE, 22., accent());
+                    title(
+                        ui,
+                        line.left() + 59.,
+                        line.top() + 21.,
+                        "Descargas",
+                        15.,
+                        WHITE,
+                        252.,
+                    );
+                    title(
+                        ui,
+                        line.left() + 59.,
+                        line.top() + 43.,
+                        note,
+                        13.,
+                        DIM,
+                        282.,
+                    );
+                    ui.interact(line, ui.id().with("last-download"), Sense::hover())
+                        .on_hover_text(note);
+                }
+                ScrollArea::vertical()
+                    .max_height((ctx.screen_rect().height() - top - 292.).clamp(80., 240.))
+                    .show(ui, |ui| {
+                        for item in &inbox.feed {
+                            Frame::new()
+                                .inner_margin(12)
+                                .corner_radius(13)
+                                .fill(glass::white(12))
+                                .show(ui, |ui| {
+                                    ui.set_width(312.);
+                                    ui.label(RichText::new(&item.title).strong().color(
+                                        if self.db.seen.contains(&item.id) {
+                                            WHITE
+                                        } else {
+                                            accent()
+                                        },
+                                    ));
+                                    ui.label(&item.body);
+                                });
+                        }
+                        if inbox.feed.is_empty()
+                            && !inbox.failed
+                            && inbox.rx.is_none()
+                            && self.offline.notice.is_none()
+                        {
+                            ui.weak("Estás al día");
+                        }
+                        if inbox.failed {
+                            ui.label("No se pudieron actualizar los avisos.");
+                        }
+                        if inbox.rx.is_some() {
+                            let line = band(ui, 8.);
+                            motion::skeleton(ui, line, 4);
+                        }
+                    });
+                let foot = band(ui, 39.);
+                center(
+                    ui,
+                    foot.left_center() + vec2(11., 0.),
+                    ic::SEAL_CHECK,
+                    19.,
+                    DIM,
                 );
                 text(
                     ui,
-                    r.left() + 78.,
-                    r.top() + 55.,
-                    "Versión instalada en este equipo",
+                    foot.left() + 26.,
+                    foot.center().y,
+                    concat!("Nextbox ", env!("CARGO_PKG_VERSION")),
                     13.,
-                    glass::white(198),
+                    DIM,
                 );
-                ScrollArea::vertical().max_height(237.).show(ui, |ui| {
-                    for item in &inbox.feed {
-                        Frame::new()
-                            .inner_margin(12)
-                            .corner_radius(13)
-                            .fill(glass::white(12))
-                            .show(ui, |ui| {
-                                ui.set_width(389.);
-                                ui.label(RichText::new(&item.title).strong().color(
-                                    if self.db.seen.contains(&item.id) {
-                                        WHITE
-                                    } else {
-                                        GREEN
-                                    },
-                                ));
-                                ui.label(&item.body);
-                            });
-                    }
-                    for (icon, label, detail) in [
-                        (
-                            ic::IMAGE,
-                            "Playlists a tu estilo",
-                            "Cambia la portada y el banner desde el lápiz.",
-                        ),
-                        (
-                            ic::PICTURE_IN_PICTURE,
-                            "Minirreproductor",
-                            "Pulsa Ctrl + Mayús + M para abrirlo o volver.",
-                        ),
-                        (
-                            ic::GLOBE,
-                            "Elige tu Top",
-                            "Cambia el país de las listas desde Ajustes.",
-                        ),
-                    ] {
-                        let r = band(ui, 60.);
-                        block(ui, r, 13, glass::white(10));
-                        center(ui, r.left_center() + vec2(26., 0.), icon, 22., GREEN);
-                        title(
-                            ui,
-                            r.left() + 51.,
-                            r.top() + 20.,
-                            label,
-                            15.,
-                            WHITE,
-                            r.width() - 62.,
-                        );
-                        text(ui, r.left() + 51., r.top() + 41., detail, 13., DIM);
-                    }
-                    if inbox.failed {
-                        ui.label("No se pudieron actualizar los avisos.");
-                    }
-                    if inbox.rx.is_some() {
-                        let line = band(ui, 8.);
-                        motion::skeleton(ui, line, 4);
-                    }
-                });
-                let r = band(ui, 36.);
-                close |= button(ui, r, "", "Listo", true);
+                close |= prefs::key(
+                    ui,
+                    foot.with_min_x(foot.right() - 110.),
+                    ic::CHECK,
+                    "Listo",
+                    false,
+                );
             });
+        #[cfg(test)]
+        ctx.data_mut(|d| d.insert_temp("notice-bounds".into(), out.response.rect));
         if close || out.should_close() {
             inbox.open = false;
             self.db.seen_version = env!("CARGO_PKG_VERSION").into();
@@ -211,4 +266,40 @@ fn notifications_are_data_only() {
         1
     );
     assert!(read(b"{}").is_none());
+}
+
+#[test]
+fn inbox_stays_below_bell_and_above_transport() {
+    assert!(top(true, true) > top(false, true));
+    for (w, h) in [(850., 545.), (1366., 820.)] {
+        let ctx = Context::default();
+        let mut a = App::new(&ctx, None, vec![]);
+        a.desk.inbox.open = true;
+        a.offline.notice = Some("Descarga completa".into());
+        a.desk.inbox.feed = (0..20)
+            .map(|i| Item {
+                id: i.to_string(),
+                title: "Aviso".into(),
+                body: "Texto ".repeat(100),
+            })
+            .collect();
+        for _ in 0..4 {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(rect(0., 0., w, h)),
+                    ..Default::default()
+                },
+                |c| a.notices(c),
+            );
+        }
+        let bounds = ctx.data(|d| d.get_temp::<Rect>("notice-bounds".into()).unwrap());
+        assert!(
+            bounds.right() > w - 30.
+                && bounds.right() <= w
+                && bounds.top() >= 60.
+                && bounds.top() < 80.
+                && bounds.bottom() < h,
+            "{bounds:?}"
+        );
+    }
 }

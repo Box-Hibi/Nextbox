@@ -36,7 +36,7 @@ pub(super) fn button(ui: &mut Ui, r: Rect, icon: &str, label: &str, on: bool) ->
         22,
         match (on, res.hovered()) {
             (true, true) => WHITE,
-            (true, false) => GREEN,
+            (true, false) => accent(),
             (false, true) => glass::white(44),
             (false, false) => glass::white(21),
         },
@@ -292,7 +292,7 @@ impl App {
                                     );
                                     let p = row.right_center() - vec2(22., 0.);
                                     if has {
-                                        glyph(ui, p, ic::CHECK_CIRCLE, 22., GREEN)
+                                        glyph(ui, p, ic::CHECK_CIRCLE, 22., accent())
                                     } else {
                                         center(ui, p, ic::PLUS_CIRCLE, 22., DIM)
                                     }
@@ -373,7 +373,7 @@ impl App {
                     subtitle.center().y,
                     &quantity(n),
                     13.,
-                    GREEN,
+                    accent(),
                 );
                 if n == 0 {
                     ui.label("Pon una canción para empezar.");
@@ -444,7 +444,7 @@ impl App {
                             y - 9.,
                             &track.title,
                             15.,
-                            if active { GREEN } else { WHITE },
+                            if active { accent() } else { WHITE },
                             316.,
                         );
                         title(ui, x + 90., y + 10., &track.artist, 13., DIM, 316.);
@@ -465,7 +465,7 @@ impl App {
                             remove = Some(id)
                         }
                         if active {
-                            glyph(ui, pos2(right - 18., y), ic::SPEAKER_HIGH, 17., GREEN);
+                            glyph(ui, pos2(right - 18., y), ic::SPEAKER_HIGH, 17., accent());
                         }
                     }
                 });
