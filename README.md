@@ -1,12 +1,16 @@
 # Nextbox para Windows
 
-Versión 0.15.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Versión 0.16.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Instalación
 
 Cierra la versión portable, descarga Nextbox-Setup.exe desde la beta privada de Windows y ejecuta el instalador por usuario. Abre el acceso directo del escritorio. La biblioteca existente se conserva dentro del perfil de Windows. El ZIP se mantiene para el actualizador. No elimines la carpeta antigua hasta verificar tus archivos y listas.
 
 ## Cambios de esta versión
+
+En Ajustes → Apariencia puedes elegir un acento o personalizarlo y revisar el resultado sobre la canción actual. En Favoritas usa Ordenar o Seleccionar para trabajar con varias pistas. La ventana de Descargas muestra el progreso y la cola. Radio se abre desde la biblioteca.
+
+En Video, abre el menú de la esquina superior derecha para encuadrar la imagen, controlar las letras y limitar la resolución. Auto admite hasta 720p. También puedes elegir 480p, 720p o 1080p. La resolución efectiva depende del formato disponible y del decodificador. Los botones Encajar y Llenar usan el fotograma actual como vista previa. En ventanas pequeñas se sustituyen las miniaturas por iconos. Restablecer devuelve la calidad a Auto, centra el video, quita el zoom y oculta la letra. Ante un fallo de formato de audio se intenta M4A. Las restricciones del proveedor se mantienen.
 
 Orbe incorpora un globo de día y noche con mapas de NASA GIBS incluidos en el programa. Usa la rueda para acercarte y arrastra para girar. De día y De noche muestran la hora de 32 capitales. Pulsa un país para ir a su ubicación y consultar sus emisoras. En Radios puedes buscar por nombre, país o provincia, guardar con + y ver Mis radios con el marcador. El volumen se comparte con Nextbox. Cerrar el mapa libera las texturas sin detener la señal. Las coordenadas y los enlaces dependen del directorio.
 
@@ -23,7 +27,7 @@ Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatib
 
 Las portadas y los resultados aparecen con una transición breve. El brillo recorre las siluetas visibles mientras carga el contenido. Se detiene tras dos pasadas si falta una imagen. En **Ajustes → Apariencia → Menos movimiento** puedes desactivar estos efectos.
 
-En **Inicio → Radio**, arrastra el globo y elige una emisora por su punto o por su nombre. El directorio de [Radio Browser](https://api.radio-browser.info/) muestra una selección mundial y accesos a Ecuador, México y Colombia. Nextbox admite emisoras MP3 con conexión HTTPS directa. El contenido, los anuncios de la emisora y la disponibilidad dependen de quien transmite. La reproducción en directo sustituye la canción actual. Detén la radio con el cuadrado de la barra inferior.
+En **Biblioteca → Radio**, arrastra el globo y elige una emisora por su punto o por su nombre. El directorio de [Radio Browser](https://api.radio-browser.info/) muestra una selección mundial y accesos a Ecuador, México y Colombia. Nextbox admite emisoras MP3 con conexión HTTPS directa. El contenido, los anuncios de la emisora y la disponibilidad dependen de quien transmite. La reproducción en directo sustituye la canción actual. Detén la radio con el cuadrado de la barra inferior.
 
 La importación de playlists trabaja en segundo plano. Pulsa el aviso superior para revisar coincidencias. El botón de orden está a la derecha del buscador de la lista.
 
@@ -33,11 +37,14 @@ En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-W
 
 ## Reproductor
 
-Pulsa la portada de la barra inferior o **F11** para ampliar el reproductor. La flecha de la esquina superior izquierda y **Esc** vuelven a la biblioteca. Los tres iconos centrales alternan entre portada, video y letras. Los tres puntos abren la cola, las playlists y los controles de letra, video y ajustes según el modo. El corazón está junto al título. En las vistas previas puedes elegir el diseño que prefieras.
+Pulsa la portada de la barra inferior o **F11** para ampliar el reproductor. Pulsa **Esc** para volver a la biblioteca. En **Ajustes → Apariencia → Interfaz del reproductor** puedes cambiar de diseño sin interrumpir la pista. La aplicación conserva el diseño que ya tenías.
 
 - **Carrusel** coloca la canción activa en el centro, con hasta cuatro portadas por lado según la cola y el espacio disponible. Las portadas laterales permiten cambiar de canción.
 - **Hikiwi** centra la portada, la desplaza a la izquierda al mostrar letras y aprovecha la ventana completa para el video.
-- El fondo toma sus tonos de la carátula. Puedes detener el fondo, reducir el movimiento, ocultar la letra sobre el video y compactar la biblioteca. El temporizador pausa la música en la sesión actual. Pulsa un intervalo o escribe entre 1 y 1440 minutos y pulsa **Personalizado**. La X junto al contador lo cancela.
+- **Escritorio** muestra el video de la canción de fondo cuando está disponible y el movimiento está activo. Haz doble clic en la hora para desbloquearla. Arrástrala, elige números clásicos, ligeros o digitales y escoge un color. Pulsa **Listo**, **Esc** o haz doble clic de nuevo para fijarla. **Restablecer** recupera la posición, el color y la tipografía iniciales.
+- **Cristal** mantiene la portada o el video en el centro y presenta los controles y el panel de lectura con una ligera inclinación. **Letra** y **A continuación** alternan entre la letra y la cola. **Aa** cambia el tamaño de la letra.
+
+El fondo toma sus tonos de la carátula. Puedes detener el fondo, reducir el movimiento, ocultar la letra sobre el video y compactar la biblioteca. El temporizador pausa la música en la sesión actual. Pulsa un intervalo o escribe entre 1 y 1440 minutos y pulsa **Personalizado**. La X junto al contador lo cancela.
 
 Arrastra un **MP4 H.264** o un archivo de letras **LRC, TXT, SRT o VTT** sobre el reproductor ampliado para asociarlo a la canción actual, incluso si es del catálogo en línea. Los archivos propios tienen prioridad. En una canción en línea, al abrir Video se consulta el catálogo para localizar el clip asociado y se intenta abrir un MP4 progresivo compatible con Media Foundation. Puede faltar el clip, estar restringido o tener una edición diferente a la pista de audio. Al abrir Letras o activar los subtítulos en Video, si faltan letras locales se consulta [LRCLIB](https://lrclib.net/docs) y después [lyrics.ovh](https://github.com/NTag/lyrics.ovh) con el título y el artista. La primera opción prioriza versiones sincronizadas. Estos servicios externos pueden no responder o carecer de la canción. Para pistas locales puedes dejar `Tema.mp3`, `Tema.jpg`, `Tema.lrc` y `Tema.mp4` juntos. Se admiten también carátulas integradas y `cover.jpg`. Windows necesita Media Foundation para el video. El audio sigue a cargo de la canción.
 
@@ -95,7 +102,7 @@ Para guardar material propio o con permiso del proveedor usa **⋯ → Descargar
 
 Las portadas y fotos permanecen guardadas sin caducidad. **Ajustes → Almacenamiento** muestra el tamaño y permite eliminar solo esas imágenes. Las que sigan visibles se conservarán en memoria mientras se usen. Las nuevas solicitudes volverán a crear archivos. El borde derecho de la biblioteca se puede arrastrar con el ratón. La destacada cambia cada siete segundos si el puntero está fuera de la franja y el movimiento está permitido.
 
-La campana muestra la versión instalada. Para distribuir avisos o anunciar actualizaciones, el responsable puede incluir **avisos.url** junto al ejecutable con una única URL HTTPS a un JSON público de hasta 64 KiB. Ejemplo de contenido del JSON
+Los avisos breves y el panel de la campana aparecen arriba a la derecha, debajo del progreso de las transferencias activas. La campana muestra la versión instalada. Para distribuir avisos o anunciar actualizaciones, el responsable puede incluir **avisos.url** junto al ejecutable con una única URL HTTPS a un JSON público de hasta 64 KiB. Ejemplo de contenido del JSON
 ```json
 [{"id":"aviso-1","title":"Actualización disponible","body":"Ya puedes probar la siguiente versión."}]
 ```

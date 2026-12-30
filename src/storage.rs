@@ -223,11 +223,23 @@ impl Storage {
                     });
                 });
             }
-            if audio > 0 && ui.button("Vaciar caché de audio").clicked() {
+            if audio > 0
+                && view::prefs::action(
+                    ui,
+                    egui_phosphor::regular::TRASH,
+                    "Vaciar caché de audio",
+                    false,
+                )
+            {
                 audio_cache::usage(true);
                 self.start(ctx, false);
             }
-            if ui.button("Copiar diagnóstico de audio").clicked() {
+            if view::prefs::action(
+                ui,
+                egui_phosphor::regular::COPY,
+                "Copiar diagnóstico de audio",
+                false,
+            ) {
                 let report = library::location()
                     .map(|p| p.with_file_name("audio.log"))
                     .filter(|p| !p.is_symlink() && p.metadata().is_ok_and(|m| m.len() < 70000))
@@ -248,13 +260,16 @@ impl Storage {
                 ui.label("No se pudo acceder a algunos archivos.");
             }
             if files > 0
-                && ui
-                    .button(if self.confirm {
+                && view::prefs::action(
+                    ui,
+                    egui_phosphor::regular::TRASH,
+                    if self.confirm {
                         "Confirmar borrado de imágenes"
                     } else {
                         "Borrar solo imágenes"
-                    })
-                    .clicked()
+                    },
+                    false,
+                )
             {
                 if self.confirm {
                     self.start(ctx, true)

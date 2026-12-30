@@ -267,7 +267,7 @@ impl Updates {
                     ui.label(
                         RichText::new(egui_phosphor::regular::ARROWS_CLOCKWISE)
                             .size(36.)
-                            .color(Color32::from_rgb(95, 226, 215)),
+                            .color(crate::view::accent()),
                     );
                     ui.add_space(8.);
                     ui.vertical(|ui| {
@@ -288,7 +288,12 @@ impl Updates {
             });
         if !self.token.is_empty()
             && self.work.is_none()
-            && ui.button("Buscar actualizaciones").clicked()
+            && view::prefs::action(
+                ui,
+                egui_phosphor::regular::ARROWS_CLOCKWISE,
+                "Buscar actualizaciones",
+                false,
+            )
         {
             self.run(ctx, false);
         }
@@ -308,11 +313,15 @@ impl Updates {
             }
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(
-                        !self.draft.trim().is_empty(),
-                        Button::new("Guardar y buscar"),
-                    )
-                    .clicked()
+                    .add_enabled_ui(!self.draft.trim().is_empty(), |ui| {
+                        view::prefs::action(
+                            ui,
+                            egui_phosphor::regular::CHECK,
+                            "Guardar y buscar",
+                            true,
+                        )
+                    })
+                    .inner
                 {
                     self.token = self.draft.trim().to_owned();
                     if path().is_some_and(|p| vault::save(&p, self.token.as_bytes()).is_ok()) {
@@ -321,7 +330,7 @@ impl Updates {
                         self.message = "No se pudo proteger el acceso.".into()
                     }
                 }
-                if ui.button("Quitar acceso").clicked() {
+                if view::prefs::action(ui, egui_phosphor::regular::X, "Quitar acceso", false) {
                     if let Some(p) = path() {
                         if !p.exists() || fs::remove_file(p).is_ok() {
                             self.draft.clear();
@@ -334,7 +343,14 @@ impl Updates {
                     }
                 }
             });
-            if self.ready.is_some() && ui.button("Actualizar y reiniciar Nextbox").clicked() {
+            if self.ready.is_some()
+                && view::prefs::action(
+                    ui,
+                    egui_phosphor::regular::DOWNLOAD_SIMPLE,
+                    "Actualizar y reiniciar Nextbox",
+                    true,
+                )
+            {
                 self.run(ctx, true)
             }
         });

@@ -2,7 +2,7 @@ use super::*;
 use std::sync::atomic::Ordering::Relaxed;
 
 impl App {
-    pub(super) fn sound_settings(&mut self, ui: &mut Ui, ctx: &Context) {
+    pub(crate) fn sound_settings(&mut self, ui: &mut Ui, ctx: &Context) {
         let width = ui.available_width();
         let previous = (self.db.eq.on, self.db.eq.bands, self.db.eq.fade);
         self.engine.eq.meters.store(true, Relaxed);
@@ -29,7 +29,7 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            if chip(
+            if prefs::key(
                 ui,
                 rect(
                     head.left() + k as f32 * (width + 8.) / 4.,
@@ -37,6 +37,7 @@ impl App {
                     (width - 24.) / 4.,
                     27.,
                 ),
+                "",
                 name,
                 eq.bands == values,
             ) {
@@ -94,7 +95,7 @@ impl App {
                 pos2(x, r.top() + 14.),
                 &format!("{:+}", *gain),
                 12.,
-                if resp.hovered() { GREEN } else { WHITE },
+                if resp.hovered() { accent() } else { WHITE },
             );
             points.push(pos2(x, y - (*gain as f32 / 12.) * 67.));
         }
@@ -113,7 +114,7 @@ impl App {
             }
         }
         ui.painter().add(Shape::mesh(mesh));
-        let color = if eq.on { GREEN } else { DIM };
+        let color = if eq.on { accent() } else { DIM };
         ui.painter()
             .add(Shape::line(curve(&points), Stroke::new(2_f32, color)));
         for p in points {
@@ -139,7 +140,7 @@ impl App {
         let d = g.width() * 0.46 * eq.fade as f32 / 10.;
         let x = g.center().x;
         for (a, b, dx, c) in [
-            (g.left(), x + d, -2. * d, GREEN),
+            (g.left(), x + d, -2. * d, accent()),
             (g.right(), x - d, 2. * d, Color32::from_rgb(160, 143, 255)),
         ] {
             ui.painter().add(Shape::convex_polygon(

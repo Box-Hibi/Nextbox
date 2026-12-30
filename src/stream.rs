@@ -389,19 +389,25 @@ fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>) -> Result<Play
         .map(Ok)
         .unwrap_or_else(|| resolve(id, mode, &stop))
         .and_then(play);
-    match first {
+    let result = match first {
         Err(e) if cached && !matches!(e, LOGIN | RATE) && !stop.load(Ordering::Relaxed) => {
             if let Ok(mut hints) = HINTS.lock() {
                 hints.0.retain(|v| v.0 != id);
             }
             let fresh = resolve(id, mode, &stop)?;
-            if fresh.first() == old.as_ref() {
-                return Err(e);
+            if fresh.first() == old.as_ref() && e != OFFLINE {
+                Err(e)
+            } else {
+                play(fresh)
             }
-            play(fresh)
         }
         other => other,
+    };
+    // A decoder error is distinct from an authorization failure.
+    if matches!(result, Err(FORMAT)) && !stop.load(Ordering::Relaxed) {
+        return play(resolve(id, "m4a", &stop)?);
     }
+    result
 }
 fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent, id: &str) -> Result<Playback> {
     let mut reason = UNAVAILABLE;

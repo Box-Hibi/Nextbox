@@ -164,7 +164,7 @@ fn switch(ui: &mut Ui, on: &mut bool) {
         r,
         12,
         if *on {
-            Color32::from_rgb(95, 226, 215)
+            crate::view::accent()
         } else {
             Color32::from_gray(70)
         },
@@ -414,7 +414,7 @@ impl App {
                                         } else {
                                             ready.as_str()
                                         })
-                                        .color(Color32::from_rgb(95, 226, 215)),
+                                        .color(crate::view::accent()),
                                     )
                                     .clicked()
                                 {

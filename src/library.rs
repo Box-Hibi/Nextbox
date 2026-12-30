@@ -43,6 +43,9 @@ pub struct Library {
     pub tracks: Vec<Track>,
     pub remote: std::collections::HashMap<Id, crate::catalog::Song>,
     pub likes: HashSet<Id>,
+    pub favorites: Playlist,
+    pub liked_at: Vec<Id>,
+    pub accent_rgb: [u8; 3],
     #[serde(skip)]
     pub offline: HashSet<Id>,
     pub list_order: Vec<usize>,
@@ -75,6 +78,9 @@ impl Default for Library {
             tracks: vec![],
             remote: Default::default(),
             likes: HashSet::new(),
+            favorites: Playlist::default(),
+            liked_at: vec![],
+            accent_rgb: [183, 169, 255],
             offline: Default::default(),
             list_order: vec![],
             list_sort: 0,
@@ -165,6 +171,7 @@ impl Library {
         db.remote
             .retain(|id, s| *id < n && crate::catalog::valid_id(&s.id));
         db.likes.retain(|i| *i < n);
+        db.repair_favorites();
         db.history.retain(|i| *i < n);
         let mut seen = HashSet::new();
         db.list_order
@@ -226,8 +233,30 @@ impl Library {
         v.sort_by_key(|&i| !self.lists[i].pinned);
         v
     }
+    pub fn repair_favorites(&mut self) {
+        self.favorites.order = self.favorites.order.min(5);
+        for v in [&mut self.favorites.ids, &mut self.liked_at] {
+            let mut seen = HashSet::new();
+            v.retain(|id| self.likes.contains(id) && seen.insert(*id));
+            let mut missing = self.likes.difference(&seen).copied().collect::<Vec<_>>();
+            missing.sort_unstable();
+            v.extend(missing);
+        }
+    }
     pub fn ordered_songs(&self, i: usize) -> Vec<Id> {
-        let l = &self.lists[i];
+        self.sorted(&self.lists[i])
+    }
+    pub fn ordered_likes(&self) -> Vec<Id> {
+        if self.favorites.order == 1 {
+            let mut ids = self.liked_at.clone();
+            if !self.favorites.descending {
+                ids.reverse()
+            }
+            return ids;
+        }
+        self.sorted(&self.favorites)
+    }
+    fn sorted(&self, l: &Playlist) -> Vec<Id> {
         let mut v = l.ids.clone();
         match l.order {
             1 => v.reverse(),

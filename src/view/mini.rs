@@ -156,7 +156,7 @@ impl App {
                     y,
                     ic::SUBTITLES,
                     "Mostrar u ocultar la letra",
-                    if self.desk.mini_lyrics { GREEN } else { DIM },
+                    if self.desk.mini_lyrics { accent() } else { DIM },
                 ) {
                     self.desk.mini_lyrics = !self.desk.mini_lyrics;
                 }

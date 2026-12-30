@@ -211,15 +211,16 @@ impl App {
         self.filter();
     }
     fn filter(&mut self) {
+        if self.page == Page::Likes {
+            self.db.repair_favorites();
+        }
         let db = &self.db;
         self.visible = match self.page {
             Page::Online | Page::Artists => vec![],
             Page::Library => (0..db.tracks.len())
                 .filter(|i| !db.remote.contains_key(i))
                 .collect(),
-            Page::Likes => (0..db.tracks.len())
-                .filter(|i| db.likes.contains(i))
-                .collect(),
+            Page::Likes => db.ordered_likes(),
             Page::History => db.history.clone(),
             Page::Downloads => (0..db.tracks.len())
                 .filter(|i| db.offline.contains(i))
@@ -293,6 +294,7 @@ impl App {
             self.db.likes.remove(&id);
             self.note("Eliminada de Favoritas");
         }
+        self.db.repair_favorites();
         self.changed();
         if self.page == Page::Likes {
             self.filter()
@@ -406,6 +408,7 @@ impl App {
         }
     }
     fn draw(&mut self, ctx: &Context) {
+        view::apply_color(ctx, self.db.accent_rgb);
         motion::reduced(ctx, self.db.reduce_motion);
         self.poll(ctx);
         if self.now.id.is_some()
@@ -474,7 +477,9 @@ impl App {
             && !ctx.memory(|m| m.any_popup_open())
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
-            if self.gallery.edit.is_some() {
+            if self.gallery.finish_clock_edit() {
+                self.changed();
+            } else if self.gallery.edit.is_some() {
                 self.gallery.edit = None;
             } else {
                 self.gallery.open = false;

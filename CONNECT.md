@@ -1,4 +1,4 @@
-# Nextbox Connect y distribución de Windows 0.15.0
+# Nextbox Connect y distribución de Windows 0.16.0
 
 ## Primer uso
 
@@ -75,3 +75,17 @@ La aprobación local pasa a 35 segundos con espera de Android de 55 segundos. Co
 - Orbe en Inicio → Radio. Se verificó la representación del globo y los clics en las pestañas, búsqueda, selector, añadir y Mis radios con un entorno de prueba local. La muestra mundial del directorio tenía 7.343 señales MP3 HTTPS distintas y 32 con código EC. La consulta de Ecuador sin exigir coordenadas devolvió 156. Son metadatos variables. Se probó el decodificador de radio con un archivo silencioso. Quedan sin verificar la disponibilidad de cada emisión, los videoclips remotos y los tiempos reales con cada proveedor.
 - La firma Ed25519 de windows.sig autentica la actualización. setup.sig contiene el manifiesto firmado del instalador. El EXE carece de certificado Authenticode.
 - [Windows x64, ejecución 21](https://github.com/Box-Hibi/Nextbox/actions/runs/52572716862). Pasaron 82 pruebas y se omitieron dos de integración. Se comprobó la decodificación de MP4 de prueba, el arranque de la ventana, la instalación silenciosa, el acceso directo y la desinstalación. El proceso de la ventana registró 82,3 MiB al inicio, un pico de 91,6 MiB en el arranque y 10,48 % de CPU media en reposo en el entorno virtual. Sin medición de GPU. Las cifras no cubren reproducción prolongada ni el globo en movimiento.
+
+## Revisión local 0.16.0
+
+El servicio de PC conserva la clave de la instalación y hasta ocho certificados de direcciones anteriores en el almacén protegido. Al volver a una de esas IP restaura el certificado exacto. Una dirección nueva exige elegir la interfaz y escanear un QR nuevo. Renovar anula el anterior. El panel enseña los primeros 12 caracteres de la huella para comparar. La comprobación del cliente utiliza los 64 caracteres de SHA-256.
+
+Los cambios locales de Android preparados sobre fix/NextQR se limitan a ConnectClient.java y connect.js. Se cancela el reintento anterior al abrir el escáner, se descartan eventos de sesiones anteriores y se indica la huella esperada si hay un fallo. El aviso de identidad por sí solo en una beta antigua no determina la causa de un fallo TLS. Si las huellas difieren, detén la vinculación y comprueba el equipo antes de escanear un nuevo código.
+
+Se ejecutaron 82 pruebas de Rust con éxito. De las dos opcionales, se corrió android_peer por separado con el cliente JVM mencionado arriba. Pasaron el rechazo de una huella errónea, el emparejamiento, búsqueda local, reproducción, pausa, salto, volumen bidireccional, avance, retroceso, aleatorio, repetición, envío y guardado de una lista de 99 entradas, reconexión con avance conservado y rechazo de credenciales revocadas y QR usado. La consulta de metadatos en vivo quedó fuera del ensayo. El destino Windows pasó cargo check. Quedan por validar el instalador, un Android físico, controles bloqueados, firewall, cambios de red y reproducción externa en Windows.
+
+## Publicación de la beta 0.16.0
+
+- [Windows x64, ejecución 22](https://github.com/Box-Hibi/Nextbox/actions/runs/52827075383). Pasaron 89 pruebas y se omitieron 2. Se comprobaron la instalación, el acceso directo y la desinstalación. La ventana registró 81.8 MiB al inicio y 89.4 MiB de pico en el arranque. La CPU media en reposo fue del 13.88 %. El entorno virtual no mide la GPU ni representa una sesión prolongada.
+- Se probaron los controles de Cristal y la edición del reloj de Escritorio a 850 × 545 y 1440 × 860. El ensayo local adicional de Connect con el cliente JVM y archivos de silencio pasó. Quedan pendientes las pruebas en un Android físico y en redes reales.
+- Los manifiestos Ed25519 de la actualización y el instalador son windows.sig y setup.sig. El instalador no tiene certificado Authenticode.

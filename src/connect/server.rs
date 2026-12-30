@@ -29,13 +29,7 @@ impl Link {
     ) -> Result<Self> {
         let listener = TcpListener::bind((ip, PORT))?;
         listener.set_nonblocking(true)?;
-        if config.ip != Some(ip) || config.cert.is_empty() {
-            let id = rcgen::generate_simple_self_signed(vec![ip.to_string()])?;
-            config.key = id.key_pair.serialize_der();
-            config.cert = id.cert.der().to_vec();
-            config.ip = Some(ip);
-            config.peers.clear();
-        }
+        config.select_ip(ip)?;
         let tls = Arc::new(
             rustls::ServerConfig::builder_with_provider(Arc::new(
                 rustls::crypto::ring::default_provider(),
