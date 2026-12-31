@@ -43,6 +43,12 @@ impl App {
     pub(super) fn state_v2(&self) -> Value {
         let n = &self.now;
         let mut track = n.id.map(|i| self.describe(i)).unwrap_or(Value::Null);
+        #[cfg(windows)]
+        if let Some(cover)=n.id.filter(|i|!self.db.remote.contains_key(i))
+            .and_then(|i|self.cache.items.get(&i)).and_then(|a|a.shell.as_ref())
+            .filter(|c|c.jpeg.len()<=256*1024){
+            track["cover"]=json!(format!("data:image/jpeg;base64,{}",base64::engine::general_purpose::STANDARD.encode(&cover.jpeg)));
+        }
         if let Some(name) = &n.live {
             track = json!({"source":"radio","title":name})
         }

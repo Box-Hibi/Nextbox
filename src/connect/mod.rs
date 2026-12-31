@@ -98,10 +98,18 @@ impl Config {
     }
 }
 // Reuse the private key and IP certificates. Test phones require their own approval.
-pub(crate) fn copy_identity(from:&std::path::Path,to:&std::path::Path){
-    if let Some(mut c)=vault::read(from).ok().and_then(|b|serde_json::from_slice::<Config>(&b).ok()){
-        if pairing::identity(&c).is_none(){return}
-        c.names.clear();c.peers.clear();c.enabled=false;c.routed=false;
+pub(crate) fn copy_identity(from: &std::path::Path, to: &std::path::Path) {
+    if let Some(mut c) = vault::read(from)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Config>(&b).ok())
+    {
+        if pairing::identity(&c).is_none() {
+            return;
+        }
+        c.names.clear();
+        c.peers.clear();
+        c.enabled = false;
+        c.routed = false;
         c.save(to);
     }
 }
@@ -123,7 +131,7 @@ struct Shared {
     window: Option<pairing::Window>,
     files: files::Control,
     diagnostic: String,
-    offers:HashMap<u64,Value>,
+    offers: HashMap<u64, Value>,
 }
 impl Shared {
     fn revoke(&mut self, peer: &str) -> bool {
@@ -289,6 +297,7 @@ impl Connect {
                         .and_then(|id| discovery::advertise(l.address, &id));
                 }
                 if resumed {
+                    l.hub.lock().unwrap().active.clear();
                     self.hide_code();
                 }
                 return;
@@ -300,7 +309,7 @@ impl Connect {
         }
         self.start(ctx);
     }
-    pub fn settings(&mut self, ui: &mut Ui,lists:&[library::Playlist]) {
+    pub fn settings(&mut self, ui: &mut Ui, lists: &[library::Playlist]) {
         let context = ui.ctx().clone();
         let ctx = &context;
         ui.horizontal(|ui| {
@@ -378,7 +387,7 @@ impl Connect {
         if self.link.is_none() {
             let ips = addresses();
             if !ips.iter().any(|a| Some(a.0) == self.address) {
-                self.address = discovery::interfaces().iter().find(|i|!i.3).map(|a| a.0)
+                self.address = discovery::interfaces().iter().find(|i| !i.3).map(|a| a.0)
             }
             ui.horizontal_wrapped(|ui| {
                 for (ip, _, name, virt) in discovery::interfaces() {
@@ -534,9 +543,13 @@ impl Connect {
             });
             ui.separator();
             files::settings(ui, &mut h, ctx);
-            if !lists.is_empty(){
-                let phones:Vec<_>=h.active.iter().filter_map(|(k,serial)|Some((*serial,h.config.names.get(k)?.clone()))).collect();
-                for (serial,name) in phones{
+            if !lists.is_empty() {
+                let phones: Vec<_> = h
+                    .active
+                    .iter()
+                    .filter_map(|(k, serial)| Some((*serial, h.config.names.get(k)?.clone())))
+                    .collect();
+                for (serial, name) in phones {
                     ui.collapsing(format!("Compartir playlist con {name}"),|ui|{
                         if h.offers.contains_key(&serial){ui.weak("Enviando invitación…");}
                         else{for (i,list) in lists.iter().enumerate().filter(|(_,l)|!l.ids.is_empty()){
@@ -730,7 +743,7 @@ impl Connect {
         } else {
             let ips = addresses();
             if !ips.iter().any(|a| Some(a.0) == self.address) {
-                self.address = discovery::interfaces().iter().find(|i|!i.3).map(|a| a.0);
+                self.address = discovery::interfaces().iter().find(|i| !i.3).map(|a| a.0);
             }
             if ips.is_empty() {
                 ui.weak("Conecta la PC a tu red local.");

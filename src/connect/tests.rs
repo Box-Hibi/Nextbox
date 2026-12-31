@@ -66,7 +66,8 @@ fn lan_and_expiry() {
         event: String::new(),
         window: None,
         files: Default::default(),
-        diagnostic: String::new(),offers:Default::default(),
+        diagnostic: String::new(),
+        offers: Default::default(),
         path: PathBuf::new(),
     };
     let old: Value = serde_json::from_str(&make_qr(&mut h)).unwrap();
@@ -311,7 +312,7 @@ fn pinned_wss_pair_resume_and_revoke() {
         .unwrap();
         let stream = rustls::StreamOwned::new(con, tcp());
         tungstenite::client("wss://127.0.0.1:9473/nextbox/v2", stream)
-            .map_err(|e|format!("client handshake: {e}"))
+            .map_err(|e| format!("client handshake: {e}"))
             .unwrap()
             .0
     };
@@ -341,6 +342,24 @@ fn pinned_wss_pair_resume_and_revoke() {
     }
     let ready: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
     assert_eq!(ready["type"], "ready");
+    // The control path must reach the app thread, and retransmitting the same
+    // request must not enqueue another copy. No remote stream is played.
+    let request=json!({"version":2,"id":"r1","type":"command","action":"addToQueue","payload":{"source":"youtube","trackId":"abcdefghijk","title":"Prueba","artist":"PC"}});
+    ws.send(msg(request.clone())).unwrap();
+    let req=link.rx.recv_timeout(Duration::from_secs(4)).unwrap();
+    let mut app=App::new(&ctx,None,vec![]);
+    let payload=app.command_v2(&req).unwrap();
+    req.reply.send(json!({"ok":true,"payload":payload})).unwrap();
+    let response=ws.read().unwrap();
+    assert!(response.to_text().unwrap().contains("\"count\":1"));
+    ws.send(msg(request)).unwrap();
+    assert_eq!(ws.read().unwrap(),response);
+    assert!(link.rx.try_recv().is_err());
+    hub.lock().unwrap().event=json!({"version":2,"type":"event","event":"playbackState","payload":app.state_v2()}).to_string();
+    let ev:Value=serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(ev["payload"]["queue"][0]["title"],"Prueba");
+    hub.lock().unwrap().event.clear();
+
     let resume = json!({"version":2,"type":"resume","token":ready["token"]});
     let mut alt = open();
     alt.read().unwrap();
@@ -365,6 +384,19 @@ fn pinned_wss_pair_resume_and_revoke() {
         .to_text()
         .unwrap()
         .contains("AUTH_FAILED"));
+    // Same listener, a distinct v1 credential and original message shape.
+    drop(alt);
+    drop(ws);
+    drop(bad);
+    let legacy=secret();
+    hub.lock().unwrap().config.peers.push(hash(legacy.as_bytes()));
+    let con=rustls::ClientConnection::new(cfg.clone(),rustls::pki_types::ServerName::IpAddress(ip.into())).unwrap();
+    let mut v1=tungstenite::client("wss://127.0.0.1:9473/nextbox/v1",rustls::StreamOwned::new(con,tcp())).map_err(|e|format!("{e}")).unwrap().0;
+    v1.send(msg(json!({"type":"resume","token":legacy}))).unwrap();
+    assert!(v1.read().unwrap().to_text().unwrap().contains("ready"));
+    v1.send(msg(json!({"type":"unlink"}))).unwrap();
+    let start=Instant::now();
+    while !hub.lock().unwrap().config.peers.is_empty(){assert!(start.elapsed().as_secs()<4);thread::sleep(Duration::from_millis(30));}
     drop(link);
     let _ = std::fs::remove_dir_all(dir);
 }

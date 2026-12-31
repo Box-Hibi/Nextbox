@@ -1,16 +1,16 @@
 # Nextbox para Windows
 
-Beta 0.20.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Prueba portable 0.21.0-rc.1 para Windows 10 y 11 de 64 bits.
 
 ## Instalación
 
-Cierra la versión portable, descarga Nextbox-Setup.exe desde la beta de Windows y ejecuta el instalador por usuario. Abre el acceso directo del escritorio. La biblioteca existente se conserva dentro del perfil de Windows. El ZIP se mantiene para el actualizador. No elimines la carpeta antigua hasta verificar tus archivos y listas.
+Cierra la otra versión, extrae el ZIP del artefacto de GitHub Actions y abre Nextbox.exe junto a la carpeta motor. Esta compilación usa el perfil Pruebas-Connect2 y tiene el actualizador de versiones oficiales desactivado.
 
 ## Cambios de esta versión
 
-Nextbox busca actualizaciones al inicio y cada cuatro horas, sin cuenta de GitHub. En la primera apertura aparece un aviso de beta. Las actualizaciones se instalan desde la campana. Si tu versión anterior no tenía el acceso configurado, instala esta beta una vez con el instalador.
+**Controles de Windows**. Reproduce una canción y abre el panel multimedia con Win+A. Comprueba el título, el artista, la portada, la posición y la pausa con Nextbox minimizado. Los widgets deben admitir sesiones multimedia de Windows (SMTC).
 
-Para una pista del catálogo, Video comprueba la asociación del proveedor y busca una coincidencia por artista y título en YouTube Music y YouTube. Solo se muestra un video, sin selector. Si no está disponible o no es compatible, la música sigue. Se mantiene la opción de usar videos propios junto a los archivos locales.
+**Videoclips**. El reproductor busca el video asociado y comprueba el formato MP4 H.264. Si falla puedes reintentar, elegir un enlace de YouTube autorizado o arrastrar un MP4 propio al reproductor ampliado. La disponibilidad de cada clip depende del proveedor.
 
 En **Ajustes → Discord**, vincula la sesión de Discord de escritorio y comprueba el avatar, el nombre y el usuario. Puedes mantener la conexión sin compartir música. Al pausar o desactivar el interruptor se solicita retirar la actividad. El indicador «Discord aceptó la actividad» confirma la respuesta de Discord para la canción actual. La visibilidad para otras personas depende de tus ajustes de privacidad en Discord. La imagen de perfil se obtiene desde el CDN de Discord y solo se conserva en memoria. Para [reportar errores](https://discord.gg/4eFGkYukW4) no hace falta vincular la cuenta.
 
@@ -29,9 +29,9 @@ La pestaña Artista del panel derecho pide la ficha sin salir de la página actu
 
 En Ajustes → Reproducción activa Recomendaciones infinitas para continuar pistas del catálogo con sugerencias de la radio de la canción. El modo Mismo artista le da prioridad. Funciona con conexión y sin repetición. En Radio puedes guardar emisoras MP3 HTTPS o buscar por código de país de dos letras. Para borrar una playlist, usa clic derecho y confirma. Las copias importadas se renombran automáticamente.
 
-Abre **Ajustes → Nextbox Connect**, activa la interfaz privada, pulsa **Vincular teléfono** y escanea el QR con Android. Confirma el vínculo en la PC. Para revisar la versión instalada entra en **Ajustes → Actualizaciones**. Consulta [protocolo, pruebas y firma](CONNECT.md).
+Abre **Ajustes → Nextbox Connect**, selecciona el adaptador y genera un código de 60 s. Confirma en la PC el nombre del teléfono. Con Android beta 33 selecciona **QR anterior**. Consulta el contrato y las pruebas en [NEXTBOX_CONNECT_V2.md](NEXTBOX_CONNECT_V2.md).
 
-Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. Video selecciona un solo clip automáticamente. Si falta, el aviso se retira a los pocos segundos. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
+Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
 
 ## Interfaz y radio
 
@@ -43,7 +43,7 @@ La importación de playlists trabaja en segundo plano. Pulsa el aviso superior p
 
 ## Probar la versión portable
 
-En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última beta. Extrae el ZIP completo y abre **Nextbox.exe**. Mantén la carpeta **motor** junto al ejecutable. Incluye el entorno que necesita el adaptador y funciona sin instalar Python ni Node por separado. La firma Ed25519 del paquete es independiente de Authenticode. Windows puede indicar editor desconocido.
+Usa el ZIP de pruebas de la acción Nextbox Connect 2. Extrae la carpeta completa antes de abrir el programa. Esta compilación no incluye firma de distribución y Windows puede indicar editor desconocido.
 
 ## Reproductor
 

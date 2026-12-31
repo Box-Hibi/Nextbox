@@ -30,7 +30,11 @@ use winit::{
     window::Window,
 };
 
-pub fn image(img: &egui::ColorImage) -> Option<Picture> {
+pub(crate) struct Cover {
+    pub picture: Picture,
+    pub jpeg: Vec<u8>,
+}
+pub fn image(img: &egui::ColorImage) -> Option<Cover> {
     // Runs on the existing image worker. Reuse the same art, including embedded local covers.
     unsafe {
         RoInitialize(RO_INIT_MULTITHREADED).ok()?;
@@ -41,7 +45,7 @@ pub fn image(img: &egui::ColorImage) -> Option<Picture> {
     }
     out
 }
-fn encode(img: &egui::ColorImage) -> Option<Picture> {
+fn encode(img: &egui::ColorImage) -> Option<Cover> {
     let mut bytes = Vec::new();
     let rgb: Vec<u8> = img
         .pixels
@@ -62,7 +66,7 @@ fn encode(img: &egui::ColorImage) -> Option<Picture> {
     writer.StoreAsync().ok()?.get().ok()?;
     writer.DetachStream().ok()?;
     stream.Seek(0).ok()?;
-    Picture::CreateFromStream(&stream).ok()
+    Some(Cover{picture:Picture::CreateFromStream(&stream).ok()?,jpeg:bytes})
 }
 enum Action {
     Key(Button),
@@ -179,7 +183,7 @@ impl Session {
             ))?;
             music.SetAlbumTitle(&HSTRING::from(track.map_or("", |t| t.album.as_str())))?;
             if let Some(pic) = art {
-                let _ = d.SetThumbnail(pic);
+                let _ = d.SetThumbnail(&pic.picture);
             }
             d.Update()?;
             self.last = Some(stamp);
@@ -238,26 +242,50 @@ fn shell_cover_and_clock() {
 
 // The CI desktop may lack the Windows media broker. Run separately from codec tests.
 #[test]
-#[ignore="requires a Windows interactive desktop with the shell media broker"]
+#[ignore = "requires a Windows interactive desktop with the shell media broker"]
 #[allow(deprecated)]
-fn shell_window_session(){
-    use winit::{event_loop::EventLoop,platform::windows::EventLoopBuilderExtWindows};
-    let events=EventLoop::builder().with_any_thread(true).build().unwrap();
-    let w=events.create_window(Window::default_attributes().with_title("Nextbox")).unwrap();
-    let _bar=crate::taskbar::Bar::new(&w);
-    let ctx=egui::Context::default();
-    let mut app=App::new(&ctx,None,vec![]);
-    let mut session=Session::new(&w,&ctx).expect("SMTC GetForWindow");
-    app.db.tracks.push(crate::Track{title:"Prueba de Windows".into(),artist:"Nextbox".into(),seconds:309,path:Default::default(),album:"Pruebas".into()});
-    app.now.id=Some(0);app.now.playing=true;app.now.pos=124.;app.now.duration=309.;
+fn shell_window_session() {
+    use winit::{event_loop::EventLoop, platform::windows::EventLoopBuilderExtWindows};
+    let events = EventLoop::builder().with_any_thread(true).build().unwrap();
+    let w = events
+        .create_window(Window::default_attributes().with_title("Nextbox"))
+        .unwrap();
+    let _bar = crate::taskbar::Bar::new(&w);
+    let ctx = egui::Context::default();
+    let mut app = App::new(&ctx, None, vec![]);
+    let mut session = Session::new(&w, &ctx).expect("SMTC GetForWindow");
+    app.db.tracks.push(crate::Track {
+        title: "Prueba de Windows".into(),
+        artist: "Nextbox".into(),
+        seconds: 309,
+        path: Default::default(),
+        album: "Pruebas".into(),
+    });
+    let cover=std::thread::spawn(||image(&egui::ColorImage::new([32,32],egui::Color32::BLUE))).join().unwrap().unwrap();
+    app.cache.items.insert(0,crate::media::Art{
+        shell:Some(cover),texture:None,palette:crate::glass::DEFAULT,
+        words:Default::default(),clip:None,
+    });
+    app.now.id = Some(0);
+    app.now.playing = true;
+    app.now.pos = 124.;
+    app.now.duration = 309.;
     session.update(&mut app).unwrap();
     assert!(session.controls.IsEnabled().unwrap());
-    assert!(session.controls.PlaybackStatus().unwrap()==Status::Playing);
-    let d=session.controls.DisplayUpdater().unwrap().MusicProperties().unwrap();
-    assert_eq!(d.Title().unwrap().to_string(),"Prueba de Windows");
-    assert_eq!(d.Artist().unwrap().to_string(),"Nextbox");
-    app.now.playing=false;session.update(&mut app).unwrap();
-    assert!(session.controls.PlaybackStatus().unwrap()==Status::Paused);
-    app.now.id=None;session.update(&mut app).unwrap();
+    assert!(session.controls.DisplayUpdater().unwrap().Thumbnail().is_ok());
+    assert!(session.controls.PlaybackStatus().unwrap() == Status::Playing);
+    let d = session
+        .controls
+        .DisplayUpdater()
+        .unwrap()
+        .MusicProperties()
+        .unwrap();
+    assert_eq!(d.Title().unwrap().to_string(), "Prueba de Windows");
+    assert_eq!(d.Artist().unwrap().to_string(), "Nextbox");
+    app.now.playing = false;
+    session.update(&mut app).unwrap();
+    assert!(session.controls.PlaybackStatus().unwrap() == Status::Paused);
+    app.now.id = None;
+    session.update(&mut app).unwrap();
     assert!(!session.controls.IsEnabled().unwrap());
 }

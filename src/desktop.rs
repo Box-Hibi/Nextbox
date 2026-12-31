@@ -47,15 +47,19 @@ pub fn run() -> Result<(), winit::error::EventLoopError> {
             let _ = wake.send_event(());
         }
     });
-    if !env!("CARGO_PKG_VERSION_PRE").is_empty()&&!cfg!(test){
-        if let Some(path)=library::location(){
-            if let Some(root)=path.parent().and_then(|d|d.parent()){
-                let original=root.join("library.json");
-                if !path.exists()&&original.is_file(){
-                    if let Ok(db)=crate::Library::read(&original){let _=db.write(&path);}
+    if !env!("CARGO_PKG_VERSION_PRE").is_empty() && !cfg!(test) {
+        if let Some(path) = library::location() {
+            if let Some(root) = path.parent().and_then(|d| d.parent()) {
+                let original = root.join("library.json");
+                if !path.exists() && original.is_file() {
+                    if let Ok(db) = crate::Library::read(&original) {
+                        let _ = db.write(&path);
+                    }
                 }
-                let vault=path.with_file_name("connect.dat");
-                if !vault.exists(){crate::connect::copy_identity(&root.join("connect.dat"),&vault);}
+                let vault = path.with_file_name("connect.dat");
+                if !vault.exists() {
+                    crate::connect::copy_identity(&root.join("connect.dat"), &vault);
+                }
             }
         }
     }

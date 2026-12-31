@@ -306,41 +306,86 @@ impl Transfer {
 }
 
 #[test]
-fn file_approval_hash_cancel_and_cleanup(){
-    let dir=std::env::temp_dir().join(format!("nb2-{}",secret()));
+fn file_approval_hash_cancel_and_cleanup() {
+    let dir = std::env::temp_dir().join(format!("nb2-{}", secret()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut h=Shared{config:Default::default(),path:dir.join("connect.dat"),active:Default::default(),window:None,pending:None,qr:None,files:Default::default(),state:String::new(),event:String::new(),diagnostic:String::new(),offers:Default::default()};
-    h.active.insert("test".into(),42);
-    h.config.names.insert("test".into(),"Android".into());
-    let hub=Arc::new(Mutex::new(h));
-    let s=Session{hub:hub.clone(),serial:42,tx:mpsc::sync_channel(1).0,ctx:egui::Context::default(),stop:Default::default()};
-    let mut f=Transfer::default();
-    let bytes=include_bytes!("../../fixtures/silence.mp4");
-    let open=|f:&mut Transfer,sum:String,allow:bool|{
-        let h=hub.clone();
-        let handle=thread::spawn(move||{
-            for _ in 0..100{
-                if let Some(j)=&mut h.lock().unwrap().files.job{j.allow=Some(allow);return}
+    let mut h = Shared {
+        config: Default::default(),
+        path: dir.join("connect.dat"),
+        active: Default::default(),
+        window: None,
+        pending: None,
+        qr: None,
+        files: Default::default(),
+        state: String::new(),
+        event: String::new(),
+        diagnostic: String::new(),
+        offers: Default::default(),
+    };
+    h.active.insert("test".into(), 42);
+    h.config.names.insert("test".into(), "Android".into());
+    let hub = Arc::new(Mutex::new(h));
+    let s = Session {
+        hub: hub.clone(),
+        serial: 42,
+        tx: mpsc::sync_channel(1).0,
+        ctx: egui::Context::default(),
+        stop: Default::default(),
+    };
+    let mut f = Transfer::default();
+    let bytes = include_bytes!("../../fixtures/silence.mp4");
+    let open = |f: &mut Transfer, sum: String, allow: bool| {
+        let h = hub.clone();
+        let handle = thread::spawn(move || {
+            for _ in 0..100 {
+                if let Some(j) = &mut h.lock().unwrap().files.job {
+                    j.allow = Some(allow);
+                    return;
+                }
                 thread::sleep(Duration::from_millis(10))
             }
             panic!("missing consent")
         });
-        let r=f.run(&s,"test","fileOffer",&json!({"name":"local.m4a","size":bytes.len(),"sha256":sum}));
-        handle.join().unwrap();r
+        let r = f.run(
+            &s,
+            "test",
+            "fileOffer",
+            &json!({"name":"local.m4a","size":bytes.len(),"sha256":sum}),
+        );
+        handle.join().unwrap();
+        r
     };
-    assert_eq!(open(&mut f,hash(bytes),false).unwrap_err(),"DENIED");
-    let id=open(&mut f,hash(bytes),true).unwrap();
-    f.run(&s,"test","fileCancel",&id).unwrap();
-    for good in [false,true]{
-        let id=open(&mut f,if good{hash(bytes)}else{hash(b"incorrect")},true).unwrap();
-        let mut offset=0;
-        for chunk in bytes.chunks(1200){
+    assert_eq!(open(&mut f, hash(bytes), false).unwrap_err(), "DENIED");
+    let id = open(&mut f, hash(bytes), true).unwrap();
+    f.run(&s, "test", "fileCancel", &id).unwrap();
+    for good in [false, true] {
+        let id = open(
+            &mut f,
+            if good {
+                hash(bytes)
+            } else {
+                hash(b"incorrect")
+            },
+            true,
+        )
+        .unwrap();
+        let mut offset = 0;
+        for chunk in bytes.chunks(1200) {
             let v=f.run(&s,"test","fileChunk",&json!({"transferId":id["transferId"],"offset":offset,"data":B64.encode(chunk)})).unwrap();
-            offset+=chunk.len();assert_eq!(v["offset"],offset);
+            offset += chunk.len();
+            assert_eq!(v["offset"], offset);
         }
-        let result=f.run(&s,"test","fileFinish",&id);
-        if !good{assert_eq!(result.unwrap_err(),"INTEGRITY");assert_eq!(fs::read_dir(dir.join("Recibidos")).unwrap().count(),0);}
-        else{assert_eq!(result.unwrap()["sha256"],hash(bytes));assert_eq!(fs::read(hub.lock().unwrap().files.take().unwrap()).unwrap(),bytes);}
+        let result = f.run(&s, "test", "fileFinish", &id);
+        if !good {
+            assert_eq!(result.unwrap_err(), "INTEGRITY");
+            assert_eq!(fs::read_dir(dir.join("Recibidos")).unwrap().count(), 0);
+        } else {
+            assert_eq!(result.unwrap()["sha256"], hash(bytes));
+            assert_eq!(
+                fs::read(hub.lock().unwrap().files.take().unwrap()).unwrap(),
+                bytes
+            );
+        }
     }
     fs::remove_dir_all(dir).unwrap();
 }

@@ -152,15 +152,20 @@ pub(super) fn serve(ws: &mut Socket, peer: Ipv4Addr, s: &Session) -> Net<()> {
     let mut ping = seen;
     let mut burst = (seen, 0);
     loop {
-        let (event,offer) = {
+        let (event, offer) = {
             let mut h = s.hub.lock().unwrap();
             if s.stop.load(Relaxed) || !h.valid(s.serial) || seen.elapsed().as_secs() > 65 {
                 drop(h);
                 return denied(ws, "DISCONNECTED");
             }
-            ((!h.event.is_empty() && last != h.event).then(|| h.event.clone()),h.offers.remove(&s.serial))
+            (
+                (!h.event.is_empty() && last != h.event).then(|| h.event.clone()),
+                h.offers.remove(&s.serial),
+            )
         };
-        if let Some(v)=offer{send(ws,&v)?;}
+        if let Some(v) = offer {
+            send(ws, &v)?;
+        }
         if let Some(text) = event {
             ws.send(Message::Text(text.clone().into()))?;
             last = text;

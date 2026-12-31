@@ -399,6 +399,9 @@ impl App {
             },
         )
             .hash(&mut hash);
+        self.now.loading.hash(&mut hash);
+        self.now.error.is_some().hash(&mut hash);
+        self.queue.iter().take(100).for_each(|id|id.hash(&mut hash));
         self.queue
             .iter()
             .skip(self.now.index)

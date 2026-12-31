@@ -196,7 +196,7 @@ pub struct Extras {
 }
 pub struct Art {
     #[cfg(windows)]
-    pub shell: Option<windows::Storage::Streams::RandomAccessStreamReference>,
+    pub shell: Option<crate::smtc::Cover>,
     pub texture: Option<TextureHandle>,
     pub palette: [Color32; 2],
     pub words: Words,
@@ -204,7 +204,7 @@ pub struct Art {
 }
 struct ResultItem {
     #[cfg(windows)]
-    shell: Option<windows::Storage::Streams::RandomAccessStreamReference>,
+    shell: Option<crate::smtc::Cover>,
     key: Id,
     epoch: u64,
     photo: Option<ColorImage>,

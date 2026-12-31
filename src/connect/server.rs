@@ -59,7 +59,8 @@ impl Link {
             event: String::new(),
             window: None,
             files: Default::default(),
-            diagnostic: String::new(),offers:Default::default(),
+            diagnostic: String::new(),
+            offers: Default::default(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel(16);
@@ -118,7 +119,8 @@ impl Link {
                                 h.diagnostic="No se completó la conexión. Comprueba la IP, huella TLS, PIN y versión.".into();
                             }
                             h.active.retain(|_, s| *s != serial);
-                            h.files.clear(serial);h.offers.remove(&serial);
+                            h.files.clear(serial);
+                            h.offers.remove(&serial);
                         }
                         count.fetch_sub(1, Relaxed);
                         ctx.request_repaint();
@@ -185,8 +187,9 @@ fn serve(
         Some(opt),
     )
     .map_err(|err| {
-        #[cfg(test)] eprintln!("server upgrade: {err}");
-        let _=&err;
+        #[cfg(test)]
+        eprintln!("server upgrade: {err}");
+        let _ = &err;
         "upgrade"
     })?;
     if second {
