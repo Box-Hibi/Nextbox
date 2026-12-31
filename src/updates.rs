@@ -297,7 +297,7 @@ impl Updates {
         });
     }
     pub fn poll(&mut self, ctx: &Context) {
-        if cfg!(test) {
+        if cfg!(test) || !env!("CARGO_PKG_VERSION_PRE").is_empty() {
             return;
         }
         if self.last.is_none() {
@@ -346,6 +346,7 @@ impl Updates {
         }
     }
     pub fn settings(&mut self, ui: &mut Ui, ctx: &Context) {
+        if !env!("CARGO_PKG_VERSION_PRE").is_empty(){ui.label("Connect 2 · versión de pruebas. Actualización oficial desactivada.");return}
         ui.heading("Actualizaciones");
         Frame::new()
             .inner_margin(18)

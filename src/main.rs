@@ -94,6 +94,7 @@ mod desktop;
 mod raster;
 #[cfg(windows)]
 mod taskbar;
+#[cfg(windows)] mod smtc;
 fn main() -> Result<(), winit::error::EventLoopError> {
     let exit = desktop::run();
     extractor_service::shutdown();

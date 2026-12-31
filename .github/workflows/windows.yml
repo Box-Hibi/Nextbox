@@ -21,9 +21,9 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: connect-v2-windows-${{ hashFiles('Cargo.toml') }}-${{ github.run_id }}
+          key: connect-v2-windows-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
           restore-keys: |
-            connect-v2-windows-${{ hashFiles('Cargo.toml') }}-
+            connect-v2-windows-
       - name: Empaquetar y probar el motor residente de HikibiBox
         shell: pwsh
         run: ./scripts/motor.ps1

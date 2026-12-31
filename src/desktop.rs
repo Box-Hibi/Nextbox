@@ -22,7 +22,8 @@ struct Restore {
 }
 struct Desktop {
     #[cfg(windows)]
-    bar: Option<crate::taskbar::Bar>,
+    smtc: Option<crate::smtc::Session>,
+    #[cfg(windows)] bar: Option<crate::taskbar::Bar>,
     restore: Option<Restore>,
     ctx: Context,
     app: App,
@@ -52,7 +53,8 @@ pub fn run() -> Result<(), winit::error::EventLoopError> {
     );
     let mut shell = Desktop {
         #[cfg(windows)]
-        bar: None,
+        smtc:None,
+        #[cfg(windows)] bar: None,
         restore: None,
         ctx,
         app,
@@ -202,6 +204,7 @@ impl ApplicationHandler<()> for Desktop {
         #[cfg(windows)]
         {
             self.bar = crate::taskbar::Bar::new(&window);
+            self.smtc=crate::smtc::Session::new(&window,&self.ctx);
         }
         self.window = Some(window);
     }
@@ -241,7 +244,14 @@ impl ApplicationHandler<()> for Desktop {
         if let Some(bar) = &mut self.bar {
             bar.update(&mut self.app);
         }
+        #[cfg(windows)]
+        if let Some(session)=&mut self.smtc{let _=session.update(&mut self.app);}
         let mut control = ControlFlow::Wait;
+        if self.window.as_ref().is_some_and(|w|w.is_minimized()==Some(true)){
+            self.app.poll(&self.ctx);
+            events.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(if self.app.now.playing{500}else{1500})));
+            return;
+        }
         if let (Some(w), Some(deadline)) = (&self.window, self.next) {
             let due = deadline.max(self.earliest);
             if due <= Instant::now() {

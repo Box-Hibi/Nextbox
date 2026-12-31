@@ -195,12 +195,14 @@ pub struct Extras {
     pub clip: Option<PathBuf>,
 }
 pub struct Art {
+    #[cfg(windows)] pub shell:Option<windows::Storage::Streams::RandomAccessStreamReference>,
     pub texture: Option<TextureHandle>,
     pub palette: [Color32; 2],
     pub words: Words,
     pub clip: Option<PathBuf>,
 }
 struct ResultItem {
+    #[cfg(windows)] shell:Option<windows::Storage::Streams::RandomAccessStreamReference>,
     key: Id,
     epoch: u64,
     photo: Option<ColorImage>,
@@ -249,6 +251,7 @@ impl Cache {
                         if thumbs {
                             if results
                                 .send(ResultItem {
+                                    #[cfg(windows)] shell:None,
                                     epoch,
                                     key,
                                     photo,
@@ -277,6 +280,7 @@ impl Cache {
                         });
                         if results
                             .send(ResultItem {
+                                #[cfg(windows)] shell:photo.as_ref().and_then(crate::smtc::image),
                                 epoch,
                                 key,
                                 photo,
@@ -332,6 +336,7 @@ impl Cache {
             self.items.insert(
                 r.key,
                 Art {
+                    #[cfg(windows)] shell:r.shell,
                     texture,
                     palette,
                     words: r.words,

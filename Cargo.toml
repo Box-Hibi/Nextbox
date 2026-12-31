@@ -39,7 +39,7 @@ directories = "6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = {version="0.61.2",features=["Win32_UI_Controls_Dialogs","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_Security_Cryptography","Win32_Security","Win32_System_JobObjects","Win32_Foundation","Win32_System_Threading"]}
-windows = { version="0.54", features=["Win32_Foundation","Win32_Media_MediaFoundation","Win32_System_Com","Win32_System_Variant","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
+windows = { version="0.54", features=["Win32_Foundation","Win32_Media_MediaFoundation","Media","Foundation","Storage_Streams","Win32_System_WinRT","Win32_System_Com","Win32_System_Variant","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
 libloading = "0.8.9"
 
 [profile.release]
