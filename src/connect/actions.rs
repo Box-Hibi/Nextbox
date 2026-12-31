@@ -283,9 +283,11 @@ impl App {
             self.connect.online = !h.active.is_empty();
             self.connect.results.retain(|k, _| h.valid(*k));
         }
-        if self.loading.is_none(){
-            let path=hub.lock().unwrap().files.take();
-            if let Some(path)=path{self.import(ctx,vec![path]);}
+        if self.loading.is_none() {
+            let path = hub.lock().unwrap().files.take();
+            if let Some(path) = path {
+                self.import(ctx, vec![path]);
+            }
         }
         if !self.connect.online {
             self.connect.last = None;
@@ -309,13 +311,13 @@ impl App {
             if req.expires < Instant::now() || !hub.lock().unwrap().valid(req.session) {
                 continue;
             }
-            if req.msg["version"]==2 && req.msg["type"]=="command"{
-                let result=match self.command_v2(&req){
-                    Ok(payload)=>json!({"ok":true,"payload":payload}),
-                    Err(code)=>json!({"ok":false,"error":{"code":code}})
+            if req.msg["version"] == 2 && req.msg["type"] == "command" {
+                let result = match self.command_v2(&req) {
+                    Ok(payload) => json!({"ok":true,"payload":payload}),
+                    Err(code) => json!({"ok":false,"error":{"code":code}}),
                 };
-                let _=req.reply.try_send(result);
-                self.connect.last=None;
+                let _ = req.reply.try_send(result);
+                self.connect.last = None;
                 continue;
             }
             if matches!(
@@ -411,10 +413,11 @@ impl App {
         {
             self.connect.stamp = stamp;
             self.connect.last = Some(Instant::now());
-            let state=self.snapshot();
+            let state = self.snapshot();
             let event=json!({"version":2,"type":"event","event":"playbackState","payload":self.state_v2()}).to_string();
-            let mut h=hub.lock().unwrap();
-            h.state=state;h.event=event;
+            let mut h = hub.lock().unwrap();
+            h.state = state;
+            h.event = event;
         }
         if self.now.playing {
             ctx.request_repaint_after(Duration::from_millis(1000))

@@ -19,6 +19,7 @@ pub struct Gallery {
     custom: styles::State,
     pub neighbors: Vec<Id>,
     pub video: video::Video,
+    choose_clip:bool,clip_url:String,clip_search:bool,
     pub(crate) search: media::LyricSearch,
     pub past: Option<Id>,
     pub since: f64,
@@ -28,6 +29,7 @@ pub struct Gallery {
     pending_seek: Option<(f64, f32)>,
 }
 impl Gallery {
+    pub(crate) fn reset_clip(&mut self){self.choose_clip=false;self.clip_search=false;self.clip_url.clear();self.video=Default::default();}
     pub fn transition(&mut self, queue: &[Id], old: Option<Id>, id: Id, now: f64) {
         self.past = old.filter(|&o| o != id);
         self.since = now;
@@ -38,7 +40,7 @@ impl Gallery {
         self.pending_seek = None;
         self.moving = false;
         self.edit = None;
-        self.video = Default::default();
+        self.video = Default::default();self.choose_clip=false;self.clip_url.clear();self.clip_search=false;
         self.neighbors = vec![id];
         if let Some(k) = queue.iter().position(|&x| x == id) {
             for d in [1, -1, 2, -2, 3, -3, 4, -4] {
@@ -58,7 +60,7 @@ impl Gallery {
     pub fn hide(&mut self) {
         self.custom.quick = None;
         self.custom.edit_clock = false;
-        self.video = Default::default();
+        self.video = Default::default();self.choose_clip=false;self.clip_url.clear();self.clip_search=false;
         self.edit = None;
         self.past = None;
         self.pending_seek = None;
@@ -1181,6 +1183,51 @@ impl App {
             ctx.request_repaint();
         }
     }
+    fn video_options(&mut self,ctx:&Context,id:Id,crystal:bool){
+        let failed=self.gallery.video.error.clone();
+        let pos=if crystal{vec2(-0.037*ctx.screen_rect().width(),0.)}else{vec2(0.,-0.11*ctx.screen_rect().height())};
+        if let Some(message)=failed{
+            Area::new("clip-retry".into()).order(Order::Foreground).anchor(Align2::CENTER_CENTER,pos).show(ctx,|ui|{
+                Frame::new().fill(Color32::from_black_alpha(218)).corner_radius(16).inner_margin(14).show(ui,|ui|{
+                    ui.set_width(246.);
+                    ui.vertical_centered(|ui|{
+                        ui.strong(if !self.db.remote.contains_key(&id)&&!self.gallery.clip_search{"Sin video local".to_string()}else{message});
+                        ui.add_space(5.);
+                        ui.horizontal(|ui|{
+                            if ui.button("Reintentar").clicked(){self.gallery.video=Default::default();}
+                            if ui.button("Elegir otro video").clicked(){self.gallery.choose_clip=true;}
+                        });
+                    });
+                });
+            });
+        }else if ctx.input(|i|i.pointer.is_moving()||i.pointer.hover_pos().is_some_and(|p|p.y<100.)){
+            Area::new("clip-picker".into()).order(Order::Foreground).anchor(Align2::CENTER_TOP,vec2(0.,48.)).show(ctx,|ui|{
+                if ui.button("Elegir video").clicked(){self.gallery.choose_clip=true;}
+            });
+        }
+        if !self.gallery.choose_clip{return}
+        let mut done=false;
+        let modal=Modal::new("select-clip".into()).frame(view::prefs::surface(ctx)).show(ctx,|ui|{
+            ui.set_width(336.);ui.heading("Videoclip de esta canción");
+            ui.label("Pega un enlace de YouTube o arrastra un MP4 al reproductor.");
+            ui.add(TextEdit::singleline(&mut self.gallery.clip_url).hint_text("https://youtu.be/…").desired_width(325.).char_limit(1200));
+            let key=video::selected_id(&self.gallery.clip_url);
+            if !self.gallery.clip_url.is_empty()&&key.is_none(){ui.colored_label(Color32::LIGHT_RED,"Revisa el enlace o el ID de video.");}
+            if ui.add_enabled(key.is_some(),Button::new("Usar este video")).clicked(){
+                self.db.extras.entry(id).or_default().video_id=key; self.changed();done=true;
+            }
+            ui.add_space(8.);
+            if ui.button("Buscar en YouTube por título y artista").clicked(){
+                self.db.extras.entry(id).or_default().video_id=None;self.gallery.clip_search=true;self.changed();done=true;
+            }
+            if ui.button("Volver al video automático o MP4 local").clicked(){
+                self.db.extras.entry(id).or_default().video_id=None;self.gallery.clip_search=false;self.changed();done=true;
+            }
+            if ui.button("Cerrar").clicked(){self.gallery.choose_clip=false;}
+        });
+        if done||modal.should_close(){self.gallery.choose_clip=false;self.gallery.clip_url.clear();}
+        if done{self.gallery.video=Default::default();ctx.request_repaint();}
+    }
     pub fn player(&mut self, ctx: &Context) {
         let Some(id) = self.now.id else { return };
         let mode = self.db.mode;
@@ -1220,7 +1267,9 @@ impl App {
                 .and_then(|v| v.clip.clone())
                 .or_else(|| self.cache.items.get(&id).and_then(|a| a.clip.clone()))
                 .map(video::Source::File);
-            if local.is_some() {
+            if let Some(key)=self.db.extras.get(&id).and_then(|v|v.video_id.as_ref()).filter(|v|catalog::valid_id(v)){
+                Some(video::Source::Selected(key.clone(),self.db.player.quality))
+            }else if local.is_some()&&!self.gallery.clip_search {
                 local
             } else if let Some(remote) = remote {
                 Some(video::Source::Catalog(
@@ -1230,6 +1279,8 @@ impl App {
                     remote.channel.clone(),
                     self.db.player.quality,
                 ))
+            } else if self.gallery.clip_search{
+                Some(video::Source::Catalog(String::new(),t.title.clone(),t.artist.clone(),String::new(),self.db.player.quality))
             } else {
                 None
             }
@@ -1314,6 +1365,9 @@ impl App {
                 self.strip(ui, &l, id, mode);
                 self.tools(ui, &l, id);
             });
+        if mode==Mode::Video && !self.scene.settings && self.gallery.edit.is_none(){
+            self.video_options(ctx,id,crystal);
+        }
         self.editor(ctx);
         self.dialog(ctx);
         self.options(ctx);

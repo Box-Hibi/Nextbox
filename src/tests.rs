@@ -441,7 +441,8 @@ fn lyrics_and_video_hit_targets_are_independent() {
         app.cache.items.insert(
             1,
             media::Art {
-                #[cfg(windows)] shell:None,
+                #[cfg(windows)]
+                shell: None,
                 texture: Some(art),
                 palette: glass::DEFAULT,
                 clip: None,

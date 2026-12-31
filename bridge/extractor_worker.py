@@ -53,12 +53,12 @@ def resolve(request):
         'offline': 'bestaudio[ext=m4a][protocol=https]',
         'm4a': 'bestaudio[ext=m4a][protocol=https]',
         'opus': 'bestaudio[ext=webm][acodec^=opus][protocol=https]',
-        **{k: f'bestvideo[ext=mp4][vcodec^=avc][height<={h}][protocol=https]/best[ext=mp4][vcodec^=avc][height<={h}][protocol=https]'
+        **{k: f'best[ext=mp4][vcodec^=avc][height<={h}][protocol=https]/bestvideo[ext=mp4][vcodec^=avc][height<={h}][protocol=https]'
            for k,h in [('video',720),('video480',480),('video720',720),('video1080',1080)]}
     }
     if key not in players:
         # Match HikibiBox audio selection. Rust still validates the first range.
-        opts = dict(common, check_formats='selected' if key in ('offline', 'audio', 'm4a', 'opus') else False, format=choices[key])
+        opts = dict(common, check_formats='selected', format=choices[key])
         players[key] = yt_dlp.YoutubeDL(opts)
     info = players[key].extract_info(target, download=False)
     if not info or info.get('id') != target[-11:] or info.get('is_live'):

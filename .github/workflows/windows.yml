@@ -41,6 +41,9 @@ jobs:
           python -c "import base64,gzip,subprocess,textwrap; diff=subprocess.check_output(['git','diff','--','src']); print('fmt-start'); print(*textwrap.wrap(base64.b64encode(gzip.compress(diff)).decode(),3000),sep='\n'); print('fmt-end')"
       - name: Probar biblioteca, motor e interfaz
         run: cargo test --release --locked
+      - name: Verificar sesión multimedia en ventana real
+        continue-on-error: true
+        run: cargo test --release --locked smtc::shell_window_session -- --ignored --exact --nocapture
       - name: Medir el proceso de prueba con 10000 registros sin ventana
         continue-on-error: true
         shell: pwsh

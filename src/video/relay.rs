@@ -68,6 +68,7 @@ impl Relay {
                         );
                         thread::spawn(move || {
                             let _guard = guard;
+                            let _=socket.set_nonblocking(false);
                             let _ = socket.set_read_timeout(Some(Duration::from_secs(3)));
                             let _ = socket.set_write_timeout(Some(Duration::from_secs(4)));
                             let _ = serve(&mut socket, &path, &link, &agent, || {
@@ -126,7 +127,7 @@ fn serve(
                 if !finish.is_empty() && finish.parse::<u64>().ok().is_none_or(|hi| hi < lo) {
                     return Ok(());
                 }
-                range = Some(v.trim().to_owned());
+                range = Some((lo, finish.parse::<u64>().ok()));
             }
         }
     }
@@ -136,8 +137,8 @@ fn serve(
     let mut req = link.get(agent);
     if method == "HEAD" {
         req = req.set("Range", "bytes=0-0")
-    } else if let Some(bytes) = range {
-        req = req.set("Range", &bytes);
+    } else if let Some((start,end)) = range {
+        req=req.set("Range",&format!("bytes={start}-{}",end.map(|v|v.to_string()).unwrap_or_default()));
     }
     let t = Instant::now();
     let resp = match req.call() {
@@ -160,33 +161,43 @@ fn serve(
         }
     };
     let invalid = || io::Error::other("invalid video range");
-    let length = resp
-        .header("Content-Length")
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|v| *v > 0)
-        .ok_or_else(invalid)?;
-    let (lo, hi, total) = if resp.status() == 206 {
-        let (lo, hi, total) = resp
-            .header("Content-Range")
-            .and_then(stream::range)
-            .ok_or_else(invalid)?;
-        if hi - lo + 1 != length {
-            return Err(invalid());
-        }
-        (lo, hi, total)
-    } else {
-        (0, length - 1, length)
+    // Content-Range is exact even if the body uses chunked transfer encoding.
+    // A 200 in reply to a Range must never be passed off as data at the requested offset.
+    let declared=resp.header("Content-Length").map(str::parse::<u64>).transpose().map_err(|_|invalid())?;
+    let partial=resp.status()==206;
+    let (lo,hi,total)=if partial{
+        let (lo,hi,total)=resp.header("Content-Range").and_then(stream::range).ok_or_else(invalid)?;
+        if declared.is_some_and(|n|n!=hi-lo+1)||lo!=if method=="HEAD"{0}else{range.map_or(0,|r|r.0)}{return Err(invalid())}
+        (lo,hi,total)
+    }else{
+        let n=declared.or(link.exact_bytes).filter(|&n|n>0).ok_or_else(invalid)?;
+        (0,n-1,n)
     };
-    if method == "HEAD" || resp.status() == 200 {
-        write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n")?;
-    } else {
-        write!(socket,"HTTP/1.1 206 Partial Content\r\nContent-Length: {length}\r\nContent-Range: bytes {lo}-{hi}/{total}\r\n")?;
+    if total>8_000_000_000||link.exact_bytes.is_some_and(|n|n!=total){return Err(invalid())}
+    let start=range.map_or(0,|r|r.0);
+    let end=range.and_then(|r|r.1).unwrap_or(hi).min(hi);
+    if start>end||start-lo>128*1024*1024{
+        return write!(socket,"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    }
+    let length=end-start+1;
+    if method=="HEAD" || (range.is_none()&&end+1==total){
+        write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n")?;
+    }else{
+        write!(socket,"HTTP/1.1 206 Partial Content\r\nContent-Length: {length}\r\nContent-Range: bytes {start}-{end}/{total}\r\n")?;
     }
     socket.write_all(b"Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
     if method == "HEAD" {
         return Ok(());
     }
-    let mut input = resp.into_reader().take(length);
+    let mut input=resp.into_reader();
+    let mut skip=start-lo;
+    while skip>0{
+        if cancel(){return Ok(())}
+        let n=io::copy(&mut input.by_ref().take(skip.min(65536)),&mut io::sink())?;
+        if n==0{return Err(invalid())}
+        skip-=n;
+    }
+    let mut input=input.take(length);
     let mut buf = [0u8; 32768];
     while !cancel() {
         let n = input.read(&mut buf)?;
@@ -305,4 +316,23 @@ fn decode_http_mp4() {
     assert!(reader.frame(0.6).unwrap().is_some());
     drop(reader);
     stop.store(true, Ordering::Release);
+}
+#[test]
+fn chunked_or_ignored_range_still_seeks(){
+    for partial in [true,false]{
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let link=stream::MediaLink::from(format!("http://{}/clip",listener.local_addr().unwrap())).with_size(Some(7));
+        let server=thread::spawn(move||{
+            let (mut client,_)=listener.accept().unwrap();
+            let _=BufReader::new(&client).lines().map_while(Result::ok).take_while(|x|!x.is_empty()).count();
+            let (status,body)=if partial{("206 Partial Content\r\nContent-Range: bytes 2-5/7","cdef")}else{("200 OK","abcdefg")};
+            write!(client,"HTTP/1.1 {status}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",body.len()).unwrap();
+        });
+        let relay=Relay::start(link,Stop::default()).unwrap();
+        let response=ureq::AgentBuilder::new().try_proxy_from_env(false).timeout(Duration::from_secs(6)).build().get(&relay.url).set("Range","bytes=2-5").call().unwrap();
+        assert_eq!(response.status(),206);
+        assert_eq!(response.header("Content-Range"),Some("bytes 2-5/7"));
+        assert_eq!(response.into_string().unwrap(),"cdef");
+        server.join().unwrap();
+    }
 }

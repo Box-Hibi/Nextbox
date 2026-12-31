@@ -24,7 +24,7 @@ class Probe:
             raise error
         return {
             "id": target[-11:], "url": "https://example.invalid/sample",
-            "has_drm": self.drm, "acodec": "aac",
+            "has_drm": self.drm, "acodec": "aac", "vcodec": "avc1.42E01E",
             "filesize": self.size, "filesize_approx": 999,
             "http_headers": {"User-Agent": "unit", "Authorization": "dummy", "Cookie": "dummy"},
         }
@@ -56,3 +56,13 @@ if __name__ == "__main__":
             probe.status = code
             check_failure(request, category)
     print("PASS: audio selection, exact size, filtered headers and restricted/error handling")
+
+    for mode in ("video", "video480", "video720", "video1080"):
+        req = dict(mode=mode, target="https://www.youtube.com/watch?v=abcdefghijk")
+        assert worker.resolve(req)["bytes"] == 123
+        v = worker.players[mode]
+        assert v.opts["check_formats"] == "selected"
+        assert "bestvideo" in v.opts["format"] and v.opts["format"].startswith("best[ext=mp4]")
+        v.drm = True
+        check_failure(req, "restricted")
+    print("PASS: progressive H264 selection, video-only fallback and restricted formats")

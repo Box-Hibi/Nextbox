@@ -62,7 +62,11 @@ fn lan_and_expiry() {
         active: Default::default(),
         pending: None,
         qr: None,
-        state: String::new(),event:String::new(),window:None,files:Default::default(),diagnostic:String::new(),
+        state: String::new(),
+        event: String::new(),
+        window: None,
+        files: Default::default(),
+        diagnostic: String::new(),offers:Default::default(),
         path: PathBuf::new(),
     };
     let old: Value = serde_json::from_str(&make_qr(&mut h)).unwrap();
@@ -185,89 +189,182 @@ fn identity_survives_network_changes_and_restart() {
 }
 
 #[test]
-fn two_way_playlists_large_atomic_and_private(){
-    let ctx=Context::default();
-    let dir=std::env::temp_dir().join(format!("nb2-{}",secret()));
+fn two_way_playlists_large_atomic_and_private() {
+    let ctx = Context::default();
+    let dir = std::env::temp_dir().join(format!("nb2-{}", secret()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path=dir.join("test.json");
-    let mut a=App::new(&ctx,Some(path.clone()),vec![]);
-    let call=|action:&str,p:Value|req(5,json!({"version":2,"type":"command","id":"req-001","action":action,"payload":p}));
-    let mut p=json!({"name":"Móvil","tracks":(0..780).map(|i|json!({"source":"youtube","trackId":format!("{i:011}"),"title":format!("Fila {i}"),"artist":"Ejemplo","durationMs":5000})).collect::<Vec<_>>()});
-    let mut bad=p.clone();bad["tracks"][779]["trackId"]=json!("../bad");
-    assert!(a.command_v2(&call("savePlaylist",bad)).is_err());
-    assert_eq!(a.db.tracks.len(),0);
-    assert_eq!(a.command_v2(&call("savePlaylist",p.clone())).unwrap()["count"],780);
-    let fresh=Library::read(&path).unwrap();
-    assert_eq!(fresh.lists[0].ids.len(),780);
-    let last=a.command_v2(&call("getPlaylist",json!({"playlistId":0,"offset":700}))).unwrap();
-    assert_eq!(last["tracks"][79]["title"],"Fila 779");
-    a.command_v2(&call("addToQueue",p.clone())).unwrap();
-    assert_eq!(a.state_v2()["queueCount"],780);
-    assert_eq!(a.state_v2()["queue"].as_array().unwrap().len(),100);
-    a.command_v2(&call("removeFromQueue",json!({"index":5}))).unwrap();
-    assert_eq!(a.queue[5],6);
-    p["tracks"][0]["source"]=json!("local");
-    assert!(a.command_v2(&call("addToQueue",p)).is_err());
-    a.command_v2(&call("clearQueue",json!({}))).unwrap();
+    let path = dir.join("test.json");
+    let mut a = App::new(&ctx, Some(path.clone()), vec![]);
+    let call = |action: &str, p: Value| {
+        req(
+            5,
+            json!({"version":2,"type":"command","id":"req-001","action":action,"payload":p}),
+        )
+    };
+    let mut p = json!({"name":"Móvil","tracks":(0..780).map(|i|json!({"source":"youtube","trackId":format!("{i:011}"),"title":format!("Fila {i}"),"artist":"Ejemplo","durationMs":5000})).collect::<Vec<_>>()});
+    let mut bad = p.clone();
+    bad["tracks"][779]["trackId"] = json!("../bad");
+    assert!(a.command_v2(&call("savePlaylist", bad)).is_err());
+    assert_eq!(a.db.tracks.len(), 0);
+    assert_eq!(
+        a.command_v2(&call("savePlaylist", p.clone())).unwrap()["count"],
+        780
+    );
+    let fresh = Library::read(&path).unwrap();
+    assert_eq!(fresh.lists[0].ids.len(), 780);
+    let last = a
+        .command_v2(&call("getPlaylist", json!({"playlistId":0,"offset":700})))
+        .unwrap();
+    assert_eq!(last["tracks"][79]["title"], "Fila 779");
+    a.command_v2(&call("addToQueue", p.clone())).unwrap();
+    assert_eq!(a.state_v2()["queueCount"], 780);
+    assert_eq!(a.state_v2()["queue"].as_array().unwrap().len(), 100);
+    a.command_v2(&call("removeFromQueue", json!({"index":5})))
+        .unwrap();
+    assert_eq!(a.queue[5], 6);
+    p["tracks"][0]["source"] = json!("local");
+    assert!(a.command_v2(&call("addToQueue", p)).is_err());
+    a.command_v2(&call("clearQueue", json!({}))).unwrap();
     assert!(a.queue.is_empty());
-    drop(a);let _=std::fs::remove_dir_all(dir);
+    drop(a);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
-fn pinned_wss_pair_resume_and_revoke(){
-    use std::io::{Read,Write};
+fn pinned_wss_pair_resume_and_revoke() {
     use ring::hmac;
-    use spake2::{Spake2,Ed25519Group,Password,Identity};
+    use spake2::{Ed25519Group, Identity, Password, Spake2};
+    use std::io::{Read, Write};
     use tungstenite::Message;
-    let dir=std::env::temp_dir().join(format!("nb2-{}",secret()));
-    let ctx=Context::default();
-    let ip=Ipv4Addr::LOCALHOST;
-    let link=Link::start(ip,Ipv4Addr::new(255,0,0,0),Config::default(),dir.join("connect.dat"),ctx.clone()).unwrap();
-    let hub=link.hub.clone();
-    let w=pairing::Window::new();
-    let (client,a)=Spake2::<Ed25519Group>::start_a(&Password::new(w.code.as_bytes()),&Identity::new(b"Nextbox Android v2"),&Identity::new(b"Nextbox Windows v2"));
-    let cert={let mut h=hub.lock().unwrap();h.window=Some(w);h.config.cert.clone()};
-    let a=B64.encode(a);
-    let tcp=||{
-        let s=TcpStream::connect((ip,PORT)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(6))).unwrap();s
+    let dir = std::env::temp_dir().join(format!("nb2-{}", secret()));
+    let ctx = Context::default();
+    let ip = Ipv4Addr::LOCALHOST;
+    let link = Link::start(
+        ip,
+        Ipv4Addr::new(255, 0, 0, 0),
+        Config::default(),
+        dir.join("connect.dat"),
+        ctx.clone(),
+    )
+    .unwrap();
+    let hub = link.hub.clone();
+    let w = pairing::Window::new();
+    let (client, a) = Spake2::<Ed25519Group>::start_a(
+        &Password::new(w.code.as_bytes()),
+        &Identity::new(b"Nextbox Android v2"),
+        &Identity::new(b"Nextbox Windows v2"),
+    );
+    let cert = {
+        let mut h = hub.lock().unwrap();
+        h.window = Some(w);
+        h.config.cert.clone()
     };
-    let mut p=tcp();
-    writeln!(p,"NB2 {}",json!({"type":"pake","version":2,"deviceName":"Android","A":a})).unwrap();
-    let mut raw=String::new();p.read_to_string(&mut raw).unwrap();
-    let v:Value=serde_json::from_str(&raw).unwrap();
-    let b=v["B"].as_str().unwrap();
-    let k=client.finish(&B64.decode(b).unwrap()).unwrap();
-    let key=hmac::Key::new(hmac::HMAC_SHA256,&k);
-    let tr=format!("NB2|{}|{}|{}|{}|{a}|{b}",v["deviceId"].as_str().unwrap(),v["sha256"].as_str().unwrap(),v["ticket"].as_str().unwrap(),B64.encode(b"Android"));
-    hmac::verify(&key,format!("server|{tr}").as_bytes(),&B64.decode(v["proof"].as_str().unwrap()).unwrap()).unwrap();
-    assert_eq!(hash(&cert),v["sha256"]);
-    let mut roots=rustls::RootCertStore::empty();
+    let a = B64.encode(a);
+    let tcp = || {
+        let s = TcpStream::connect((ip, PORT)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(6))).unwrap();
+        s
+    };
+    let mut p = tcp();
+    writeln!(
+        p,
+        "NB2 {}",
+        json!({"type":"pake","version":2,"deviceName":"Android","A":a})
+    )
+    .unwrap();
+    let mut raw = String::new();
+    p.read_to_string(&mut raw).unwrap();
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    let b = v["B"].as_str().unwrap();
+    let k = client.finish(&B64.decode(b).unwrap()).unwrap();
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &k);
+    let tr = format!(
+        "NB2|{}|{}|{}|{}|{a}|{b}",
+        v["deviceId"].as_str().unwrap(),
+        v["sha256"].as_str().unwrap(),
+        v["ticket"].as_str().unwrap(),
+        B64.encode(b"Android")
+    );
+    hmac::verify(
+        &key,
+        format!("server|{tr}").as_bytes(),
+        &B64.decode(v["proof"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(hash(&cert), v["sha256"]);
+    let mut roots = rustls::RootCertStore::empty();
     roots.add(cert.into()).unwrap();
-    let cfg=Arc::new(rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth());
-    let open=||{
-        let con=rustls::ClientConnection::new(cfg.clone(),rustls::pki_types::ServerName::IpAddress(ip.into())).unwrap();
-        let stream=rustls::StreamOwned::new(con,tcp());
-        tungstenite::client("wss://127.0.0.1:9473/nextbox/v2",stream).map_err(|_|"handshake").unwrap().0
+    let cfg = Arc::new(
+        rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
+    );
+    let open = || {
+        let con = rustls::ClientConnection::new(
+            cfg.clone(),
+            rustls::pki_types::ServerName::IpAddress(ip.into()),
+        )
+        .unwrap();
+        let stream = rustls::StreamOwned::new(con, tcp());
+        tungstenite::client("wss://127.0.0.1:9473/nextbox/v2", stream)
+            .map_err(|e|format!("client handshake: {e}"))
+            .unwrap()
+            .0
     };
-    let mut ws=open();
-    let ch:Value=serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
-    let proof=B64.encode(hmac::sign(&key,format!("client|{tr}|{}",ch["challenge"].as_str().unwrap()).as_bytes()).as_ref());
-    let msg=|v:Value|Message::Text(v.to_string().into());
-    ws.send(msg(json!({"version":2,"type":"pair","ticket":v["ticket"],"proof":proof}))).unwrap();
-    let start=Instant::now();
-    loop{
-        if let Some(p)=&hub.lock().unwrap().pending{assert_eq!(p.name,"Android");p.accept.send(true).unwrap();break}
-        assert!(start.elapsed().as_secs()<5);thread::sleep(Duration::from_millis(20))
+    let mut ws = open();
+    let ch: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+    let proof = B64.encode(
+        hmac::sign(
+            &key,
+            format!("client|{tr}|{}", ch["challenge"].as_str().unwrap()).as_bytes(),
+        )
+        .as_ref(),
+    );
+    let msg = |v: Value| Message::Text(v.to_string().into());
+    ws.send(msg(
+        json!({"version":2,"type":"pair","ticket":v["ticket"],"proof":proof}),
+    ))
+    .unwrap();
+    let start = Instant::now();
+    loop {
+        if let Some(p) = &hub.lock().unwrap().pending {
+            assert_eq!(p.name, "Android");
+            p.accept.send(true).unwrap();
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 5);
+        thread::sleep(Duration::from_millis(20))
     }
-    let ready:Value=serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
-    assert_eq!(ready["type"],"ready");
-    let resume=json!({"version":2,"type":"resume","token":ready["token"]});
-    let mut alt=open();alt.read().unwrap();alt.send(msg(resume.clone())).unwrap();
+    let ready: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(ready["type"], "ready");
+    let resume = json!({"version":2,"type":"resume","token":ready["token"]});
+    let mut alt = open();
+    alt.read().unwrap();
+    alt.send(msg(resume.clone())).unwrap();
     assert!(alt.read().unwrap().to_text().unwrap().contains("ready"));
-    alt.send(msg(json!({"version":2,"type":"command","id":"u","action":"unlink","payload":{}}))).unwrap();
-    assert!(alt.read().unwrap().to_text().unwrap().contains("\"ok\":true"));
-    let mut bad=open();bad.read().unwrap();bad.send(msg(resume)).unwrap();
-    assert!(bad.read().unwrap().to_text().unwrap().contains("AUTH_FAILED"));
-    drop(link);let _=std::fs::remove_dir_all(dir);
+    alt.send(msg(
+        json!({"version":2,"type":"command","id":"u","action":"unlink","payload":{}}),
+    ))
+    .unwrap();
+    assert!(alt
+        .read()
+        .unwrap()
+        .to_text()
+        .unwrap()
+        .contains("\"ok\":true"));
+    let mut bad = open();
+    bad.read().unwrap();
+    bad.send(msg(resume)).unwrap();
+    assert!(bad
+        .read()
+        .unwrap()
+        .to_text()
+        .unwrap()
+        .contains("AUTH_FAILED"));
+    drop(link);
+    let _ = std::fs::remove_dir_all(dir);
 }

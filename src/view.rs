@@ -1334,7 +1334,7 @@ impl App {
                         ui.set_width((right.width() - 14.).max(472.));
                         ui.spacing_mut().item_spacing.y = 14.;
                         match self.desk.section {
-                            2 => return self.connect.settings(ui),
+                            2 => return self.connect.settings(ui,&self.db.lists),
                             3 => return self.sound_settings(ui, ctx),
                             4 => return self.storage.show(ui, ctx),
                             5 => return self.updates.settings(ui, ctx),

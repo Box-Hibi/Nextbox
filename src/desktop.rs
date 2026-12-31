@@ -23,7 +23,8 @@ struct Restore {
 struct Desktop {
     #[cfg(windows)]
     smtc: Option<crate::smtc::Session>,
-    #[cfg(windows)] bar: Option<crate::taskbar::Bar>,
+    #[cfg(windows)]
+    bar: Option<crate::taskbar::Bar>,
     restore: Option<Restore>,
     ctx: Context,
     app: App,
@@ -46,6 +47,18 @@ pub fn run() -> Result<(), winit::error::EventLoopError> {
             let _ = wake.send_event(());
         }
     });
+    if !env!("CARGO_PKG_VERSION_PRE").is_empty()&&!cfg!(test){
+        if let Some(path)=library::location(){
+            if let Some(root)=path.parent().and_then(|d|d.parent()){
+                let original=root.join("library.json");
+                if !path.exists()&&original.is_file(){
+                    if let Ok(db)=crate::Library::read(&original){let _=db.write(&path);}
+                }
+                let vault=path.with_file_name("connect.dat");
+                if !vault.exists(){crate::connect::copy_identity(&root.join("connect.dat"),&vault);}
+            }
+        }
+    }
     let app = App::new(
         &ctx,
         library::location(),
@@ -53,8 +66,9 @@ pub fn run() -> Result<(), winit::error::EventLoopError> {
     );
     let mut shell = Desktop {
         #[cfg(windows)]
-        smtc:None,
-        #[cfg(windows)] bar: None,
+        smtc: None,
+        #[cfg(windows)]
+        bar: None,
         restore: None,
         ctx,
         app,
@@ -204,7 +218,7 @@ impl ApplicationHandler<()> for Desktop {
         #[cfg(windows)]
         {
             self.bar = crate::taskbar::Bar::new(&window);
-            self.smtc=crate::smtc::Session::new(&window,&self.ctx);
+            self.smtc = crate::smtc::Session::new(&window, &self.ctx);
         }
         self.window = Some(window);
     }
@@ -245,11 +259,20 @@ impl ApplicationHandler<()> for Desktop {
             bar.update(&mut self.app);
         }
         #[cfg(windows)]
-        if let Some(session)=&mut self.smtc{let _=session.update(&mut self.app);}
+        if let Some(session) = &mut self.smtc {
+            let _ = session.update(&mut self.app);
+        }
         let mut control = ControlFlow::Wait;
-        if self.window.as_ref().is_some_and(|w|w.is_minimized()==Some(true)){
+        if self
+            .window
+            .as_ref()
+            .is_some_and(|w| w.is_minimized() == Some(true))
+        {
             self.app.poll(&self.ctx);
-            events.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(if self.app.now.playing{500}else{1500})));
+            events.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now()
+                    + Duration::from_millis(if self.app.now.playing { 500 } else { 1500 }),
+            ));
             return;
         }
         if let (Some(w), Some(deadline)) = (&self.window, self.next) {

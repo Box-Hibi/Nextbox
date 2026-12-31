@@ -118,7 +118,7 @@ pub fn permitted(link: &str) -> bool {
 pub(crate) struct MediaLink {
     pub(crate) url: String,
     headers: Vec<(String, String)>,
-    exact_bytes: Option<u64>,
+    pub(crate) exact_bytes: Option<u64>,
 }
 impl MediaLink {
     pub(crate) fn new(url: String, value: &serde_json::Value) -> Self {

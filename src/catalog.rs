@@ -435,19 +435,25 @@ fn youtube_match(v: &Value, song: &Song) -> Option<String> {
         if name.is_empty() || artist.is_empty() || artist == "youtubemusic" {
             return None;
         }
-        let author = &row["ownerText"]["runs"][0];
+        let author = [&row["ownerText"],&row["longBylineText"],&row["shortBylineText"]].into_iter().find_map(|v|v["runs"].get(0))?;
         let owner = clip_text(author["text"].as_str().unwrap_or(""));
         let same = !song.channel.is_empty() && channel(author) == song.channel;
-        if !same && owner.trim_end_matches("vevo") != artist.trim_end_matches("vevo") {
+        let plain=|s:&str|s.trim_end_matches("vevo").trim_end_matches("oficial").trim_end_matches("official").to_owned();
+        if !same && plain(&owner) != plain(&artist) {
             return None;
         }
         let title = clip_text(label(&row["title"]));
+        if title.contains("officialaudio")||title.contains("audiooficial")||owner.ends_with("topic"){return None}
         let title = title
             .trim_end_matches("4k")
             .trim_end_matches("1080p")
             .trim_end_matches("hd");
         let title = [
             "officialmusicvideo",
+            "officialhdvideo",
+            "officialvideoclip",
+            "videomusicaloficial",
+            "videoclipofficial",
             "officialvideo",
             "videoclipoficial",
             "videooficial",
@@ -499,7 +505,9 @@ pub fn youtube_video(song: &Song) -> Option<String> {
     let raw = String::from_utf8(read(r, 6_000_000).ok()?).ok()?;
     let (_, data) = raw
         .split_once("var ytInitialData = ")
-        .or_else(|| raw.split_once("ytInitialData = "))?;
+        .or_else(|| raw.split_once("ytInitialData = "))
+        .or_else(|| raw.split_once("ytInitialData="))
+        .or_else(||raw.split_once("window[\"ytInitialData\"] = "))?;
     let rows = serde_json::Deserializer::from_str(data)
         .into_iter::<Value>()
         .next()?
@@ -521,6 +529,8 @@ fn youtube_rejects_mismatches_and_static_audio() {
         Some("11122233344")
     );
     assert!(youtube_match(&row("Azul", "Otro"), &s).is_none());
+    assert!(youtube_match(&row("Cielo - Azul (Video musical oficial)","Cielo Oficial"),&s).is_some());
+    assert!(youtube_match(&row("Azul","Cielo - Topic"),&s).is_none());
     for t in [
         "Azul remix",
         "Azul (Official Audio)",

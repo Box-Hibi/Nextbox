@@ -6,9 +6,12 @@ use tungstenite::{
     Message,
 };
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub(super) type Socket = tungstenite::WebSocket<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>;
+pub(super) type Socket =
+    tungstenite::WebSocket<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>;
 fn endpoint(req: &Http, res: Response) -> std::result::Result<Response, ErrorResponse> {
-    if (req.uri() != "/nextbox/v1" && req.uri() != "/nextbox/v2") || req.headers().contains_key("origin") {
+    if (req.uri() != "/nextbox/v1" && req.uri() != "/nextbox/v2")
+        || req.headers().contains_key("origin")
+    {
         return Err(tungstenite::http::Response::builder()
             .status(403)
             .body(None)
@@ -45,14 +48,18 @@ impl Link {
         if !config.save(&path) {
             return Err("vault".into());
         }
-        let advert=discovery::advertise(ip,&pairing::identity(&config).ok_or("identity")?);
+        let advert = discovery::advertise(ip, &pairing::identity(&config).ok_or("identity")?);
         let hub = Arc::new(Mutex::new(Shared {
             config,
             path,
             active: HashMap::new(),
             pending: None,
             qr: None,
-            state:String::new(),event:String::new(),window:None,files:Default::default(),diagnostic:String::new(),
+            state: String::new(),
+            event: String::new(),
+            window: None,
+            files: Default::default(),
+            diagnostic: String::new(),offers:Default::default(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel(16);
@@ -60,7 +67,9 @@ impl Link {
             hub: hub.clone(),
             stop: stop.clone(),
             rx,
-            address: ip,advert,mask,
+            address: ip,
+            advert,
+            mask,
         };
         thread::spawn(move || {
             let count = Arc::new(AtomicUsize::new(0));
@@ -70,10 +79,14 @@ impl Link {
                     let std::net::IpAddr::V4(peer) = addr.ip() else {
                         continue;
                     };
-                    if !(local(ip, peer, mask) || peer.is_private()&&hub.lock().unwrap().config.routed || cfg!(test) && peer.is_loopback())
+                    if !(local(ip, peer, mask)
+                        || peer.is_private() && hub.lock().unwrap().config.routed
+                        || cfg!(test) && peer.is_loopback())
                         || count.load(Relaxed) >= 6
                     {
-                        hub.lock().unwrap().diagnostic="Solicitud fuera de subred o límite de sesiones.".into(); thread::sleep(Duration::from_millis(30));
+                        hub.lock().unwrap().diagnostic =
+                            "Solicitud fuera de subred o límite de sesiones.".into();
+                        thread::sleep(Duration::from_millis(30));
                         continue;
                     }
                     serial += 1;
@@ -100,10 +113,12 @@ impl Link {
                             },
                         );
                         {
-                          let mut h=hub.lock().unwrap();
-                          if result.is_err()&&!h.valid(serial){h.diagnostic="No se completó la conexión. Comprueba la IP, huella TLS, PIN y versión.".into();}
-                          h.active.retain(|_, s| *s != serial);
-                          h.files.clear(serial);
+                            let mut h = hub.lock().unwrap();
+                            if result.is_err() && !h.valid(serial) {
+                                h.diagnostic="No se completó la conexión. Comprueba la IP, huella TLS, PIN y versión.".into();
+                            }
+                            h.active.retain(|_, s| *s != serial);
+                            h.files.clear(serial);h.offers.remove(&serial);
                         }
                         count.fetch_sub(1, Relaxed);
                         ctx.request_repaint();
@@ -143,20 +158,40 @@ fn serve(
     peer: Ipv4Addr,
     s: &Session,
 ) -> Result<()> {
+    // Accepted Winsock sockets inherit the listener mode. Handshakes are blocking
+    // with bounded deadlines, including the first peek and multi-record TLS reads.
+    sock.set_nonblocking(false)?;
     sock.set_nodelay(true)?;
     sock.set_read_timeout(Some(Duration::from_secs(5)))?;
     sock.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let mut prefix=[0]; if sock.peek(&mut prefix)?==1 && prefix[0]==b'N'{pairing::bootstrap(sock,&s.hub)?;return Ok(())}
+    let mut prefix = [0];
+    if sock.peek(&mut prefix)? == 1 && prefix[0] == b'N' {
+        pairing::bootstrap(sock, &s.hub)?;
+        return Ok(());
+    }
     let stream = rustls::StreamOwned::new(rustls::ServerConnection::new(tls)?, sock);
     let mut opt = WebSocketConfig::default();
     opt.max_frame_size = Some(520000);
     opt.max_message_size = Some(520000);
     opt.read_buffer_size = 8192;
     opt.write_buffer_size = 8192;
-    let mut second=false;
-    let mut ws =
-        tungstenite::accept_hdr_with_config(stream, |req:&Http,res:Response|{second=req.uri()=="/nextbox/v2";endpoint(req,res)}, Some(opt)).map_err(|_| "upgrade")?;
-    if second{return v2::serve(&mut ws,peer,s)}
+    let mut second = false;
+    let mut ws = tungstenite::accept_hdr_with_config(
+        stream,
+        |req: &Http, res: Response| {
+            second = req.uri() == "/nextbox/v2";
+            endpoint(req, res)
+        },
+        Some(opt),
+    )
+    .map_err(|err| {
+        #[cfg(test)] eprintln!("server upgrade: {err}");
+        let _=&err;
+        "upgrade"
+    })?;
+    if second {
+        return v2::serve(&mut ws, peer, s);
+    }
     let Message::Text(raw) = ws.read()? else {
         return deny(&mut ws);
     };
@@ -177,7 +212,9 @@ fn serve(
                 return deny(&mut ws);
             }
             h.pending = Some(Pending {
-                from: peer,name:"Android v1".into(),serial:s.serial,
+                from: peer,
+                name: "Android v1".into(),
+                serial: s.serial,
                 until: Instant::now() + Duration::from_secs(35),
                 accept: tx,
             });
@@ -185,7 +222,10 @@ fn serve(
         s.ctx.request_repaint();
         let allow = rx.recv_timeout(Duration::from_secs(35)) == Ok(true);
         let mut h = s.hub.lock().unwrap();
-        if h.pending.as_ref().map(|p|p.serial)!=Some(s.serial){drop(h);return deny(&mut ws)}
+        if h.pending.as_ref().map(|p| p.serial) != Some(s.serial) {
+            drop(h);
+            return deny(&mut ws);
+        }
         h.pending = None;
         if !allow || s.stop.load(Relaxed) {
             drop(h);
@@ -205,7 +245,11 @@ fn serve(
     }
     {
         let mut h = s.hub.lock().unwrap();
-        if h.config.names.contains_key(&key)|| !h.config.peers.contains(&key) || s.stop.load(Relaxed) || h.active.contains_key(&key) {
+        if h.config.names.contains_key(&key)
+            || !h.config.peers.contains(&key)
+            || s.stop.load(Relaxed)
+            || h.active.contains_key(&key)
+        {
             drop(h);
             return deny(&mut ws);
         }
@@ -271,7 +315,9 @@ fn serve(
             _ => return deny(&mut ws),
         };
         let msg: Value = serde_json::from_str(&raw)?;
-        if msg["version"]==2 || msg["type"]=="command"{return deny(&mut ws)}
+        if msg["version"] == 2 || msg["type"] == "command" {
+            return deny(&mut ws);
+        }
         if msg["type"] == "unlink" {
             s.hub.lock().unwrap().revoke(&key);
             return Ok(());

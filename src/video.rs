@@ -5,6 +5,7 @@ type FrameResult = Result<ColorImage, String>;
 #[derive(Clone, PartialEq)]
 pub enum Source {
     File(PathBuf),
+    Selected(String,u16),
     Missing(Id),
     Catalog(String, String, String, String, u16),
 }
@@ -33,6 +34,7 @@ fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error
     Ok((reader, pic))
 }
 fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::error::Error>> {
+    if let Source::Selected(key,quality)=file{return open_clip(key,*quality,stop,at)}
     let Source::Catalog(key, title, artist, channel, quality) = file else {
         let Source::File(path) = file else {
             return Err("missing".into());
@@ -61,10 +63,11 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
     });
     let cancelled = || stop.load(std::sync::atomic::Ordering::Acquire);
     let mut seen = Vec::new();
+    let mut failed=false;
     let mut fast = 2;
     let mut fallback = Some(tx);
     while !cancelled() && begin.elapsed() < Duration::from_secs(55) {
-        if fast == 0 || begin.elapsed() >= Duration::from_secs(5) {
+        if fast == 0 || begin.elapsed() >= Duration::from_secs(2) {
             if let Some(sender) = fallback.take() {
                 let query = song.clone();
                 thread::spawn(move || {
@@ -99,10 +102,10 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
             {
                 return Err(e)
             }
-            Err(_) => continue,
+            Err(_) => {failed=true;continue},
         }
     }
-    Err("Video no disponible".into())
+    Err(if failed{"No se pudo abrir el MP4"}else{"Sin coincidencia de video"}.into())
 }
 fn open_clip(
     clip: &str,
@@ -205,9 +208,18 @@ impl Video {
                         Ok(())
                     };
                     let started = Instant::now();
-                    if run().is_err() {
+                    if let Err(e)=run() {
+                        let message=match e.to_string().as_str(){
+                            stream::MISSING=>"Falta el motor de video",
+                            stream::LOGIN|stream::RESTRICTED=>"El proveedor restringió el video",
+                            stream::RATE=>"El proveedor pide esperar",
+                            stream::OFFLINE=>"Se interrumpió la conexión",
+                            "Sin coincidencia de video"=>"Sin coincidencia de video",
+                            "No se pudo abrir el MP4"=>"No se pudo abrir el MP4",
+                            _=>"No se pudo leer el video",
+                        };
                         audio_cache::log("video", started, "sin imagen");
-                        let _ = results.send(Err("Video no disponible".into()));
+                        let _ = results.send(Err(message.into()));
                         wake.request_repaint();
                     }
                 });
@@ -234,8 +246,8 @@ impl Video {
         }
         for result in receive.try_iter() {
             match result {
-                Err(_) => {
-                    self.fail();
+                Err(reason) => {
+                    self.fail();self.error=Some(reason);
                     return;
                 }
                 Ok(img) => {
@@ -383,12 +395,14 @@ mod native {
             unsafe {
                 let delta = target - self.last.unwrap_or(0.);
                 if delta < -0.14 || (delta > 1.25 && !self.ended) {
-                    self.reader.SetCurrentPosition(
+                    let seek=self.reader.SetCurrentPosition(
                         &GUID::zeroed(),
                         &PROPVARIANT::from((target * 10_000_000.) as i64),
-                    )?;
-                    self.last = None;
-                    self.ended = false;
+                    );
+                    if seek.is_ok(){
+                        self.last=None;self.ended=false;
+                    }else if delta<0.||delta>8.{seek?}
+                    // A short initial offset can also be decoded sequentially.
                 }
                 if self.ended || self.last.is_some_and(|t| t >= target) {
                     return Ok(None);
@@ -489,4 +503,24 @@ fn stalled_video_releases_pending_requests() {
     v.failed_at = Some(Instant::now() - Duration::from_secs(3));
     assert_eq!(v.badge(&ctx), None);
     assert!(v.error.is_some() && v.stop.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+pub fn selected_id(input:&str)->Option<String>{
+    let input=input.trim();
+    if catalog::valid_id(input){return Some(input.into())}
+    let url=url::Url::parse(input).ok()?;
+    if url.scheme()!="https"||url.port().is_some()||!url.username().is_empty()||url.password().is_some(){return None}
+    let key=match url.domain()?{
+        "youtu.be"=>url.path().strip_prefix('/')?.to_owned(),
+        "youtube.com"|"www.youtube.com"|"m.youtube.com"|"music.youtube.com" if url.path()=="/watch"=>url.query_pairs().find(|(k,_)|k=="v")?.1.into_owned(),
+        _=>return None
+    };
+    catalog::valid_id(&key).then_some(key)
+}
+#[test]
+fn user_selected_clip_is_only_an_id(){
+    for s in ["abcdefghijk","https://youtu.be/abcdefghijk?si=xx","https://www.youtube.com/watch?v=abcdefghijk&t=120"]{
+        assert_eq!(selected_id(s).as_deref(),Some("abcdefghijk"));
+    }
+    for s in ["https://127.0.0.1/watch?v=abcdefghijk","http://youtu.be/abcdefghijk","https://youtube.com.evil.org/watch?v=abcdefghijk","file:///test.mp4"]{assert!(selected_id(s).is_none())}
 }

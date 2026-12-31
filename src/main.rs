@@ -93,8 +93,9 @@ fn icon() -> IconData {
 mod desktop;
 mod raster;
 #[cfg(windows)]
+mod smtc;
+#[cfg(windows)]
 mod taskbar;
-#[cfg(windows)] mod smtc;
 fn main() -> Result<(), winit::error::EventLoopError> {
     let exit = desktop::run();
     extractor_service::shutdown();
@@ -458,6 +459,7 @@ impl App {
             }) {
                 let extra = self.db.extras.entry(id).or_default();
                 if ext == "mp4" {
+                    self.gallery.reset_clip();
                     extra.video_id = None;
                     extra.clip = Some(file)
                 } else {

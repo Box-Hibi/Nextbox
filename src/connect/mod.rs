@@ -15,14 +15,14 @@ use std::{
     },
 };
 pub(crate) mod actions;
-mod server;
-mod discovery;
-mod pairing;
-mod v2;
-mod files;
 mod commands;
+mod discovery;
+mod files;
+mod pairing;
+mod server;
 #[cfg(test)]
 mod tests;
+mod v2;
 const PORT: u16 = 9473;
 fn secret() -> String {
     let mut b = [0; 32];
@@ -52,9 +52,12 @@ struct Config {
     previous: Vec<(Ipv4Addr, Vec<u8>)>,
     key: Vec<u8>,
     peers: Vec<String>,
-    #[serde(default)] names: HashMap<String,String>,
-    #[serde(default)] routed: bool,
-    #[serde(default)] adapter: String,
+    #[serde(default)]
+    names: HashMap<String, String>,
+    #[serde(default)]
+    routed: bool,
+    #[serde(default)]
+    adapter: String,
 }
 impl Config {
     // Android pins the DER certificate, including its IP SAN. Restore it verbatim
@@ -66,7 +69,8 @@ impl Config {
         let key = if self.key.is_empty() {
             self.previous.clear();
             self.cert.clear();
-            self.peers.clear(); self.names.clear();
+            self.peers.clear();
+            self.names.clear();
             rcgen::KeyPair::generate()?
         } else {
             rcgen::KeyPair::try_from(self.key.as_slice())?
@@ -93,9 +97,17 @@ impl Config {
         vault::save(path, &serde_json::to_vec(self).unwrap()).is_ok()
     }
 }
+// Reuse the private key and IP certificates. Test phones require their own approval.
+pub(crate) fn copy_identity(from:&std::path::Path,to:&std::path::Path){
+    if let Some(mut c)=vault::read(from).ok().and_then(|b|serde_json::from_slice::<Config>(&b).ok()){
+        if pairing::identity(&c).is_none(){return}
+        c.names.clear();c.peers.clear();c.enabled=false;c.routed=false;
+        c.save(to);
+    }
+}
 struct Pending {
     name: String,
-    serial:u64,
+    serial: u64,
     from: Ipv4Addr,
     until: Instant,
     accept: mpsc::Sender<bool>,
@@ -109,16 +121,20 @@ struct Shared {
     state: String,
     event: String,
     window: Option<pairing::Window>,
-    files:files::Control,
-    diagnostic:String,
+    files: files::Control,
+    diagnostic: String,
+    offers:HashMap<u64,Value>,
 }
 impl Shared {
     fn revoke(&mut self, peer: &str) -> bool {
-        let old = self.config.peers.clone(); let names=self.config.names.clone(); self.config.names.remove(peer);
+        let old = self.config.peers.clone();
+        let names = self.config.names.clone();
+        self.config.names.remove(peer);
         self.config.peers.retain(|x| x != peer);
         self.active.remove(peer);
         if !self.config.save(&self.path) {
-            self.config.peers = old;self.config.names=names;
+            self.config.peers = old;
+            self.config.names = names;
             return false;
         }
         true
@@ -145,13 +161,15 @@ struct Link {
     stop: Arc<AtomicBool>,
     rx: Receiver<Request>,
     address: Ipv4Addr,
-    advert:Option<discovery::Advert>,
-    mask:Ipv4Addr,
+    advert: Option<discovery::Advert>,
+    mask: Ipv4Addr,
 }
 impl Drop for Link {
     fn drop(&mut self) {
         self.stop.store(true, Relaxed);
-        if let Ok(mut h)=self.hub.try_lock(){h.active.clear();}
+        if let Ok(mut h) = self.hub.try_lock() {
+            h.active.clear();
+        }
     }
 }
 struct Request {
@@ -166,10 +184,10 @@ pub struct Connect {
     done: Option<(mpsc::SyncSender<Request>, Receiver<Request>)>,
 
     pub online: bool,
-    check:Option<Instant>,
-    wall:Option<std::time::SystemTime>,
-    retry:bool,
-    legacy:bool,
+    check: Option<Instant>,
+    wall: Option<std::time::SystemTime>,
+    retry: bool,
+    legacy: bool,
     link: Option<Link>,
     path: Option<PathBuf>,
     address: Option<Ipv4Addr>,
@@ -181,7 +199,10 @@ pub struct Connect {
     pub ordered: Option<Vec<Id>>,
 }
 fn addresses() -> Vec<(Ipv4Addr, Ipv4Addr)> {
-    discovery::interfaces().into_iter().map(|(ip,m,_,_)|(ip,m)).collect()
+    discovery::interfaces()
+        .into_iter()
+        .map(|(ip, m, _, _)| (ip, m))
+        .collect()
 }
 impl Connect {
     pub fn init(base: Option<&PathBuf>, ctx: &Context) -> Self {
@@ -211,44 +232,75 @@ impl Connect {
             return;
         };
         let ips = discovery::interfaces();
-        let pick=ips.iter().find(|v|Some(v.0)==self.address && (c.ip!=self.address || c.adapter.is_empty() || v.2==c.adapter))
-            .or_else(|| ips.iter().find(|v|!v.3 && !c.adapter.is_empty() && v.2==c.adapter));
-        let Some((ip,mask,name,_))=pick.cloned() else {
-            self.fail="La interfaz anterior no está disponible. Elige tu red local.".into();
-            self.retry=c.enabled;return
+        let pick = ips
+            .iter()
+            .find(|v| {
+                Some(v.0) == self.address
+                    && (c.ip != self.address || c.adapter.is_empty() || v.2 == c.adapter)
+            })
+            .or_else(|| {
+                ips.iter()
+                    .find(|v| !v.3 && !c.adapter.is_empty() && v.2 == c.adapter)
+            });
+        let Some((ip, mask, name, _)) = pick.cloned() else {
+            self.fail = "La interfaz anterior no está disponible. Elige tu red local.".into();
+            self.retry = c.enabled;
+            return;
         };
-        c.adapter=name;
-        self.retry=true;
+        c.adapter = name;
+        self.retry = true;
         self.address = Some(ip);
         match Link::start(ip, mask, c, self.path.clone().unwrap(), ctx.clone()) {
-            Ok(link) => {self.link = Some(link);self.retry=false;},
+            Ok(link) => {
+                self.link = Some(link);
+                self.retry = false;
+            }
             Err(_) => {
                 self.fail =
                     "No se pudo activar. Revisa la red, el puerto 9473 y los permisos.".into()
             }
         }
     }
-    fn network_tick(&mut self,ctx:&Context){
-        if cfg!(test) || (self.link.is_none() && !self.retry){return}
-        let now=std::time::SystemTime::now();
-        let resumed=self.wall.replace(now).is_some_and(|t| now.duration_since(t).unwrap_or_default().as_secs()>30);
+    fn network_tick(&mut self, ctx: &Context) {
+        if cfg!(test) || (self.link.is_none() && !self.retry) {
+            return;
+        }
+        let now = std::time::SystemTime::now();
+        let resumed = self
+            .wall
+            .replace(now)
+            .is_some_and(|t| now.duration_since(t).unwrap_or_default().as_secs() > 30);
         ctx.request_repaint_after(Duration::from_secs(8));
-        if !resumed && self.check.is_some_and(|t|t.elapsed()<Duration::from_secs(7)){return}
-        self.check=Some(Instant::now());
-        if let Some(l)=&mut self.link{
-            if discovery::interfaces().iter().any(|v|v.0==l.address && v.1==l.mask && v.2==l.hub.lock().unwrap().config.adapter) {
-                if resumed||l.advert.is_none(){
-                    l.advert=None;
-                    l.advert=pairing::identity(&l.hub.lock().unwrap().config).and_then(|id|discovery::advertise(l.address,&id));
+        if !resumed
+            && self
+                .check
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(7))
+        {
+            return;
+        }
+        self.check = Some(Instant::now());
+        if let Some(l) = &mut self.link {
+            if discovery::interfaces().iter().any(|v| {
+                v.0 == l.address && v.1 == l.mask && v.2 == l.hub.lock().unwrap().config.adapter
+            }) {
+                if resumed || l.advert.is_none() {
+                    l.advert = None;
+                    l.advert = pairing::identity(&l.hub.lock().unwrap().config)
+                        .and_then(|id| discovery::advertise(l.address, &id));
                 }
-                if resumed {self.hide_code();}
-                return
+                if resumed {
+                    self.hide_code();
+                }
+                return;
             }
-            self.link=None;self.done=None;self.qr=None;self.online=false;
+            self.link = None;
+            self.done = None;
+            self.qr = None;
+            self.online = false;
         }
         self.start(ctx);
     }
-    pub fn settings(&mut self, ui: &mut Ui) {
+    pub fn settings(&mut self, ui: &mut Ui,lists:&[library::Playlist]) {
         let context = ui.ctx().clone();
         let ctx = &context;
         ui.horizontal(|ui| {
@@ -326,14 +378,18 @@ impl Connect {
         if self.link.is_none() {
             let ips = addresses();
             if !ips.iter().any(|a| Some(a.0) == self.address) {
-                self.address = ips.first().map(|a| a.0)
+                self.address = discovery::interfaces().iter().find(|i|!i.3).map(|a| a.0)
             }
             ui.horizontal_wrapped(|ui| {
                 for (ip, _, name, virt) in discovery::interfaces() {
                     if action(
                         ui,
                         icons::DESKTOP,
-                        &format!("{ip} · {}{}",name.chars().take(20).collect::<String>(),if virt{" (virtual)"}else{""}),
+                        &format!(
+                            "{ip} · {}{}",
+                            name.chars().take(20).collect::<String>(),
+                            if virt { " (virtual)" } else { "" }
+                        ),
                         self.address == Some(ip),
                     ) {
                         self.address = Some(ip)
@@ -374,7 +430,8 @@ impl Connect {
             });
             drop(h);
             if disable {
-                self.retry=false; self.done = None;
+                self.retry = false;
+                self.done = None;
                 self.results.clear();
                 self.link = None;
                 self.qr = None;
@@ -393,7 +450,8 @@ impl Connect {
                 ui.group(|ui| {
                     ui.strong(format!(
                         "¿Vincular {} ({})? · {} s",
-                        p.name, p.from,
+                        p.name,
+                        p.from,
                         p.until.saturating_duration_since(Instant::now()).as_secs() + 1
                     ));
                     ui.horizontal(|ui| {
@@ -406,9 +464,19 @@ impl Connect {
                 });
                 ctx.request_repaint_after(Duration::from_millis(300));
             } else {
-                if ui.checkbox(&mut self.legacy,"QR anterior · Android beta 33 (v1)").changed(){self.qr=None; h.window=None;h.qr=None;}
-                if let Some(w)=h.window.as_ref().filter(|w|w.live()){
-                    ui.horizontal_wrapped(|ui|{ui.label("Código de vinculación");ui.label(RichText::new(&w.code).size(32.).monospace().color(c));});
+                if ui
+                    .checkbox(&mut self.legacy, "QR anterior · Android beta 33 (v1)")
+                    .changed()
+                {
+                    self.qr = None;
+                    h.window = None;
+                    h.qr = None;
+                }
+                if let Some(w) = h.window.as_ref().filter(|w| w.live()) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Código de vinculación");
+                        ui.label(RichText::new(&w.code).size(32.).monospace().color(c));
+                    });
                 }
                 let ttl = h.qr.as_ref().map_or(0, |v| {
                     v.1.saturating_duration_since(Instant::now())
@@ -417,7 +485,8 @@ impl Connect {
                 });
                 if ttl == 0 {
                     self.qr = None;
-                    h.qr = None; h.window=None;
+                    h.qr = None;
+                    h.window = None;
                 }
                 let mut issue = false;
                 if let Some(q) = &self.qr {
@@ -439,7 +508,8 @@ impl Connect {
                                 ui.add_space(6.);
                                 issue = action(ui, icons::ARROW_CLOCKWISE, "Renovar QR", true);
                                 if action(ui, icons::X, "Anular código", false) {
-                                    h.qr = None; h.window=None;
+                                    h.qr = None;
+                                    h.window = None;
                                 }
                             });
                         });
@@ -463,15 +533,41 @@ impl Connect {
                 if h.pending.is_none() && h.config.peers.len()<12 && action(ui,icons::QR_CODE,"Generar otro QR",true){self.issue(ctx,&mut h);ctx.request_repaint();}
             });
             ui.separator();
-            files::settings(ui,&mut h,ctx);
-            ui.strong(format!("Conectados · {}   /   Recordados · {}",h.active.len(),h.config.peers.len()));
+            files::settings(ui, &mut h, ctx);
+            if !lists.is_empty(){
+                let phones:Vec<_>=h.active.iter().filter_map(|(k,serial)|Some((*serial,h.config.names.get(k)?.clone()))).collect();
+                for (serial,name) in phones{
+                    ui.collapsing(format!("Compartir playlist con {name}"),|ui|{
+                        if h.offers.contains_key(&serial){ui.weak("Enviando invitación…");}
+                        else{for (i,list) in lists.iter().enumerate().filter(|(_,l)|!l.ids.is_empty()){
+                            if ui.button(format!("{}   ·   {} canciones",list.name,list.ids.len())).clicked(){
+                                h.offers.insert(serial,json!({"version":2,"type":"event","event":"playlistOffered","payload":{"playlistId":i,"name":list.name,"count":list.ids.len()}}));
+                                self.fail.clear();
+                            }
+                        }}
+                    });
+                }
+            }
+            ui.strong(format!(
+                "Conectados · {}   /   Recordados · {}",
+                h.active.len(),
+                h.config.peers.len()
+            ));
             if h.config.peers.is_empty() {
                 ui.weak("Aún no hay teléfonos vinculados.");
             }
             ScrollArea::vertical().max_height(80.).show(ui, |ui| {
                 for peer in h.config.peers.clone() {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(format!("{} · {}",h.config.names.get(&peer).map(String::as_str).unwrap_or("Android v1"), &peer[..6]));
+                        ui.label(format!(
+                            "{} · {}",
+                            h.config
+                                .names
+                                .get(&peer)
+                                .map(String::as_str)
+                                .unwrap_or("Android v1"),
+                            &peer[..6]
+                        ));
                         if h.active.contains_key(&peer)
                             && action(ui, icons::POWER, "Desconectar", false)
                         {
@@ -496,11 +592,15 @@ impl Connect {
             return;
         }
         self.fail.clear();
-        h.window=None;
-        let data = if self.legacy {make_qr(h)}else{
-            let window=pairing::Window::new();
+        h.window = None;
+        let data = if self.legacy {
+            make_qr(h)
+        } else {
+            let window = pairing::Window::new();
             let text=json!({"format":"nextbox-connect-2","host":h.config.ip,"port":PORT,"deviceId":pairing::identity(&h.config),"code":window.code,"sha256":hash(&h.config.cert)}).to_string();
-            h.qr=Some((String::new(),window.until));h.window=Some(window);text
+            h.qr = Some((String::new(), window.until));
+            h.window = Some(window);
+            text
         };
         if let Ok(code) = qrcode::QrCode::new(data.as_bytes()) {
             let w = code.width();
@@ -522,7 +622,8 @@ impl Connect {
         if let Some(l) = &self.link {
             let mut h = l.hub.lock().unwrap();
             h.qr = None;
-            h.pending = None; h.window=None;
+            h.pending = None;
+            h.window = None;
         }
     }
 }
@@ -560,7 +661,7 @@ impl Connect {
             let hub = link.hub.clone();
             let mut h = hub.lock().unwrap();
             if let Some(p) = h.pending.as_ref().filter(|p| p.until > Instant::now()) {
-                ui.label(format!("Solicitud de {} · {}",p.name, p.from));
+                ui.label(format!("Solicitud de {} · {}", p.name, p.from));
                 ui.horizontal(|ui| {
                     for (name, yes) in [("Permitir", true), ("Rechazar", false)] {
                         if action(ui, if yes { icons::CHECK } else { icons::X }, name, yes) {
@@ -574,7 +675,9 @@ impl Connect {
                 });
                 if ttl > 0 {
                     ui.vertical_centered(|ui| {
-                        if let Some(w)=&h.window{ui.heading(&w.code);}
+                        if let Some(w) = &h.window {
+                            ui.heading(&w.code);
+                        }
                         ui.image(q);
                         ui.weak(format!("Escanea desde Android · {ttl} s"));
                         ui.strong(format!("Huella · {}", &hash(&h.config.cert)[..12]));
@@ -591,7 +694,15 @@ impl Connect {
             }
             for peer in h.config.peers.clone() {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{} · {}",h.config.names.get(&peer).map(String::as_str).unwrap_or("Android v1"), &peer[..6]));
+                    ui.label(format!(
+                        "{} · {}",
+                        h.config
+                            .names
+                            .get(&peer)
+                            .map(String::as_str)
+                            .unwrap_or("Android v1"),
+                        &peer[..6]
+                    ));
                     if h.active.contains_key(&peer) {
                         if action(ui, icons::POWER, "Desconectar", false) {
                             h.active.remove(&peer);
@@ -604,7 +715,9 @@ impl Connect {
             if action(ui, icons::POWER, "Desactivar Connect", false) {
                 h.config.enabled = false;
                 if h.config.save(&h.path) {
-                    drop(h);self.retry=false; self.done = None;
+                    drop(h);
+                    self.retry = false;
+                    self.done = None;
                     self.results.clear();
                     self.link = None;
                     self.qr = None;
@@ -617,7 +730,7 @@ impl Connect {
         } else {
             let ips = addresses();
             if !ips.iter().any(|a| Some(a.0) == self.address) {
-                self.address = ips.first().map(|a| a.0);
+                self.address = discovery::interfaces().iter().find(|i|!i.3).map(|a| a.0);
             }
             if ips.is_empty() {
                 ui.weak("Conecta la PC a tu red local.");

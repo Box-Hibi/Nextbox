@@ -119,7 +119,10 @@ impl Default for Library {
     }
 }
 pub fn location() -> Option<PathBuf> {
-    ProjectDirs::from("", "Box-Hibi", "Nextbox").map(|d| d.data_local_dir().join("library.json"))
+    let dirs=ProjectDirs::from("", "Box-Hibi", "Nextbox")?;
+    let root=dirs.data_local_dir();
+    if env!("CARGO_PKG_VERSION_PRE").is_empty()||cfg!(test){return Some(root.join("library.json"))}
+    Some(root.join("Pruebas-Connect2").join("library.json"))
 }
 impl Library {
     pub fn register_in_feed(
