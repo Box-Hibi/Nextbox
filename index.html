@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nextbox — Tu música en Windows</title>
+<meta name="description" content="Descubre Nextbox para Windows. Escucha música, sigue las letras y explora videoclips desde tu PC.">
+<meta property="og:title" content="Nextbox para Windows">
+<meta property="og:description" content="Escucha música, sigue la letra y disfruta del videoclip en tu PC. Descarga directa de la versión de prueba para Windows x64.">
+<meta name="theme-color" content="#090f14">
+<link rel="icon" href="nextbox.svg">
+<link rel="preload" href="display.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="hero.webp" as="image">
+<link rel="stylesheet" href="page.css">
+<script defer src="page.js"></script>
+</head>
+<body>
+<svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+<symbol id="win" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M1 1h10v10H1zm12 0h10v10H13zM1 13h10v10H1zm12 0h10v10H13z"/></symbol>
+<symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4.8Q6 3 7.7 4l12 7q1.7 1 0 2l-12 7Q6 21 6 19.2Z"/></symbol>
+<symbol id="bars" viewBox="0 0 24 24"><path d="M2 10v4m5-9v14m5-17v20m5-16v12m5-9v6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+</svg>
+<main>
+<section id="inicio" class="hero" aria-label="Nextbox para Windows">
+<header>
+<a class="brand" href="#inicio"><img width="38" height="38" src="nextbox.svg" alt="">Nextbox</a>
+<nav id="menu" aria-label="Navegación principal"><a href="#inicio" aria-current="location">Inicio</a><a href="#funciones">Funciones</a><a href="#connect">Connect</a><a href="#ayuda">Ayuda</a></nav>
+<a class="pill direct" href="https://github.com/Box-Hibi/Nextbox/releases/download/windows-0.21.0-rc.2/Nextbox-0.21.0-rc.2-Windows-x64.zip" download="Nextbox-0.21.0-rc.2-Windows-x64.zip" aria-label="Descargar para Windows" title="Nextbox 0.21.0 RC2 · ZIP de 57 MB"><svg aria-hidden="true"><use href="#win"/></svg><span>Descargar<span class="platform"> para Windows</span></span></a>
+<button class="burger circle" aria-controls="menu" aria-expanded="false" aria-label="Abrir menú"><i></i><i></i></button>
+</header>
+<div class="aurora"></div>
+<h1>Nextbox</h1>
+<div class="stage" aria-hidden="true">
+<div class="fringe left"></div><div class="fringe right"></div>
+<img class="product" src="hero.webp" width="1536" height="1024" alt="" fetchpriority="high">
+</div>
+<div class="surface" aria-hidden="true"></div>
+<div class="hero-info">
+<h2>Tu música en Windows.</h2>
+<p>Escucha tus canciones, sigue la letra y mira el videoclip desde tu PC.</p>
+<button data-open="preview" class="tour"><span class="circle"><svg><use href="#play"/></svg></span>Ver la app</button>
+</div>
+<div class="lights" role="group" aria-label="Color de la portada">
+<span><svg><use href="#bars"/></svg>Ambiente</span>
+<div><button aria-label="Turquesa" title="Turquesa" style="--swatch:#61f2e2" data-color="0" aria-pressed="true"></button>
+<button aria-label="Violeta" title="Violeta" style="--swatch:#b697ff" data-color="1" aria-pressed="false"></button>
+<button aria-label="Lima" title="Lima" style="--swatch:#d2f980" data-color="2" aria-pressed="false"></button></div>
+</div>
+<a class="scroll" aria-label="Explorar funciones" href="#funciones"><span></span></a>
+</section>
+<section id="funciones" class="features dotted">
+<div class="wrap">
+<div class="heading reveal"><h2>Una canción.<br><span>Tres formas de vivirla.</span></h2>
+<p>Cambia de vista sin perder el ritmo. Pasa de la portada a la letra o abre el videoclip mientras la canción sigue sonando.</p></div>
+<div class="cards reveal" aria-live="polite">
+<button class="feature vinyl" data-feature="0" aria-label="Ver detalles de Portada"><span class="record"></span><span class="plus"><svg><use href="#plus"/></svg></span><span class="glass"><b>Portada</b>Tu cola de reproducción a la vista.</span></button>
+<button class="feature lyrics" data-feature="1" aria-label="Ver detalles de Letras"><span class="verse" aria-hidden="true">Cuando la ciudad<br><strong>baja el volumen</strong><br>sube la marea</span><span class="plus"><svg><use href="#plus"/></svg></span><span class="glass"><b>Letras</b>El verso que suena se ilumina.</span></button>
+<button class="feature clip" data-feature="2" aria-label="Ver detalles de Videoclips" hidden><span class="cinema"><svg><use href="#play"/></svg></span><span class="plus"><svg><use href="#plus"/></svg></span><span class="glass"><b>Videoclips</b>La imagen acompaña a la música.</span></button>
+</div>
+<div class="switches"><button class="circle prev" aria-label="Vista anterior"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button><button class="circle next" aria-label="Vista siguiente"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button><div class="ticks" aria-hidden="true"><i class="current"></i><i></i><i></i></div></div>
+</div>
+</section>
+<section class="appview" id="escritorio">
+<div class="wrap reveal">
+<h2>Tu biblioteca, <span>en primer plano.</span></h2>
+<p>Encuentra artistas, guarda tus favoritas y elige qué suena después.</p>
+<button class="window" data-open="preview" aria-label="Ampliar captura de Nextbox"><img src="nextbox-pc.webp" width="1280" height="672" loading="lazy" alt="Inicio de Nextbox con recomendaciones, reproductor y cola"><span class="plus"><svg><use href="#plus"/></svg></span></button>
+</div>
+</section>
+<section id="connect" class="connect">
+<div class="wrap">
+<div class="connectcopy reveal">
+<div class="flag"><span></span>En pruebas</div>
+<h2>Nextbox<br><span>Connect</span></h2>
+<p>Controla la música de tu PC desde Android por la red local. Cambia de canción, ajusta el volumen y comparte playlists.</p>
+<button class="pill" data-open="pair">Cómo vincular mi teléfono</button>
+</div>
+<div aria-hidden="true" class="devices reveal">
+<div class="orbit"></div><div class="monitor"><img loading="lazy" src="nextbox-pc.webp" width="1280" height="672" alt=""></div>
+<div class="phone"><i></i><img src="nextbox.svg" alt=""><div class="wave"></div><div class="keys"><span>ı◂</span><svg><use href="#play"/></svg><span>▸ı</span></div></div>
+</div></div>
+</section>
+<section class="faq dotted" id="ayuda">
+<div class="wrap reveal">
+<div><h2>¿Alguna <span>duda?</span></h2><a target="_blank" rel="noopener" class="community" href="https://discord.gg/4eFGkYukW4"><img src="discord.png" width="24" height="24" alt="">Comunidad de Discord</a></div>
+<div class="questions">
+<details><summary>¿Qué versión de Windows necesito?</summary><p>Nextbox funciona en Windows 10 y 11 de 64 bits. Para reproducir videoclips necesitas Media Foundation. En las ediciones N de Windows puedes instalar el paquete de características multimedia.</p></details>
+<details><summary>¿Cómo instalo Nextbox?</summary><p>Pulsa <a class="direct" href="https://github.com/Box-Hibi/Nextbox/releases/download/windows-0.21.0-rc.2/Nextbox-0.21.0-rc.2-Windows-x64.zip" download="Nextbox-0.21.0-rc.2-Windows-x64.zip">Descargar para Windows</a> para obtener la versión de prueba 0.21.0 RC2. Cierra Nextbox, extrae todo el ZIP en una carpeta nueva y abre <strong>Nextbox.exe</strong>. Mantén la carpeta <strong>motor</strong> junto al ejecutable. Todas las DLL necesarias vienen incluidas.</p></details>
+<details><summary>¿Por qué no aparece un videoclip?</summary><p>La vista Video busca una coincidencia por título y artista. Si el proveedor no tiene un clip disponible, la canción sigue sonando. También puedes arrastrar un MP4 H.264 propio al reproductor ampliado.</p></details>
+<details><summary>¿Cómo muestro mi perfil de Discord?</summary><p>En la RC2, abre Discord de escritorio e inicia sesión. En Nextbox entra en Ajustes, abre Discord y pulsa Vincular. Una vez confirmado tu perfil, puedes desactivar la actividad de escucha sin desvincular la cuenta.</p></details>
+</div>
+</div>
+</section>
+</main>
+<footer class="dotted">
+<div class="wrap"><div class="closing"><a class="brand" href="#inicio"><img width="38" height="38" src="nextbox.svg" alt="">Nextbox</a><a class="pill direct" href="https://github.com/Box-Hibi/Nextbox/releases/download/windows-0.21.0-rc.2/Nextbox-0.21.0-rc.2-Windows-x64.zip" download="Nextbox-0.21.0-rc.2-Windows-x64.zip" aria-label="Descargar para Windows" title="Nextbox 0.21.0 RC2 · ZIP de 57 MB"><svg aria-hidden="true"><use href="#win"/></svg><span>Descargar<span class="platform"> para Windows</span></span></a></div>
+<p class="build">Versión de prueba 0.21.0 RC2 · Windows 10 y 11 de 64 bits · ZIP de 57 MB</p><div class="endlinks"><span>© 2026 Nextbox</span><a href="#inicio">Volver al inicio</a><a href="https://github.com/Box-Hibi/Nextbox" rel="noopener" target="_blank">GitHub</a><a href="https://discord.gg/4eFGkYukW4" rel="noopener" target="_blank">Discord</a></div></div>
+<div class="footname" aria-hidden="true">Nextbox</div>
+</footer>
+<dialog id="preview" aria-labelledby="previewTitle"><button class="circle close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button><h2 id="previewTitle">Nextbox en tu PC</h2><img src="nextbox-pc.webp" alt="Vista de inicio del reproductor de Nextbox en Windows" width="1280" height="672"><div class="previewfoot"><p>Inicio, recomendaciones y cola de reproducción.</p><a class="pill direct" href="https://github.com/Box-Hibi/Nextbox/releases/download/windows-0.21.0-rc.2/Nextbox-0.21.0-rc.2-Windows-x64.zip" download="Nextbox-0.21.0-rc.2-Windows-x64.zip" aria-label="Descargar para Windows" title="Nextbox 0.21.0 RC2 · ZIP de 57 MB"><svg aria-hidden="true"><use href="#win"/></svg><span>Descargar<span class="platform"> para Windows</span></span></a></div></dialog>
+<dialog id="pair" aria-labelledby="pairTitle"><button class="circle close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button><h2 id="pairTitle">Vincula tu teléfono</h2><p>Para probar Connect 2.0 necesitas la RC2 de Windows y una versión de Android compatible con el protocolo 2.</p>
+<ol><li>Conecta el teléfono y la PC a la misma red privada. La PC puede usar Ethernet.</li><li>En Windows abre Ajustes, entra en Nextbox Connect, activa la red y pulsa Vincular teléfono.</li><li>En Android elige tu PC y escribe el código de seis dígitos antes de que pasen 60 segundos. También puedes escanear el QR.</li><li>Comprueba el nombre del teléfono y acepta la solicitud en Windows.</li></ol>
+<p>Si usas Android 2.1.0 beta 33, elige el QR anterior de compatibilidad.</p><a class="pill direct" href="https://github.com/Box-Hibi/Nextbox/releases/download/windows-0.21.0-rc.2/Nextbox-0.21.0-rc.2-Windows-x64.zip" download="Nextbox-0.21.0-rc.2-Windows-x64.zip" aria-label="Descargar para Windows" title="Nextbox 0.21.0 RC2 · ZIP de 57 MB"><svg aria-hidden="true"><use href="#win"/></svg><span>Descargar<span class="platform"> para Windows</span></span></a></dialog>
+<dialog id="featureInfo" aria-labelledby="featureTitle"><button class="circle close" aria-label="Cerrar"><svg><use href="#cross"/></svg></button><h2 id="featureTitle"></h2><p></p><button class="pill" data-open="preview">Ver la app</button></dialog>
+</body></html>
