@@ -142,7 +142,7 @@ pub(crate) struct Account {
     pub username: String,
     avatar_url: String,
 }
-fn account(u: &Value) -> Option<Account> {
+pub(crate) fn account(u: &Value) -> Option<Account> {
     let id = u["id"].as_str()?.parse::<u64>().ok()?;
     let username = label(u["username"].as_str()?);
     if id == 0 || username.is_empty() {

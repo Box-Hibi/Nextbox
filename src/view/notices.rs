@@ -181,6 +181,9 @@ impl App {
             ui.painter().circle_filled(pos2(x + 7., 22.), 3.5, accent());
         }
         if hit {
+            if !cfg!(test) {
+                self.updates.check_on_open(ui.ctx());
+            }
             inbox.open = true;
             inbox.pending = None;
             if inbox.rx.is_none() && inbox.last.is_some_and(|t| t.elapsed().as_secs() > 30) {

@@ -354,7 +354,20 @@ fn discord_panel_fits_and_uses_bundled_mark() {
     let ctx = Context::default();
     let mut app = App::new(&ctx, None, vec![]);
     app.db.discord = true;
-    app.now.live = Some("Emisora de prueba".into());
+    app.presence.profile = discord::account(&serde_json::json!({
+        "id": "123", "username": "usuario_de_prueba", "global_name": "Nombre largo ".repeat(8)
+    }));
+    app.presence.state = discord::State::Accepted;
+    app.db.tracks.push(Track {
+        path: "music.wav".into(),
+        title: "Una canción de prueba ".repeat(6),
+        artist: "Artista".into(),
+        album: String::new(),
+        seconds: 232,
+    });
+    app.now.id = Some(0);
+    app.now.duration = 232.;
+    app.now.pos = 92.;
     app.now.playing = true;
     for w in [472., 740., 980.] {
         let input = RawInput {
@@ -363,9 +376,15 @@ fn discord_panel_fits_and_uses_bundled_mark() {
         };
         let output = ctx.run(input, |ctx| {
             CentralPanel::default().show(ctx, |ui| {
-                ui.set_width(w);
-                app.discord_panel(ui, ctx);
-                assert!(ui.min_rect().width() <= w + 1.);
+                // CentralPanel fills the window. Measure the actual settings column.
+                let bounds = rect(12., 12., w, 680.);
+                let mut body = panel(ui, bounds);
+                body.spacing_mut().item_spacing.y = 14.;
+                prefs::style(&mut body);
+                app.discord_panel(&mut body, ctx);
+                let used = body.min_rect();
+                assert!(used.width() <= w + 1., "{used:?} in {bounds:?}");
+                assert!(used.height() <= bounds.height());
             });
         });
         assert!(!output.shapes.is_empty());

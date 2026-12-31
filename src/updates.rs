@@ -211,6 +211,12 @@ impl Updates {
             period.saturating_sub(now.saturating_duration_since(last))
         })
     }
+    pub(crate) fn check_on_open(&mut self, ctx: &Context) {
+        let due = self.last.is_none_or(|t| t.elapsed().as_secs() >= 60);
+        if due && self.ready.is_none() && !self.exit {
+            self.run(ctx, false);
+        }
+    }
     pub(crate) fn retry(&mut self, ctx: &Context) {
         self.run(ctx, false);
     }
