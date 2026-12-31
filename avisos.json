@@ -1,5 +1,10 @@
 [
   {
+    "id": "nextbox-windows-prueba-campana-01",
+    "title": "¡Tu campana funciona! 🔔",
+    "body": "Este es un aviso de prueba de Nextbox para Windows. Si lo ves en tu bandeja, recibiste el mensaje correctamente. Gracias por probar la beta."
+  },
+  {
     "id": "nextbox-windows-0.19.0",
     "title": "Nextbox 0.19.0 disponible",
     "body": "Ya está disponible la nueva beta de Nextbox para Windows. Incluye actualizaciones dentro de la aplicación sin cuenta de GitHub, actividad opcional de Discord y mejoras de reproducción. Algunas integraciones siguen en desarrollo. Puedes reportar errores desde Ajustes → Discord."
