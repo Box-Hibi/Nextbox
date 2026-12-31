@@ -1499,7 +1499,7 @@ dependencies = [
 
 [[package]]
 name = "nextbox"
-version = "0.21.1-rc.3"
+version = "0.21.1-rc.4"
 dependencies = [
  "base64",
  "chrono",

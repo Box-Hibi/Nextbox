@@ -71,7 +71,7 @@ impl Warm {
         None
     }
     pub fn matches(&self, id: &str, eco: bool) -> bool {
-        self.key == id && self.eco == eco && self.since.elapsed() < Duration::from_secs(240)
+        self.key == id && self.eco == eco && self.since.elapsed() < Duration::from_secs(480)
     }
     pub fn new(key: String, eco: bool, fast: bool) -> Self {
         let stop = Arc::new(AtomicBool::new(false));

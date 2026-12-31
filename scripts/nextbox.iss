@@ -1,7 +1,7 @@
 [Setup]
 AppId=Box-Hibi.Nextbox.PlaybackTest
 AppName=Nextbox Prueba
-AppVersion=0.21.1-rc.3
+AppVersion=0.21.1-rc.4
 AppPublisher=Box-Hibi
 DefaultDirName={localappdata}\Programs\Nextbox Prueba
 DisableDirPage=yes

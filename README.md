@@ -2,7 +2,7 @@
 
 Ajustes → Sonido → Reproducción más rápida permite precargar hasta 64 KiB comprimidos de la próxima canción. El modo normal se conserva por defecto. Para Connect usa la beta Android 36 con QR o código de seis dígitos. Para la beta 35 y anteriores activa el QR de compatibilidad.
 
-Prueba 0.21.1-rc.3 para Windows 10 y 11 de 64 bits. Abre Nextbox-Setup.exe para instalar Nextbox Prueba en paralelo. Usa una copia independiente de la biblioteca.
+Prueba 0.21.1-rc.4 para Windows 10 y 11 de 64 bits. Abre Nextbox-Setup.exe para instalar Nextbox Prueba en paralelo. Usa una copia independiente de la biblioteca.
 
 ## Instalación
 

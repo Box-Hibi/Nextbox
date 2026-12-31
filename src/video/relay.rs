@@ -86,6 +86,54 @@ impl Relay {
         Ok(Self { url, closed })
     }
 }
+fn redirect(current: &str, location: &str) -> Option<String> {
+    let base = url::Url::parse(current).ok()?;
+    let next = base.join(location).ok()?;
+    if next == base || next.fragment().is_some() { return None; }
+    #[cfg(test)]
+    if base.host_str()==Some("127.0.0.1") && next.origin()==base.origin() {
+        return Some(next.to_string());
+    }
+    stream::permitted(next.as_str()).then(|| next.to_string())
+}
+
+#[test]
+fn redirects_keep_public_https_origin_policy() {
+    let base = "https://r1.googlevideo.com/a";
+    assert!(redirect(base,"https://r2.googlevideo.com/b").is_some());
+    for dest in ["http://r1.googlevideo.com/b","https://googlevideo.com.example.org/b",
+                 "http://127.0.0.1/test","https://a@r2.googlevideo.com/x","/a","/a#frag"] {
+        assert!(redirect(base,dest).is_none());
+    }
+}
+
+#[test]
+fn redirected_video_preserves_range_and_user_agent() {
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    let link=stream::MediaLink::new(format!("http://{}/from",listener.local_addr().unwrap()),
+        &serde_json::json!({"user-agent":"video-rc4"}));
+    let server=thread::spawn(move || {
+        for path in ["/from","/to"] {
+            let (mut socket,_) = listener.accept().unwrap();
+            let headers=BufReader::new(&socket).lines().map_while(Result::ok)
+                .take_while(|s|!s.is_empty()).collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+            assert!(headers.starts_with(&format!("get {path} ")));
+            assert!(headers.contains("range: bytes=2-5") && headers.contains("user-agent: video-rc4"));
+            if path=="/from" {
+                write!(socket,"HTTP/1.1 302 Found\r\nLocation: /to\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            } else {
+                write!(socket,"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-5/7\r\nContent-Length: 4\r\nConnection: close\r\n\r\ncdef").unwrap();
+            }
+        }
+    });
+    let relay=Relay::start(link,Stop::default()).unwrap();
+    let agent=ureq::AgentBuilder::new().try_proxy_from_env(false).timeout(Duration::from_secs(5)).build();
+    let r=agent.get(&relay.url).set("Range","bytes=2-5").call().unwrap();
+    assert_eq!(r.status(),206);
+    assert_eq!(r.into_string().unwrap(),"cdef");
+    server.join().unwrap();
+}
+
 fn serve(
     socket: &mut TcpStream,
     path: &str,
@@ -134,37 +182,40 @@ fn serve(
     if cancel() {
         return Ok(());
     }
-    let mut req = link.get(agent);
-    if method == "HEAD" {
-        req = req.set("Range", "bytes=0-0")
-    } else if let Some((start, end)) = range {
-        req = req.set(
-            "Range",
-            &format!(
-                "bytes={start}-{}",
-                end.map(|v| v.to_string()).unwrap_or_default()
-            ),
-        );
-    }
     let t = Instant::now();
-    let resp = match req.call() {
-        Ok(r)
-            if matches!(r.status(), 200 | 206)
-                && (stream::permitted(r.get_url()) || cfg!(test) && r.get_url() == link.url) =>
-        {
-            r
+    // Automatic redirects are off. Validate every destination before sending
+    // the same range and the permitted public headers to the next CDN host.
+    let mut target = link.clone();
+    let mut hops = 0;
+    let resp = loop {
+        if cancel() { return Ok(()); }
+        let mut req = target.get(agent);
+        if method == "HEAD" {
+            req = req.set("Range", "bytes=0-0");
+        } else if let Some((start, end)) = range {
+            req = req.set("Range", &format!("bytes={start}-{}", end.map(|v| v.to_string()).unwrap_or_default()));
         }
-        other => {
-            let detail = match other {
-                Err(ureq::Error::Status(403, _)) => "403",
-                Err(ureq::Error::Status(429, _)) => "429",
-                _ => "http",
-            };
-            audio_cache::log("video_http", t, detail);
-            return socket.write_all(
-                b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
-        }
+        let result = req.call();
+        let detail = match result {
+            Ok(r) if matches!(r.status(),200 | 206) &&
+                (stream::permitted(r.get_url()) || cfg!(test) && r.get_url()==target.url) => {
+                    if hops>0 { audio_cache::log("video_cdn", t, "ok"); }
+                    break r;
+                }
+            Ok(r) if matches!(r.status(),301|302|303|307|308) && hops<3 => {
+                if let Some(dest) = r.header("Location").and_then(|s| redirect(&target.url,s)) {
+                    hops+=1;
+                    target.url=dest;
+                    continue;
+                }
+                "redirect_denied".to_owned()
+            }
+            Err(ureq::Error::Status(status,_)) => status.to_string(),
+            Ok(r) => r.status().to_string(),
+            Err(_) => "transport".to_owned(),
+        };
+        audio_cache::log("video_http", t, &detail);
+        return socket.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     };
     let invalid = || io::Error::other("invalid video range");
     // Content-Range is exact even if the body uses chunked transfer encoding.
