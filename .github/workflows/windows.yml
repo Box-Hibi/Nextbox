@@ -46,7 +46,8 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          $test = Get-ChildItem -Path target/release/deps -File -Filter 'nextbox-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $test = Get-ChildItem -Path target/release -Recurse -File -Filter 'nextbox-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (!$test) { throw 'No se encontró el ejecutable de pruebas de Rust' }
           $p = Start-Process -FilePath $test.FullName -ArgumentList @('tests::small_window_controls_and_large_library','--exact') -NoNewWindow -PassThru
           $peak = 0
           while (!$p.HasExited) {
