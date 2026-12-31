@@ -1,5 +1,10 @@
 [
   {
+    "id": "nextbox-windows-0.20.0",
+    "title": "Nextbox 0.20.0 disponible",
+    "body": "Ya puedes ver tu foto, nombre y usuario en Ajustes → Discord y comprobar si Discord aceptó la actividad de escucha. Si aún usas la 0.19.0, ve a Ajustes → Actualizaciones → Buscar actualizaciones. Luego abre la campana y pulsa Instalar."
+  },
+  {
     "id": "nextbox-windows-prueba-campana-01",
     "title": "¡Tu campana funciona! 🔔",
     "body": "Este es un aviso de prueba de Nextbox para Windows. Si lo ves en tu bandeja, recibiste el mensaje correctamente. Gracias por probar la beta."
