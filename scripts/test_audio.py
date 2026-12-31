@@ -62,7 +62,8 @@ if __name__ == "__main__":
         assert worker.resolve(req)["bytes"] == 123
         v = worker.players[mode]
         assert v.opts["check_formats"] == "selected"
-        assert "bestvideo" in v.opts["format"] and v.opts["format"].startswith("best[ext=mp4]")
+        limit = mode[5:] or "720"
+        assert v.opts["format"] == f"bestvideo*[ext=mp4][vcodec^=avc][height<={limit}][protocol=https]"
         v.drm = True
         check_failure(req, "restricted")
-    print("PASS: progressive H264 selection, video-only fallback and restricted formats")
+    print("PASS: quality limits across muxed and video-only H264 and restricted formats")

@@ -53,7 +53,9 @@ def resolve(request):
         'offline': 'bestaudio[ext=m4a][protocol=https]',
         'm4a': 'bestaudio[ext=m4a][protocol=https]',
         'opus': 'bestaudio[ext=webm][acodec^=opus][protocol=https]',
-        **{k: f'best[ext=mp4][vcodec^=avc][height<={h}][protocol=https]/bestvideo[ext=mp4][vcodec^=avc][height<={h}][protocol=https]'
+        # Compare both kinds of H.264 tracks by quality. A small muxed file
+        # must not win solely because it also contains unused audio.
+        **{k: f'bestvideo*[ext=mp4][vcodec^=avc][height<={h}][protocol=https]'
            for k,h in [('video',720),('video480',480),('video720',720),('video1080',1080)]}
     }
     if key not in players:

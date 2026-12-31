@@ -687,3 +687,60 @@ fn handshake_failure_is_distinct_from_an_absent_client() {
     assert!(problem(&error).contains("identificador"));
     assert_ne!(problem(&error), problem(&io::ErrorKind::NotFound.into()));
 }
+
+#[cfg(all(test, windows))]
+#[test]
+fn desktop_ipc_handshake_over_windows_pipe() {
+    use std::{ffi::c_void, os::windows::io::FromRawHandle, os::windows::fs::OpenOptionsExt};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateNamedPipeW(name: *const u16, access: u32, mode: u32,
+            instances: u32, out_size: u32, in_size: u32, timeout: u32,
+            security: *const c_void) -> *mut c_void;
+    }
+    // Local, single-instance duplex byte pipe. No live Discord session required.
+    let name = format!(r"\\.\pipe\nextbox-test-{}", fastrand::u64(..));
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let handle = unsafe { CreateNamedPipeW(wide.as_ptr(), 3, 8, 1, 8192, 8192, 1000, std::ptr::null()) };
+    assert_ne!(handle as isize, -1);
+    let mut desktop = unsafe { std::fs::File::from_raw_handle(handle) };
+    let client = std::fs::OpenOptions::new().read(true).write(true)
+        .custom_flags(0x00110000).open(&name).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (events, responses) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        session(client, &rx, &mut (7, Value::Null), &|e| { let _ = events.send(e); })
+    });
+    let read = |pipe: &mut std::fs::File| {
+        let start = Instant::now();
+        let mut bytes = Vec::new();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(6), "IPC timeout");
+            let n = available(pipe).unwrap();
+            if n == 0 { std::thread::sleep(Duration::from_millis(10)); continue; }
+            let mut b = vec![0; n];
+            pipe.read_exact(&mut b).unwrap();
+            bytes.extend_from_slice(&b);
+            if let Some((op, data)) = unpack(&mut bytes).unwrap() {
+                return (op, serde_json::from_slice::<Value>(&data).unwrap());
+            }
+        }
+    };
+    let (op, hello) = read(&mut desktop);
+    assert_eq!((op, hello), (0, json!({"v":1,"client_id":APP})));
+    let ready = json!({"evt":"READY","cmd":"DISPATCH","data":{"v":1,"user":{
+        "id":"777","username":"prueba","global_name":"Perfil de prueba","avatar":"0123456789abcdef0123456789abcdef"
+    }}});
+    frame(&mut desktop,1,ready.to_string().as_bytes()).unwrap();
+    let Event::Ready(user) = responses.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no profile"); };
+    assert_eq!(user.name,"Perfil de prueba");
+    assert!(user.avatar_url.starts_with("https://cdn.discordapp.com/avatars/777/"));
+    let (op, update) = read(&mut desktop);
+    assert_eq!(op, 1);
+    assert_eq!(update["cmd"], "SET_ACTIVITY");
+    let response = json!({"cmd":"SET_ACTIVITY","nonce":update["nonce"],"data":null});
+    frame(&mut desktop,1,response.to_string().as_bytes()).unwrap();
+    assert!(matches!(responses.recv_timeout(Duration::from_secs(5)),Ok(Event::Reply(7,State::Hidden))));
+    drop(tx);
+    assert!(!worker.join().unwrap().unwrap());
+}

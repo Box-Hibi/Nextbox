@@ -310,15 +310,15 @@ fn rgb32(bytes: &[u8], pitch: usize, bottom_up: bool, width: usize, height: usiz
         let green = |y: usize| {
             let base = row(y) * pitch;
             let g = bytes[base+1];
-            (100..=160).contains(&g) && (0..32).all(|i| {
+            (78..=160).contains(&g) && (0..32).all(|i| {
                 let p = base + (i * (width - 1) / 31) * 4;
-                bytes[p] <= 4 && bytes[p+2] <= 4 && bytes[p+1].abs_diff(g) <= 3
+                bytes[p] <= 8 && bytes[p+2] <= 8 && bytes[p+1].abs_diff(g) <= 5
             })
         };
         for expected in [width * 3 / 4, width * 9 / 16] {
             if expected < height && height - expected < 16 && expected > 0
                 && green(height - 1) && !green(expected - 1)
-                && (expected..height).all(green) {
+                && (expected + 1..height).all(green) {
                 view.h = expected;
                 break;
             }
@@ -349,8 +349,14 @@ fn visible_aperture_handles_padding_in_both_orientations() {
             let base = if reversed { h - y - 1 } else { y } * pitch;
             for x in 0..w {
                 let i = base + x * 4;
-                buf[i+1] = if y >= 360 { 135 } else { 24 };
-                buf[i+2] = if y == 0 { 220 } else { 0 };
+                if y >= 360 {
+                    // Decoded zero YUV and the darker green seen in the screen capture.
+                    let bgr = if reversed { [1,89,4] } else { [0,135,0] };
+                    buf[i..i+3].copy_from_slice(&bgr);
+                } else {
+                    buf[i+1] = 24;
+                    buf[i+2] = if y == 0 { 220 } else { 0 };
+                }
             }
         }
         let mut crop = RectPx::full(w, h);
@@ -621,4 +627,18 @@ fn stalled_video_releases_pending_requests() {
     v.failed_at = Some(Instant::now() - Duration::from_secs(3));
     assert_eq!(v.badge(&ctx), None);
     assert!(v.error.is_some() && v.stop.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+#[cfg(all(test,windows))]
+#[test]
+fn local_video_and_missing_file_fallback_open_without_a_prompt() {
+    let path = PathBuf::from("fixtures/silence.mp4");
+    let stop = Stop::default();
+    for source in [
+        Source::LocalFirst(path.clone(), Box::new(Source::Missing(0))),
+        Source::LocalFirst(PathBuf::from("absent.mp4"), Box::new(Source::File(path))),
+    ] {
+        let (_, pic, _) = reader(&source, &stop, 0.0).unwrap();
+        assert_eq!(pic.size, [96,64]);
+    }
 }

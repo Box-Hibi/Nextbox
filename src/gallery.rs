@@ -1228,7 +1228,8 @@ impl App {
                     remote.id.clone(), t.title.clone(), t.artist.clone(),
                     remote.channel.clone(), self.db.player.quality,
                 ))
-            } else if mode == Mode::Video && !t.title.trim().is_empty()
+            } else if mode == Mode::Video && !self.gallery.video.has_unbound_frame()
+                && !t.title.trim().is_empty()
                 && !t.artist.trim().is_empty() && t.artist != "Artista desconocido" {
                 Some(video::Source::Catalog(
                     String::new(), t.title.clone(), t.artist.clone(),
