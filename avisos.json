@@ -1,5 +1,10 @@
 [
   {
+    "id": "nextbox-windows-0.21.0",
+    "title": "Nextbox 0.21.0 disponible",
+    "body": "Para actualizar desde la 0.20, pulsa Instalar en la campana. Si todavía no aparece, abre Ajustes → Actualizaciones → Buscar actualizaciones. Esta beta incluye las mejoras de video, Discord y los controles multimedia de Windows."
+  },
+  {
     "id": "nextbox-windows-0.20.0",
     "title": "Nextbox 0.20.0 disponible",
     "body": "Ya puedes ver tu foto, nombre y usuario en Ajustes → Discord y comprobar si Discord aceptó la actividad de escucha. Si aún usas la 0.19.0, ve a Ajustes → Actualizaciones → Buscar actualizaciones. Luego abre la campana y pulsa Instalar."
