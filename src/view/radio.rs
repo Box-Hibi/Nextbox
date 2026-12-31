@@ -87,9 +87,68 @@ impl Sun {
         s * self.s + c * self.c * (lon.to_radians() - self.lon).cos()
     }
 }
+// Indexed country mask, equirectangular, from the QGIS Natural Earth world map.
+// The index serves both hit testing and rendering. No tiles are fetched.
+// A 16x16 block of one country is shared by all matching tiles. This keeps the
+// 16384x8192 map under 10 MiB even with the index, instead of 128 MiB.
+const MAP_WIDTH: usize = 16384;
+const TILES: usize = MAP_WIDTH * MAP_WIDTH / 512;
+struct Countries {
+    codes: Vec<&'static str>,
+    blocks: Vec<u32>,
+    pixels: Vec<u8>,
+}
+impl Countries {
+    fn load() -> Self {
+        let codes = include_str!("../../assets/regions.txt").lines().collect();
+        let mut decoder =
+            flate2::read::GzDecoder::new(&include_bytes!("../../assets/regions.gz")[..]);
+        let mut raw = vec![0u8; TILES * 4];
+        decoder.read_exact(&mut raw).expect("country index");
+        let blocks: Vec<u32> = raw
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        drop(raw);
+        let mut pixels = vec![0; 256 * (1 + *blocks.iter().max().unwrap() as usize)];
+        decoder.read_exact(&mut pixels).expect("country tiles");
+        Self {
+            codes,
+            blocks,
+            pixels,
+        }
+    }
+    fn pixel(&self, x: usize, y: usize) -> u8 {
+        let offset = self.blocks[(y / 16) * (MAP_WIDTH / 16) + x / 16] as usize;
+        self.pixels[offset * 256 + (y % 16) * 16 + x % 16]
+    }
+    fn at(&self, lon: f32, lat: f32) -> u8 {
+        let x = ((lon + 180.).rem_euclid(360.) * (MAP_WIDTH as f32 / 360.)) as usize % MAP_WIDTH;
+        let y = (((90. - lat) * (MAP_WIDTH as f32 / 360.)) as usize).min(MAP_WIDTH / 2 - 1);
+        self.pixel(x, y)
+    }
+}
+fn location(uv: Vec2, angle: f32, tilt: f32) -> Option<(f32, f32)> {
+    let zz = 1. - uv.length_sq();
+    if zz < 0. {
+        return None;
+    }
+    let (st, ct) = tilt.sin_cos();
+    let lat = (-uv.y * ct + zz.sqrt() * st)
+        .clamp(-1., 1.)
+        .asin()
+        .to_degrees();
+    let lon = (uv.x.atan2(zz.sqrt() * ct + uv.y * st) - angle).to_degrees();
+    Some((lat, (lon + 180.).rem_euclid(360.) - 180.))
+}
 // Native orthographic globe. Reuse the inverse projection while only longitude changes.
 #[derive(Default)]
 struct Atlas {
+    countries: Option<Countries>,
+    selected_region: u8,
+    hover_region: u8,
+    political: bool,
+
     maps: Option<[image::RgbImage; 2]>,
     index: Vec<(usize, f32, usize, f32, f32, f32)>,
     fast: bool,
@@ -111,18 +170,24 @@ impl Atlas {
         let sun = Sun::now(now);
         let n = (r.width() * ctx.pixels_per_point())
             .clamp(240., if self.fast { 396. } else { 920. }) as usize;
-        let maps = self.maps.get_or_insert_with(|| {
-            [
-                include_bytes!("../../assets/orbe0.jpg").as_slice(),
-                include_bytes!("../../assets/orbe1.jpg").as_slice(),
-            ]
-            .map(|bytes| {
-                image::load_from_memory(bytes)
-                    .expect("embedded Earth")
-                    .into_rgb8()
-            })
-        });
-        let w = maps[0].width() as usize;
+        if !self.political && self.maps.is_none() {
+            self.maps = Some({
+                [
+                    include_bytes!("../../assets/orbe0.jpg").as_slice(),
+                    include_bytes!("../../assets/orbe1.jpg").as_slice(),
+                ]
+                .map(|bytes| {
+                    image::load_from_memory(bytes)
+                        .expect("embedded Earth")
+                        .into_rgb8()
+                })
+            });
+        }
+        let w = if self.political {
+            MAP_WIDTH
+        } else {
+            self.maps.as_ref().unwrap()[0].width() as usize
+        };
         let (st, ct) = tilt.sin_cos();
         let tau = std::f32::consts::TAU;
         let m = w as f32 / tau;
@@ -140,16 +205,26 @@ impl Atlas {
                         continue;
                     }
                     let z = zz.sqrt();
-                    let a = (v * ct + z * st).clamp(-0.99627, 0.99627);
+                    let a = (v * ct + z * st).clamp(-1., 1.);
                     let b = u.atan2(z * ct - v * st);
-                    let row =
-                        ((0.5 - a.atanh() / tau) * w as f32).clamp(0., (w - 1) as f32) as usize;
+                    let row = if self.political {
+                        ((0.5 - a.asin() * 2. / tau) * (MAP_WIDTH / 2) as f32) as usize
+                    } else {
+                        ((0.5 - a.atanh() / tau) * w as f32).clamp(0., (w - 1) as f32) as usize
+                    };
                     self.index
                         .push((y * n + x, b * m, row * w, a, (1. - a * a).sqrt(), z));
                 }
             }
         }
-        let phase = (angle, now.timestamp() / 60);
+        let phase = (
+            angle,
+            if self.political {
+                self.hover_region as i64 + 256 * self.selected_region as i64
+            } else {
+                now.timestamp() / 60
+            },
+        );
         if self.rendered != Some(phase) {
             self.rendered = Some(phase);
             let mut img = ColorImage::new([n, n], Color32::TRANSPARENT);
@@ -157,27 +232,62 @@ impl Atlas {
             let light: Vec<_> = (0..w)
                 .map(|i| sun.c * ((i as f32 - w as f32 * 0.5) / m - sun.lon).cos())
                 .collect();
-            for &(i, b, row, a, c, z) in &self.index {
-                let fx = b + dx;
-                let column = (fx as usize) % w;
-                let px = 3 * (row + column);
-                let day = (0.47 + 4.8 * (a * sun.s + c * light[column])).clamp(0., 1.);
-                let rim = (1. - z).powi(4);
-                let rgb = [0, 1, 2].map(|k| {
-                    let sample = |map: &image::RgbImage| {
-                        let a = map.as_raw()[px + k] as f32;
-                        if self.fast {
-                            return a;
-                        }
-                        let next = 3 * (row + (column + 1) % w);
-                        a + (map.as_raw()[next + k] as f32 - a) * fx.fract()
+            if self.political {
+                let data = self.countries.as_ref().unwrap();
+                let mut prev = vec![0u8; n];
+                let mut last = 0;
+                let mut prior = usize::MAX;
+                for &(i, b, row, _, _, z) in &self.index {
+                    let x = (b + dx) as usize % MAP_WIDTH;
+                    let code = data.pixel(x, (row / w).min(MAP_WIDTH / 2 - 1));
+                    let border = (last != code && prior.wrapping_add(1) == i && i % n != 0)
+                        || prev[i % n] != code;
+                    let lit =
+                        |v: u8| v != 0 && (v == self.selected_region || v == self.hover_region);
+                    let rgb = if border && zoom > 2. && (lit(code) || lit(last) || lit(prev[i % n]))
+                    {
+                        [216, 239, 255]
+                    } else if border {
+                        [22, 39, 61]
+                    } else if code == 0 {
+                        [13, 26, 45]
+                    } else if code == self.hover_region || code == self.selected_region {
+                        [107, 182, 255]
+                    } else {
+                        [145, 163, 185]
                     };
-                    let d = sample(&maps[0]);
-                    let l = sample(&maps[1]);
-                    let f = day * (d * 1.09 + 2.) + (1. - day) * l * [1.48, 1.23, 1.03][k];
-                    (f * (0.86 + 0.14 * z) + [38., 117., 192.][k] * rim + [1., 5., 11.][k]) as u8
-                });
-                img.pixels[i] = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                    let light = 0.61 + 0.39 * z;
+                    let [r, g, b] = rgb.map(|v| (v as f32 * light) as u8);
+                    img.pixels[i] = Color32::from_rgb(r, g, b);
+                    last = code;
+                    prior = i;
+                    prev[i % n] = code;
+                }
+            } else {
+                let maps = self.maps.as_ref().unwrap();
+                for &(i, b, row, a, c, z) in &self.index {
+                    let fx = b + dx;
+                    let column = (fx as usize) % w;
+                    let px = 3 * (row + column);
+                    let day = (0.47 + 4.8 * (a * sun.s + c * light[column])).clamp(0., 1.);
+                    let rim = (1. - z).powi(4);
+                    let rgb = [0, 1, 2].map(|k| {
+                        let sample = |map: &image::RgbImage| {
+                            let a = map.as_raw()[px + k] as f32;
+                            if self.fast {
+                                return a;
+                            }
+                            let next = 3 * (row + (column + 1) % w);
+                            a + (map.as_raw()[next + k] as f32 - a) * fx.fract()
+                        };
+                        let d = sample(&maps[0]);
+                        let l = sample(&maps[1]);
+                        let f = day * (d * 1.09 + 2.) + (1. - day) * l * [1.48, 1.23, 1.03][k];
+                        (f * (0.86 + 0.14 * z) + [38., 117., 192.][k] * rim + [1., 5., 11.][k])
+                            as u8
+                    });
+                    img.pixels[i] = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                }
             }
             if let Some(t) = &mut self.texture {
                 t.set(img, TextureOptions::LINEAR)
@@ -205,6 +315,10 @@ struct Station {
     countrycode: String,
     geo_lat: Option<f32>,
     geo_long: Option<f32>,
+    #[serde(default)]
+    bitrate: Option<u32>,
+    #[serde(default)]
+    tags: Option<String>,
     codec: String,
     hls: u8,
 }
@@ -279,6 +393,8 @@ pub(crate) struct Radio {
     filter: Option<String>,
     matches: Vec<usize>,
     country_menu: bool,
+    satellite: bool,
+    clicked_country: Option<String>,
 }
 #[cfg(test)]
 fn project(lat: f32, lon: f32, angle: f32) -> Option<Vec2> {
@@ -304,6 +420,9 @@ impl Radio {
         });
     }
     fn fly(&mut self, lat: f32, lon: f32, zoom: f32) {
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            return;
+        }
         self.stopped = true;
         let delta = (-lon.to_radians() - self.angle + std::f32::consts::PI)
             .rem_euclid(std::f32::consts::TAU)
@@ -377,6 +496,22 @@ impl Radio {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
         self.atlas.fast = fast;
+        if self.atlas.political == self.satellite {
+            self.atlas.political = !self.satellite;
+            self.atlas.projection = None;
+        }
+        let countries = self.atlas.countries.get_or_insert_with(Countries::load);
+        let over = hit
+            .hover_pos()
+            .and_then(|p| location((p - center) / rad, self.angle, self.tilt));
+        let code = over.map(|(lat, lon)| countries.at(lon, lat)).unwrap_or(0);
+        self.atlas.hover_region = code;
+        self.atlas.selected_region = countries
+            .codes
+            .iter()
+            .position(|a| *a == self.region)
+            .unwrap_or(0) as u8;
+        let pick = countries.codes[code as usize];
         self.atlas.draw(
             ui.ctx(),
             &p,
@@ -389,12 +524,24 @@ impl Radio {
         p.circle_stroke(center, rad, Stroke::new(1., BLUE.gamma_multiply(0.48)));
         if self.zoom > 1.4 {
             let mut labels: Vec<Rect> = Vec::new();
-            for c in CAPITALS {
+            for c in CAPITALS.iter().chain(
+                [
+                    ("EC", "Manta", -0.95, -80.72, ""),
+                    ("EC", "Guayaquil", -2.16, -79.84, ""),
+                    ("EC", "Cuenca", -2.82, -79.0, ""),
+                ]
+                .iter(),
+            ) {
                 if let Some(at) = point(c.2, c.3).filter(|pt| r.shrink(23.).contains(*pt)) {
-                    let pos = at - vec2(0., 17.);
+                    let label = if c.0 == "EC" && c.1 == "Ecuador" && self.zoom > 6. {
+                        "Quito"
+                    } else {
+                        c.1
+                    };
+                    let pos = at - vec2(0., 18.);
                     let bounds = Rect::from_center_size(
                         pos,
-                        vec2(8. * c.1.chars().count() as f32 + 8., 20.),
+                        vec2(8. * label.chars().count() as f32 + 8., 20.),
                     );
                     if labels.iter().any(|r| r.intersects(bounds)) {
                         continue;
@@ -404,7 +551,7 @@ impl Radio {
                     p.text(
                         pos,
                         Align2::CENTER_CENTER,
-                        c.1,
+                        label,
                         FontId::proportional(13.),
                         WHITE,
                     );
@@ -437,7 +584,13 @@ impl Radio {
                     } else {
                         (1.5 * self.zoom.sqrt()).min(3.3)
                     };
-                    let col = if active { AMBER } else { accent() };
+                    let col = if active {
+                        AMBER
+                    } else if self.satellite {
+                        accent()
+                    } else {
+                        WHITE
+                    };
                     p.circle_filled(at, radius * 2.6, col.gamma_multiply(0.17));
                     p.circle_filled(at, radius, col);
                     if active {
@@ -457,7 +610,29 @@ impl Radio {
             let clicked = hit.clicked();
             hit.on_hover_text(&self.rows[i].name);
             if clicked {
+                if self.region.is_empty() && self.zoom < 2. && self.rows[i].countrycode.len() == 2 {
+                    self.clicked_country = Some(self.rows[i].countrycode.clone());
+                    return None;
+                }
                 return Some(i);
+            }
+        } else if !pick.is_empty() && !hit.dragged() {
+            let clicked = hit.clicked();
+            hit.on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(format!("{} · Explorar emisoras", country(pick)));
+            if clicked {
+                if let Some((lat, lon)) = over {
+                    self.fly(
+                        lat,
+                        lon,
+                        if pick == "EC" {
+                            12.
+                        } else {
+                            self.zoom.max(3.3)
+                        },
+                    );
+                }
+                self.clicked_country = Some(pick.to_owned());
             }
         }
         None
@@ -509,6 +684,8 @@ impl App {
                     countrycode: "Personal".into(),
                     state: String::new(),
                     country: String::new(),
+                    bitrate: None,
+                    tags: None,
                     codec: "MP3".into(),
                     hls: 0,
                     geo_lat: None,
@@ -552,7 +729,7 @@ impl App {
                 }
                 surface(ui, nav);
                 glyph(ui, pos2(x + 15., top + 32.), ic::PLANET, 31., accent());
-                title(ui, x + 40., top + 32., "Orbe", 28., WHITE, w - 120.);
+                title(ui, x + 40., top + 32., "Radio", 28., WHITE, w - 120.);
                 text(
                     ui,
                     x,
@@ -645,7 +822,7 @@ impl App {
                         TextEdit::singleline(&mut radio.search)
                             .frame(false)
                             .hint_text(if radio.tab == 0 {
-                                "Emisora, provincia o país"
+                                "Emisora, género o país"
                             } else {
                                 "Buscar país"
                             })
@@ -675,6 +852,27 @@ impl App {
                         region = Some(radio.region.clone());
                     }
                     y += 43.;
+                    if nav.height() > 545. && !radio.country_menu {
+                        for (i, (label, key)) in [
+                            ("Todas", ""),
+                            ("Pop", "pop"),
+                            ("Rock", "rock"),
+                            ("Salsa", "salsa"),
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            if chip(
+                                ui,
+                                rect(x + i as f32 * (w + 4.) / 4., y, (w - 12.) / 4., 31.),
+                                label,
+                                radio.search == *key,
+                            ) {
+                                radio.search = key.to_string();
+                            }
+                        }
+                        y += 39.;
+                    }
                 }
                 if radio.country_menu {
                     ui.put(
@@ -700,7 +898,8 @@ impl App {
                         .filter(|(_, s)| {
                             query.is_empty()
                                 || fold(&format!(
-                                    "{} {} {} {} {}",
+                                    "{} {} {} {} {} {}",
+                                    s.tags.as_deref().unwrap_or_default(),
                                     s.name,
                                     s.state,
                                     country(&s.countrycode),
@@ -868,6 +1067,9 @@ impl App {
                                 sub.push_str("  ·  ");
                                 sub.push_str(&s.state);
                             }
+                            if let Some(rate) = s.bitrate.filter(|n| *n > 0) {
+                                sub.push_str(&format!("  ·  {rate} kbps"));
+                            }
                             title(
                                 ui,
                                 row.left() + 34.,
@@ -910,9 +1112,31 @@ impl App {
                 let d = (sky.width() - 20.).min(sky.height() - 116.);
                 let globe = Rect::from_center_size(sky.center() - vec2(0., 21.), Vec2::splat(d));
                 station = station.or(radio.globe(ui, globe, self.db.reduce_motion));
+
+                if let Some(code) = radio.clicked_country.take() {
+                    region = Some(code)
+                }
+
                 let mid = sky.center().x;
                 let cy = sky.top() + 21.;
                 let navbox = Rect::from_center_size(pos2(mid, cy), vec2(174., 41.));
+                if btn(
+                    ui,
+                    mid - 115.,
+                    cy,
+                    ic::GLOBE,
+                    if radio.satellite {
+                        "Ver fronteras"
+                    } else {
+                        "Vista satélite"
+                    },
+                    BLUE,
+                ) {
+                    radio.satellite = !radio.satellite;
+                }
+                if btn(ui, mid + 115., cy, ic::PLANET, "Todo el mundo", BLUE) {
+                    region = Some(String::new());
+                }
                 surface(ui, navbox);
                 for (i, (icon, tip)) in [
                     (ic::MINUS, "Alejar"),
@@ -994,7 +1218,11 @@ impl App {
                     let msg = if radio.selected.is_some() && self.now.error.is_some() {
                         "Emisora no disponible"
                     } else {
-                        "Elige una emisora"
+                        if radio.region.is_empty() && radio.zoom < 2. {
+                            "Elige un país"
+                        } else {
+                            "Elige una emisora"
+                        }
                     };
                     title(
                         ui,
@@ -1021,7 +1249,11 @@ impl App {
                 center(
                     ui,
                     pos2(mid, sky.bottom() - 6.),
-                    "Radio Browser     ·     NASA GIBS   /   Blue Marble + VIIRS",
+                    if radio.satellite {
+                        "Radio Browser  ·  NASA GIBS"
+                    } else {
+                        "Radio Browser  ·  Natural Earth"
+                    },
                     12.,
                     MIST,
                 );
@@ -1048,7 +1280,9 @@ impl App {
                 radio.region = code;
                 radio.rows.clear();
             } else {
-                if let Some(c) = CAPITALS.iter().find(|c| c.0 == code) {
+                if code == "EC" {
+                    radio.fly(-1.85, -78.65, 12.);
+                } else if let Some(c) = CAPITALS.iter().find(|c| c.0 == code) {
                     radio.fly(c.2, c.3, 3.);
                 } else if code.is_empty() {
                     radio.fly(4., -78., 1.);
@@ -1097,6 +1331,7 @@ fn earth_texture_and_atmosphere_stay_inside_globe() {
     let ctx = Context::default();
     let mut radio = Radio {
         angle: 1.2,
+        satellite: true,
         stopped: true,
         ..Default::default()
     };
@@ -1121,4 +1356,20 @@ fn earth_texture_and_atmosphere_stay_inside_globe() {
         .filter(|&&c| ((c >> 16) & 255) > 90 && ((c >> 8) & 255) > 155)
         .count();
     assert!(coast < 512 * 512 / 5, "coastline overflow {coast}");
+}
+
+#[test]
+fn map_picker_ecuador_and_ocean() {
+    let countries = Countries::load();
+    assert_eq!(countries.codes[countries.at(-78.5, -0.2) as usize], "EC");
+    assert_eq!(countries.codes[countries.at(-74.1, 4.7) as usize], "CO");
+    assert_eq!(countries.at(-118., -4.), 0);
+    assert_eq!(countries.codes[countries.at(-80.72, -0.95) as usize], "EC");
+    assert!(countries
+        .pixels
+        .iter()
+        .all(|v| (*v as usize) < countries.codes.len()));
+    assert!(location(vec2(1.1, 0.), 0., 0.).is_none());
+    let (lat, lon) = location(Vec2::ZERO, 78.5f32.to_radians(), (-0.2f32).to_radians()).unwrap();
+    assert_eq!(countries.codes[countries.at(lon, lat) as usize], "EC");
 }

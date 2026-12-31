@@ -1746,7 +1746,38 @@ impl App {
             self.desk.section = 2;
         }
         let mid = 36.;
-        Image::new(&self.logo).paint_at(ui, rect(mid - 17., 13., 34., 34.));
+        let logo_rect = rect(mid - 17., 13., 34., 34.);
+        if self.db.reduce_motion || (!self.now.playing && !ui.rect_contains_pointer(logo_rect)) {
+            Image::new(&self.logo).paint_at(ui, logo_rect);
+        } else {
+            let t = ui.input(|i| i.time) as f32 % 5.;
+            let active = ui.rect_contains_pointer(logo_rect);
+            let blink = (1. - ((t - 0.65) / 0.13).abs()).max(0.);
+            let lift = ui.ctx().animate_bool(ui.id().with("cat-wave"), active);
+            let pos = logo_rect.center() - vec2(0., lift * 2.);
+            let area = Rect::from_center_size(pos, Vec2::splat(34. + lift * 3.));
+            Image::new(&self.logo).paint_at(ui, area);
+            if blink > 0. {
+                for sign in [-1., 1.] {
+                    let pt = pos + vec2(0.136 * sign, 0.06) * area.width();
+                    ui.painter()
+                        .circle_filled(pt, 4.5, Color32::from_rgb(20, 18, 43));
+                    ui.painter().rect_filled(
+                        Rect::from_center_size(pt, vec2(4., (7. - 6. * blink).max(1.))),
+                        2,
+                        Color32::from_rgb(43, 217, 194),
+                    );
+                }
+            }
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f32(if t < 0.52 {
+                    0.52 - t
+                } else if t < 0.79 {
+                    0.022
+                } else {
+                    5.52 - t
+                }));
+        }
         if hit(ui, rect(mid - 20., 10., 40., 40.), Sense::click())
             .on_hover_text("Nextbox · Inicio")
             .clicked()
@@ -1863,7 +1894,7 @@ impl App {
             ui,
             x + 20.,
             y + 17.,
-            ic::SIDEBAR_SIMPLE,
+            ic::BOOKS,
             "Tamaño de la biblioteca",
             DIM,
         ) {
@@ -1882,10 +1913,10 @@ impl App {
                 let start = ui.cursor().top();
                 let mut top = start;
                 for (page, label, icon) in [
-                    (Page::Online, "Inicio", ic::COMPASS),
-                    (Page::Artists, "Artistas", ic::USERS),
+                    (Page::Online, "Inicio", ic::HOUSE),
+                    (Page::Artists, "Artistas", ic::MICROPHONE_STAGE),
                     (Page::Likes, "Favoritas", ic::HEART),
-                    (Page::Downloads, "Descargas", ic::DOWNLOAD_SIMPLE),
+                    (Page::Downloads, "Descargas", ic::DOWNLOAD),
                 ] {
                     let pitch = if r.height() < 470. { 34. } else { 42. };
                     let row = rect(x, top, w, pitch - 2.);
@@ -1937,7 +1968,7 @@ impl App {
                     }
                     top += pitch;
                 }
-                if btn(ui, x + 20., top + 18., ic::GLOBE, "Radio · Orbe", WHITE) {
+                if btn(ui, x + 20., top + 18., ic::BROADCAST, "Radio · Orbe", WHITE) {
                     self.desk.radio.open = true;
                 }
                 if !small {

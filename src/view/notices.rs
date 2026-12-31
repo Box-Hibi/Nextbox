@@ -107,6 +107,7 @@ impl App {
         let top = top(self.desk.importer.busy(), self.offline.transfer().is_some());
         let inbox = &mut self.desk.inbox;
         let mut close = false;
+        let mut configure = false;
         let out = Modal::new("notices".into())
             .area(Modal::default_area("notices".into()).anchor(Align2::RIGHT_TOP, vec2(-18., top)))
             .backdrop_color(Color32::TRANSPARENT)
@@ -139,7 +140,12 @@ impl App {
                     "Cerrar",
                     DIM,
                 );
-                if self.updates.available() {
+                if !self.updates.available() {
+                    ui.strong(self.updates.status_label());
+                    if self.updates.needs_access() || self.updates.failed() {
+                        configure = prefs::action(ui, ic::GEAR, "Revisar acceso", false);
+                    }
+                } else {
                     self.updates.prompt(ui, ctx);
                     if self.updates.failed() {
                         ui.weak("No se pudo actualizar. Revisa Ajustes → Actualizaciones.");
@@ -179,7 +185,9 @@ impl App {
                         .on_hover_text(note);
                 }
                 ScrollArea::vertical()
-                    .max_height((ctx.screen_rect().height() - top - 292.).clamp(80., 240.))
+                    .max_height(
+                        (ctx.screen_rect().bottom() - ui.cursor().top() - 120.).clamp(18., 240.),
+                    )
                     .show(ui, |ui| {
                         for item in &inbox.feed {
                             Frame::new()
@@ -203,7 +211,7 @@ impl App {
                             && inbox.rx.is_none()
                             && self.offline.notice.is_none()
                         {
-                            ui.weak("Estás al día");
+                            ui.weak("Sin otros avisos");
                         }
                         if inbox.failed {
                             ui.label("No se pudieron actualizar los avisos.");
@@ -239,6 +247,11 @@ impl App {
             });
         #[cfg(test)]
         ctx.data_mut(|d| d.insert_temp("notice-bounds".into(), out.response.rect));
+        if configure {
+            self.scene.settings = true;
+            self.desk.section = 5;
+            close = true;
+        }
         if close || out.should_close() {
             inbox.open = false;
             self.db.seen_version = env!("CARGO_PKG_VERSION").into();

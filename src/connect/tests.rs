@@ -65,7 +65,11 @@ fn lan_and_expiry() {
         state: String::new(),
         path: PathBuf::new(),
     };
+    let old: Value = serde_json::from_str(&make_qr(&mut h)).unwrap();
     let v: Value = serde_json::from_str(&make_qr(&mut h)).unwrap();
+    assert!(!h.claim(&hash(old["token"].as_str().unwrap().as_bytes())));
+    assert_eq!(old["sha256"], v["sha256"]);
+    assert_eq!(v["sha256"], hash(&h.config.cert));
     let token = v["token"].as_str().unwrap();
     assert_eq!(B64.decode(token).unwrap().len(), 32);
     let key = hash(token.as_bytes());

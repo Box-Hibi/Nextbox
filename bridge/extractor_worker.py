@@ -5,8 +5,29 @@ Uses yt-dlp's public embedding API; no credentials, cookies or downloads.
 import json
 import os
 import sys
+import re
 from pathlib import Path
 import yt_dlp
+
+class Restricted(ValueError):
+    pass
+
+
+def failure_kind(error):
+    # Send categories only. Never send provider messages or signed URLs over IPC.
+    for _ in range(5):
+        if isinstance(error, (Restricted, yt_dlp.utils.GeoRestrictedError)):
+            return "restricted"
+        status = getattr(error, 'status', None)
+        if status in (401, 403, 429):
+            return {401: 'login', 403: 'denied', 429: 'rate'}[status]
+        info = getattr(error, "exc_info", None)
+        error = (getattr(error, "cause", None) or getattr(error, "__cause__", None)
+                 or (info[1] if isinstance(info, tuple) and len(info) > 1 else None))
+        if error is None:
+            break
+    return "unavailable"
+
 
 class Quiet:
     def debug(self, *_): pass
@@ -25,31 +46,34 @@ players = {}
 def resolve(request):
     target = request['target']
     key = request['mode']
-    import re
     if not re.fullmatch(r'https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}', target):
         raise ValueError()
     choices = {
-        'audio': 'bestaudio[ext=webm][acodec^=opus][protocol=https]/bestaudio[ext=m4a][protocol=https]/bestaudio[ext=mp3][protocol=https]',
+        'audio': 'bestaudio[ext=m4a][protocol=https]/bestaudio[ext=webm][acodec^=opus][protocol=https]/bestaudio[ext=mp3][protocol=https]',
         'offline': 'bestaudio[ext=m4a][protocol=https]',
         'm4a': 'bestaudio[ext=m4a][protocol=https]',
+        'opus': 'bestaudio[ext=webm][acodec^=opus][protocol=https]',
         **{k: f'bestvideo[ext=mp4][vcodec^=avc][height<={h}][protocol=https]/best[ext=mp4][vcodec^=avc][height<={h}][protocol=https]'
            for k,h in [('video',720),('video480',480),('video720',720),('video1080',1080)]}
     }
     if key not in players:
-        # Rust validates the initial range and decodes it as part of playback.
-        opts = dict(common, check_formats='selected' if key == 'offline' else False, format=choices[key])
+        # Match HikibiBox audio selection. Rust still validates the first range.
+        opts = dict(common, check_formats='selected' if key in ('offline', 'audio', 'm4a', 'opus') else False, format=choices[key])
         players[key] = yt_dlp.YoutubeDL(opts)
     info = players[key].extract_info(target, download=False)
-    if (not info or info.get('id') != target[-11:] or info.get('is_live')
-            or info.get('has_drm') or info.get('is_drm')
-            or info.get('availability') not in (None,'public','unlisted')):
+    if not info or info.get('id') != target[-11:] or info.get('is_live'):
         raise ValueError()
+    if (info.get('has_drm') or info.get('is_drm')
+            or info.get('availability') not in (None, 'public', 'unlisted')):
+        raise Restricted()
     if info.get('vcodec' if key.startswith('video') else 'acodec') in (None, 'none'):
         raise ValueError()
     headers = {name.lower(): value for name, value in (info.get('http_headers') or {}).items()
                if name.lower() in ('user-agent', 'accept', 'accept-language', 'referer', 'origin')
                and isinstance(value, str)}
-    return {'id': info['id'], 'url': info['url'], 'headers': headers}
+    size = info.get('filesize')  # Never use filesize_approx for seeking.
+    exact = size if type(size) is int and 0 < size <= 8_000_000_000 else None
+    return {'id': info['id'], 'url': info['url'], 'headers': headers, 'bytes': exact}
 
 def handle_line(line):
     # Request/response and serialized text must die before waiting on stdin.
@@ -63,9 +87,8 @@ def handle_line(line):
         encoded = json.dumps(response, ensure_ascii=True, separators=(',', ':'))
         if len(encoded) > 8_000_000:
             raise ValueError('response too large')
-    except Exception:
-        # Never expose signed media URLs, response bodies or local paths in logs.
-        encoded = '{"ok":false,"error":"No se pudo resolver la fuente publica."}'
+    except Exception as error:
+        encoded = json.dumps({'ok': False, 'reason': failure_kind(error)}, separators=(',', ':'))
     sys.stdout.write(encoded + '\n')
     sys.stdout.flush()
 

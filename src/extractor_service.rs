@@ -137,6 +137,7 @@ pub fn request(
     mode: &str,
     cancel: &AtomicBool,
     promoted: Option<&AtomicBool>,
+    until: Option<Instant>,
 ) -> Result<crate::stream::MediaLink, &'static str> {
     use crate::stream::{permitted, FORMAT, MISSING, OFFLINE, UNAVAILABLE};
     if !crate::catalog::valid_id(id) {
@@ -155,7 +156,19 @@ pub fn request(
     if _waiting.0 {
         VIDEO_WAITING.fetch_add(1, Ordering::Relaxed);
     }
-    let budget = Duration::from_secs(if mode.starts_with("video") { 12 } else { 45 });
+    let budget = Duration::from_secs(if mode.starts_with("video") {
+        12
+    } else if mode == "offline" {
+        45
+    } else {
+        18
+    });
+    let budget = until.map_or(budget, |end| {
+        budget.min(end.saturating_duration_since(Instant::now()))
+    });
+    if budget.is_zero() {
+        return Err(OFFLINE);
+    }
     let mut priority = match mode {
         "warm" | "offline" => 2,
         "video" | "video480" | "video720" | "video1080" => 1,
@@ -166,7 +179,7 @@ pub fn request(
     }
     let mut _request = Priority(priority);
     let kind = match mode {
-        "video" | "video480" | "video720" | "video1080" | "offline" | "m4a" => mode,
+        "video" | "video480" | "video720" | "video1080" | "offline" | "m4a" | "opus" => mode,
         _ => "audio",
     };
     let state = service();
@@ -235,7 +248,16 @@ pub fn request(
             .recv_timeout(Duration::from_millis(32))
         {
             Ok(Ok(v)) => {
-                if v["ok"] != true || v["data"]["id"] != id {
+                if v["ok"] != true {
+                    return Err(match v["reason"].as_str() {
+                        Some("restricted") => crate::stream::RESTRICTED,
+                        Some("login") => crate::stream::LOGIN,
+                        Some("rate") => crate::stream::RATE,
+                        Some("denied") => crate::stream::DENIED,
+                        _ => UNAVAILABLE,
+                    });
+                }
+                if v["data"]["id"] != id {
                     return Err(UNAVAILABLE);
                 }
                 let url = v["data"]["url"]
@@ -243,7 +265,8 @@ pub fn request(
                     .filter(|s| permitted(s))
                     .map(str::to_owned)
                     .ok_or(FORMAT)?;
-                return Ok(crate::stream::MediaLink::new(url, &v["data"]["headers"]));
+                return Ok(crate::stream::MediaLink::new(url, &v["data"]["headers"])
+                    .with_size(v["data"]["bytes"].as_u64()));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             _ => {

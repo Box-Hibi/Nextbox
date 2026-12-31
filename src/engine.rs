@@ -373,13 +373,18 @@ impl Player {
         }
     }
     fn reconnect(&mut self) -> bool {
-        if self.retried || self.status.pos < 0.2 {
+        if self.retried {
             return false;
         }
+        let Some((_, Input::Online(key, _))) = self.queue.get(self.index) else {
+            return false;
+        };
+        crate::stream::invalidate(key);
+        self.warm = None;
         let pos = self.status.pos;
         self.start(self.index);
         self.retried = true;
-        self.resume = Some(pos);
+        self.resume = (pos >= 0.2).then_some(pos);
         true
     }
     fn step(&mut self, auto: bool) {
@@ -458,8 +463,7 @@ impl Player {
             Toggle => {
                 if self.pending.take().is_some() {
                     self.status.loading = false;
-                    self.status.error =
-                        Some("Carga cancelada. Pulsa reproducir para volver a intentar.".into());
+                    self.status.error = Some("Carga cancelada.".into());
                 } else if let Some(s) = &self.sink {
                     if s.is_paused() {
                         s.play()
@@ -522,10 +526,8 @@ impl Player {
                                 .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                             {
                                 if !self.reconnect() {
-                                    self.status.error = Some(
-                                    "Se interrumpió el audio. Pulsa reproducir para reintentar."
-                                        .into(),
-                                );
+                                    self.status.error =
+                                        Some("Se interrumpió la reproducción.".into());
                                     self.status.playing = false;
                                     self.sink.take();
                                     self.stream.take();

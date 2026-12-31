@@ -22,6 +22,7 @@ impl Style {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) quick: Option<Quick>,
+    copied: bool,
     pub(super) offset: usize,
     pub(super) tab: usize,
     pub(super) up_next: bool,
@@ -396,7 +397,7 @@ impl App {
         }
         if self.now.loading || self.now.error.is_some() {
             let msg = self.now.error.as_deref().unwrap_or("Preparando audio…");
-            l.label(720., 103., msg, 16., "strong", WHITE, 550., false);
+            l.label(720., 103., msg, 16., "strong", WHITE, 465., false);
         }
     }
     fn skin_transport(&mut self, ui: &mut Ui, l: &Layout, x: f32, y: f32, desk: bool) {
@@ -782,11 +783,23 @@ impl App {
                     self.gallery.toggle_quick(section)
                 }
             }
-            if let Some(song) = self.db.remote.get(&id) {
-                if l.icon(ui, 1329., 752., ic::SHARE, "Copiar enlace", white(199)) {
-                    ui.ctx()
-                        .copy_text(format!("https://music.youtube.com/watch?v={}", song.id));
-                    self.note("Enlace copiado");
+            if self.db.remote.contains_key(&id) {
+                if l.icon(
+                    ui,
+                    1329.,
+                    752.,
+                    ic::SHARE,
+                    "Compartir canción",
+                    if self.gallery.custom.quick == Some(Quick::Share) {
+                        view::accent()
+                    } else {
+                        white(215)
+                    },
+                ) {
+                    if self.gallery.custom.quick == Some(Quick::Devices) {
+                        self.connect.hide_code();
+                    }
+                    self.gallery.toggle_quick(Quick::Share);
                 }
             } else if l.icon(
                 ui,
@@ -1531,7 +1544,17 @@ mod tests {
             let up = right.apply(pos2(1287., 301.5));
             click(&mut app, up.x, up.y);
             assert_eq!(app.queue[2], 2);
-            for (i, k) in [Quick::Timer, Quick::Sound, Quick::Devices]
+            app.db.remote.insert(
+                1,
+                catalog::Song {
+                    id: "abcdefghijk".into(),
+                    name: "Prueba".into(),
+                    artist: "Test".into(),
+                    channel: String::new(),
+                    art: String::new(),
+                },
+            );
+            for (i, k) in [Quick::Timer, Quick::Sound, Quick::Devices, Quick::Share]
                 .into_iter()
                 .enumerate()
             {
@@ -1563,9 +1586,11 @@ pub(super) enum Quick {
     Timer,
     Sound,
     Devices,
+    Share,
 }
 impl Gallery {
     fn toggle_quick(&mut self, panel: Quick) {
+        self.custom.copied = false;
         self.custom.quick = if self.custom.quick == Some(panel) {
             None
         } else {
@@ -1607,7 +1632,7 @@ impl App {
                         ui.set_width(match which {
                             Quick::Timer => 480.,
                             Quick::Sound => 451.,
-                            Quick::Devices => 340.,
+                            Quick::Devices | Quick::Share => 340.,
                         });
                         let top = ui.available_rect_before_wrap().right_top();
                         let button =
@@ -1624,6 +1649,38 @@ impl App {
                                 }
                                 Quick::Sound => self.sound_settings(ui, ctx),
                                 Quick::Devices => self.connect.quick_controls(ui),
+                                Quick::Share => {
+                                    ui.heading("Compartir canción");
+                                    ui.add_space(12.);
+                                    if let Some(song) = self
+                                        .now
+                                        .id
+                                        .and_then(|id| self.db.remote.get(&id))
+                                        .filter(|s| catalog::valid_id(&s.id))
+                                    {
+                                        ui.strong(&song.name);
+                                        ui.weak(&song.artist);
+                                        let link = format!(
+                                            "https://music.youtube.com/watch?v={}",
+                                            song.id
+                                        );
+                                        ui.add_space(6.);
+                                        ui.add(
+                                            egui::Label::new(link.as_str()).selectable(true).wrap(),
+                                        );
+                                        ui.add_space(8.);
+                                        if view::prefs::action(ui, ic::COPY, "Copiar enlace", true)
+                                        {
+                                            ctx.copy_text(link);
+                                            self.gallery.custom.copied = true;
+                                        }
+                                        if self.gallery.custom.copied {
+                                            ui.colored_label(view::accent(), "Enlace copiado");
+                                        }
+                                    } else {
+                                        ui.label("Esta pista no tiene enlace.");
+                                    }
+                                }
                             });
                     });
             });

@@ -205,6 +205,24 @@ fn path() -> Option<PathBuf> {
     library::location().map(|p| p.with_file_name("github.dat"))
 }
 impl Updates {
+    pub(crate) fn needs_access(&self) -> bool {
+        self.token.is_empty()
+    }
+    pub(crate) fn status_label(&self) -> &'static str {
+        if self.applying {
+            "Instalando actualización…"
+        } else if self.work.is_some() {
+            "Buscando actualizaciones…"
+        } else if self.token.is_empty() {
+            "Beta privada sin vincular"
+        } else if self.failed {
+            "No se pudo comprobar la versión"
+        } else if self.ready.is_some() {
+            "Actualización disponible"
+        } else {
+            "Estás al día"
+        }
+    }
     pub fn failed(&self) -> bool {
         self.failed
     }
@@ -224,7 +242,12 @@ impl Updates {
             }));
             ctx.request_repaint_after(Duration::from_millis(200));
         } else if self.work.is_none() {
-            let label = format!("Actualizar a {} y reiniciar", release.version);
+            ui.strong("Actualización disponible");
+            ui.weak(format!(
+                "Nextbox {} · Se reiniciará al instalar",
+                release.version
+            ));
+            let label = String::from("Instalar");
             if view::prefs::action(ui, egui_phosphor::regular::DOWNLOAD_SIMPLE, &label, true) {
                 self.run(ctx, true)
             }
@@ -359,20 +382,10 @@ impl Updates {
             self.run(ctx, false);
         }
         ui.add_space(10.);
-        ui.label("Acceso a la beta privada");
+        ui.collapsing("Acceso a la beta privada", |ui| {
         ui.weak("Configura una vez el acceso de lectura a Box-Hibi/Nextbox. Windows lo guarda para las próximas versiones.");
         ui.add_enabled_ui(self.work.is_none(), |ui| {
-            if ui
-                .add(
-                    TextEdit::singleline(&mut self.draft)
-                        .password(true)
-                        .desired_width(420.)
-                        .hint_text("Token de GitHub"),
-                )
-                .changed()
-            {
-                self.ready = None
-            }
+            ui.add(TextEdit::singleline(&mut self.draft).password(true).desired_width(420.).hint_text("Token de GitHub"));
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled_ui(!self.draft.trim().is_empty(), |ui| {
@@ -385,8 +398,10 @@ impl Updates {
                     })
                     .inner
                 {
-                    self.token = self.draft.trim().to_owned();
-                    if path().is_some_and(|p| vault::save(&p, self.token.as_bytes()).is_ok()) {
+                    let candidate=self.draft.trim().to_owned();
+                    if path().is_some_and(|p| vault::save(&p, candidate.as_bytes()).is_ok()) {
+                        self.token=candidate;
+                        self.ready=None;
                         self.run(ctx, false)
                     } else {
                         self.message = "No se pudo proteger el acceso.".into()
@@ -405,6 +420,7 @@ impl Updates {
                     }
                 }
             });
+        });
         });
     }
 }
@@ -427,4 +443,24 @@ fn signed_update() {
     assert!(download(&b"abd"[..], Vec::new(), &r, &progress).is_err());
     assert!(download(&b"ab"[..], Vec::new(), &r, &progress).is_err());
     assert!(version("0.13.0") > version("0.9.1"));
+}
+
+#[test]
+fn updates_require_a_completed_check() {
+    let mut u = Updates::default();
+    assert_eq!(u.status_label(), "Beta privada sin vincular");
+    u.token = "test".into();
+    u.work = Some(mpsc::channel().1);
+    assert_eq!(u.status_label(), "Buscando actualizaciones…");
+    u.work = None;
+    u.failed = true;
+    assert_ne!(u.status_label(), "Estás al día");
+    u.failed = false;
+    u.ready = Some(Release {
+        version: "1.0.0".into(),
+        asset: 1,
+        bytes: 4,
+        sha256: String::new(),
+    });
+    assert_eq!(u.status_label(), "Actualización disponible");
 }

@@ -167,6 +167,18 @@ fn collect(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Song>) {
 pub fn agent() -> Fallible<ureq::Agent> {
     timed_agent(10)
 }
+// A progressive response can stay open for the entire song. Limit socket
+// inactivity without imposing the catalog's total deadline on playback.
+pub fn media_agent() -> Fallible<ureq::Agent> {
+    let tls = native_tls::TlsConnector::new()?;
+    Ok(ureq::AgentBuilder::new()
+        .user_agent(UA)
+        .tls_connector(Arc::new(tls))
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(8))
+        .timeout_write(Duration::from_secs(5))
+        .build())
+}
 fn timed_agent(seconds: u64) -> Fallible<ureq::Agent> {
     let tls = native_tls::TlsConnector::new()?;
     Ok(ureq::AgentBuilder::new()

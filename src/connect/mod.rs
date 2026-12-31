@@ -325,7 +325,7 @@ impl Connect {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Red local · {address}"));
                 let pin = hash(&h.config.cert);
-                ui.weak(format!("Huella · {}", &pin[..12]))
+                ui.strong(format!("Huella · {}", &pin[..12]))
                     .on_hover_text(pin);
                 if action(ui, icons::POWER, "Desactivar", false) {
                     h.config.enabled = false;
@@ -390,6 +390,8 @@ impl Connect {
                                 ui.add_space(6.);
                                 ui.heading("Vincular por QR");
                                 ui.label("Escanea desde Nextbox en tu teléfono.");
+                                ui.strong(format!("Huella · {}", &hash(&h.config.cert)[..12]));
+                                ui.weak("Si no coincide, cancela y revisa la red.");
                                 ui.colored_label(
                                     c,
                                     format!("Caduca en {:02}:{:02}", ttl / 60, ttl % 60),
@@ -417,7 +419,8 @@ impl Connect {
                 ui.weak("Conecta los dos equipos a la misma red y confirma la solicitud en la PC.");
             }
             ui.collapsing("¿Cambió la identidad de la PC?",|ui|{
-                ui.label("Comprueba la red y la huella. Si reconoces esta PC, escanea un código nuevo desde su pantalla y confirma aquí. Nunca aceptes un QR enviado por otra persona.");
+                ui.label("Compara la huella de tu teléfono con la de esta pantalla. Si cambió y no reconoces la PC, cancela la vinculación.");
+                if h.pending.is_none() && h.config.peers.len()<12 && action(ui,icons::QR_CODE,"Generar otro QR",true){self.issue(ctx,&mut h);ctx.request_repaint();}
             });
             ui.separator();
             ui.strong("Dispositivos vinculados");
@@ -445,6 +448,13 @@ impl Connect {
         }
     }
     fn issue(&mut self, ctx: &Context, h: &mut Shared) {
+        self.qr = None;
+        if !addresses().iter().any(|(ip, _)| Some(*ip) == h.config.ip) {
+            h.qr = None;
+            self.fail = "La dirección cambió. Desactiva Connect y elige la red actual.".into();
+            return;
+        }
+        self.fail.clear();
         let data = make_qr(h);
         if let Ok(code) = qrcode::QrCode::new(data.as_bytes()) {
             let w = code.width();
@@ -520,6 +530,7 @@ impl Connect {
                     ui.vertical_centered(|ui| {
                         ui.image(q);
                         ui.weak(format!("Escanea desde Android · {ttl} s"));
+                        ui.strong(format!("Huella · {}", &hash(&h.config.cert)[..12]));
                     });
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 } else {
