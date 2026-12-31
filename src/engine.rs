@@ -72,7 +72,7 @@ pub struct Engine {
     state: Arc<Mutex<Status>>,
 }
 impl Engine {
-    pub fn new(ctx: Context, volume: f32) -> Self {
+    pub fn new(ctx: Context, volume: f32, fast_playback: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(Status::default()));
         let output = state.clone();
@@ -81,6 +81,7 @@ impl Engine {
         thread::spawn(move || {
             Player {
                 eq: controls,
+                fast_playback,
                 volume,
                 ..Default::default()
             }

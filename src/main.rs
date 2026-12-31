@@ -123,9 +123,8 @@ impl App {
                 path = None;
                 Library::default()
             });
-        let engine = Engine::new(ctx.clone(), db.volume());
+        let engine = Engine::new(ctx.clone(), db.volume(), db.fast_playback);
         engine.eq.set(&db.eq);
-        engine.send(Command::FastPlayback(db.fast_playback));
         // Prepare the runtime in the background. No track lookup until playback.
         if !cfg!(test) {
             engine.send(Command::Prime);

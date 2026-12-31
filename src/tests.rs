@@ -57,6 +57,8 @@ fn library_round_trip() {
         album: "B".into(),
         seconds: 1,
     });
+    assert!(!db.fast_playback);
+    db.fast_playback = true;
     let list = db.add_list(" Viaje ").unwrap();
     assert!(db.add_list("viaje").is_none() && db.add_list(" ").is_none());
     db.lists[list].ids.push(0);
@@ -71,6 +73,7 @@ fn library_round_trip() {
     assert!(db.likes.contains(&0));
     assert_eq!(db.history, [0]);
     assert_eq!(db.volume(), 0.25);
+    assert!(db.fast_playback);
 }
 fn frame(ctx: &Context, app: &mut App, w: f32, h: f32, events: Vec<Event>) -> FullOutput {
     let input = RawInput {
