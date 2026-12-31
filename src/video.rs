@@ -5,7 +5,7 @@ type FrameResult = Result<ColorImage, String>;
 #[derive(Clone, PartialEq)]
 pub enum Source {
     File(PathBuf),
-    Selected(String, u16),
+    LocalFirst(PathBuf, Box<Source>),
     Missing(Id),
     Catalog(String, String, String, String, u16),
 }
@@ -34,8 +34,14 @@ fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error
     Ok((reader, pic))
 }
 fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::error::Error>> {
-    if let Source::Selected(key, quality) = file {
-        return open_clip(key, *quality, stop, at);
+    if let Source::LocalFirst(path, fallback) = file {
+        if let Ok((r, pic)) = open_at(path, at) {
+            return Ok((r, pic, None));
+        }
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("cancel".into());
+        }
+        return reader(fallback, stop, at);
     }
     let Source::Catalog(key, title, artist, channel, quality) = file else {
         let Source::File(path) = file else {
@@ -53,11 +59,13 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
         art: String::new(),
     };
     let (tx, rx) = mpsc::channel();
+    if catalog::valid_id(key) {
     let direct = tx.clone();
     let id = key.clone();
     thread::spawn(move || {
         let _ = direct.send(catalog::video_id(&id));
     });
+    }
     let search = song.clone();
     let other = tx.clone();
     thread::spawn(move || {
@@ -66,7 +74,7 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
     let cancelled = || stop.load(std::sync::atomic::Ordering::Acquire);
     let mut seen = Vec::new();
     let mut failed = false;
-    let mut fast = 2;
+    let mut fast = if catalog::valid_id(key) { 2 } else { 1 };
     let mut fallback = Some(tx);
     while !cancelled() && begin.elapsed() < Duration::from_secs(55) {
         if fast == 0 || begin.elapsed() >= Duration::from_secs(2) {
@@ -276,6 +284,96 @@ impl Video {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RectPx { x: usize, y: usize, w: usize, h: usize }
+impl RectPx {
+    fn full(w: usize, h: usize) -> Self { Self { x: 0, y: 0, w, h } }
+    fn from_area(data: &[u8; 16], width: usize, height: usize) -> Option<Self> {
+        // MFVideoArea = two signed 16.16 MFOffsets followed by a SIZE.
+        let value = |i: usize| i32::from_le_bytes(data[i..i+4].try_into().unwrap());
+        let x = usize::try_from(value(0)).ok()?.checked_add(32768)? >> 16;
+        let y = usize::try_from(value(4)).ok()?.checked_add(32768)? >> 16;
+        let w = usize::try_from(value(8)).ok()?;
+        let h = usize::try_from(value(12)).ok()?;
+        (w > 0 && h > 0 && x.checked_add(w)? <= width && y.checked_add(h)? <= height)
+            .then_some(Self { x, y, w, h })
+    }
+}
+
+// Address the coded surface even when the visible image has a different height.
+fn rgb32(bytes: &[u8], pitch: usize, bottom_up: bool, width: usize, height: usize, view: &mut RectPx) -> ColorImage {
+    let row = |y: usize| if bottom_up { height - y - 1 } else { y };
+    // Some H.264 decoders lose the aperture during RGB conversion. Only trim a
+    // small uniform zero-YUV tail at a known alignment boundary. Keep that
+    // decision for this stream so intermittent padding never changes the zoom.
+    if *view == RectPx::full(width, height) && height % 16 == 0 && width >= 160 {
+        let green = |y: usize| {
+            let base = row(y) * pitch;
+            let g = bytes[base+1];
+            (100..=160).contains(&g) && (0..32).all(|i| {
+                let p = base + (i * (width - 1) / 31) * 4;
+                bytes[p] <= 4 && bytes[p+2] <= 4 && bytes[p+1].abs_diff(g) <= 3
+            })
+        };
+        for expected in [width * 3 / 4, width * 9 / 16] {
+            if expected < height && height - expected < 16 && expected > 0
+                && green(height - 1) && !green(expected - 1)
+                && (expected..height).all(green) {
+                view.h = expected;
+                break;
+            }
+        }
+    }
+    let RectPx {x: left, y: top, w, h} = *view;
+    let down = 1.0_f32.min(1920. / w as f32).min(1080. / h as f32);
+    let ow = ((w as f32 * down) as usize).max(1);
+    let oh = ((h as f32 * down) as usize).max(1);
+    let mut pixels = Vec::with_capacity(ow * oh);
+    for y in 0..oh {
+        let base = row(top + y * h / oh) * pitch + 4 * left;
+        for x in 0..ow {
+            let p = base + 4 * if ow == w { x } else { x * w / ow };
+            pixels.push(Color32::from_rgb(bytes[p+2], bytes[p+1], bytes[p]));
+        }
+    }
+    ColorImage { size: [ow, oh], pixels }
+}
+
+#[test]
+fn visible_aperture_handles_padding_in_both_orientations() {
+    let (w, h) = (480, 368);
+    let pitch = w * 4 + 16;
+    for reversed in [false, true] {
+        let mut buf = vec![0u8; pitch * h];
+        for y in 0..h {
+            let base = if reversed { h - y - 1 } else { y } * pitch;
+            for x in 0..w {
+                let i = base + x * 4;
+                buf[i+1] = if y >= 360 { 135 } else { 24 };
+                buf[i+2] = if y == 0 { 220 } else { 0 };
+            }
+        }
+        let mut crop = RectPx::full(w, h);
+        let frame = rgb32(&buf, pitch, reversed, w, h, &mut crop);
+        assert_eq!(frame.size, [480, 360]);
+        assert_eq!(frame.pixels[0].r(), 220);
+        assert_eq!(frame.pixels.last().unwrap().g(), 24);
+        buf.fill(0);
+        assert_eq!(rgb32(&buf, pitch, reversed, w, h, &mut crop).size, [480,360]);
+        assert_eq!(rgb32(&buf, pitch, reversed, w, h, &mut RectPx::full(w,h)).size, [w,h]);
+    }
+}
+#[test]
+fn validate_offsets_and_keep_real_green_frames() {
+    let data: [u8;16] = [1i32 << 16, 2 << 16, 478, 360].map(i32::to_le_bytes).concat().try_into().unwrap();
+    let rect = RectPx::from_area(&data, 480, 368).unwrap();
+    assert_eq!((rect.x,rect.y,rect.w,rect.h), (1,2,478,360));
+    assert!(RectPx::from_area(&data, 480, 360).is_none());
+    assert!(RectPx::from_area(&[0;16], 480, 368).is_none());
+    let green = [0,135,0,0].repeat(480*368);
+    assert_eq!(rgb32(&green,1920,false,480,368,&mut RectPx::full(480,368)).size,[480,368]);
+}
+
 #[cfg(not(windows))]
 mod native {
     use super::*;
@@ -303,6 +401,16 @@ mod native {
     };
     type Res<T> = Result<T, Box<dyn std::error::Error>>;
     const V: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+    unsafe fn aperture(mt: &IMFMediaType, w: usize, h: usize) -> Option<RectPx> {
+        let pan = mt.GetUINT32(&MF_MT_PAN_SCAN_ENABLED).unwrap_or(0) != 0;
+        for key in [pan.then_some(MF_MT_PAN_SCAN_APERTURE), Some(MF_MT_MINIMUM_DISPLAY_APERTURE), Some(MF_MT_GEOMETRIC_APERTURE)].into_iter().flatten() {
+            let mut data = [0u8; 16];
+            if mt.GetBlobSize(&key).ok() == Some(16) && mt.GetBlob(&key, &mut data, None).is_ok() {
+                if let Some(view) = RectPx::from_area(&data, w, h) { return Some(view); }
+            }
+        }
+        None
+    }
     struct Platform {
         plat: Dll,
         rw: Dll,
@@ -325,6 +433,7 @@ mod native {
         reader: IMFSourceReader,
         last: Option<f32>,
         ended: bool,
+        geometry: Option<((usize, usize), RectPx)>,
         _platform: Platform,
         _com: Com,
     }
@@ -399,6 +508,7 @@ mod native {
                     reader,
                     last: None,
                     ended: false,
+                    geometry: None,
                     _platform: platform,
                     _com: com,
                 })
@@ -449,6 +559,18 @@ mod native {
                     if w == 0 || h == 0 || w > 4096 || h > 4096 || w * h > 8_400_000 {
                         return Err("Tamaño de video".into());
                     }
+                    if self.geometry.as_ref().map(|v| v.0) != Some((w, h))
+                        || flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                        let view = aperture(&format, w, h).or_else(|| {
+                            let input = self.reader.GetNativeMediaType(V, 0).ok()?;
+                            let size = input.GetUINT64(&MF_MT_FRAME_SIZE).ok()?;
+                            let (nw, nh) = ((size >> 32) as usize, size as u32 as usize);
+                            if nw == w && nh <= h && h - nh < 16 && nh > 0 {
+                                aperture(&input, nw, nh).or_else(|| (nh < h).then_some(RectPx::full(nw, nh)))
+                            } else { None }
+                        }).unwrap_or(RectPx::full(w, h));
+                        self.geometry = Some(((w, h), view));
+                    }
                     let stride = format
                         .GetUINT32(&MF_MT_DEFAULT_STRIDE)
                         .unwrap_or((4 * w) as u32) as i32;
@@ -460,28 +582,8 @@ mod native {
                     let valid = !data.is_null() && pitch >= 4 * w && pitch * h <= length as usize;
                     let frame = if valid {
                         let bytes = std::slice::from_raw_parts(data, length as usize);
-                        let down = 1.0_f32.min(1920. / w as f32).min(1080. / h as f32);
-                        let (ow, oh) = (
-                            ((w as f32 * down) as usize).max(1),
-                            ((h as f32 * down) as usize).max(1),
-                        );
-                        let mut pixels = Vec::with_capacity(ow * oh);
-                        for y in 0..oh {
-                            let row = y * h / oh;
-                            let base = if stride < 0 { h - row - 1 } else { row } * pitch;
-                            for x in 0..ow {
-                                let p = base + 4 * if ow == w { x } else { x * w / ow };
-                                pixels.push(Color32::from_rgb(
-                                    bytes[p + 2],
-                                    bytes[p + 1],
-                                    bytes[p],
-                                ));
-                            }
-                        }
-                        Some(ColorImage {
-                            size: [ow, oh],
-                            pixels,
-                        })
+                        let view = &mut self.geometry.as_mut().unwrap().1;
+                        Some(rgb32(bytes, pitch, stride < 0, w, h, view))
                     } else {
                         None
                     };
@@ -519,47 +621,4 @@ fn stalled_video_releases_pending_requests() {
     v.failed_at = Some(Instant::now() - Duration::from_secs(3));
     assert_eq!(v.badge(&ctx), None);
     assert!(v.error.is_some() && v.stop.load(std::sync::atomic::Ordering::Relaxed));
-}
-
-pub fn selected_id(input: &str) -> Option<String> {
-    let input = input.trim();
-    if catalog::valid_id(input) {
-        return Some(input.into());
-    }
-    let url = url::Url::parse(input).ok()?;
-    if url.scheme() != "https"
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-    let key = match url.domain()? {
-        "youtu.be" => url.path().strip_prefix('/')?.to_owned(),
-        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com"
-            if url.path() == "/watch" =>
-        {
-            url.query_pairs().find(|(k, _)| k == "v")?.1.into_owned()
-        }
-        _ => return None,
-    };
-    catalog::valid_id(&key).then_some(key)
-}
-#[test]
-fn user_selected_clip_is_only_an_id() {
-    for s in [
-        "abcdefghijk",
-        "https://youtu.be/abcdefghijk?si=xx",
-        "https://www.youtube.com/watch?v=abcdefghijk&t=120",
-    ] {
-        assert_eq!(selected_id(s).as_deref(), Some("abcdefghijk"));
-    }
-    for s in [
-        "https://127.0.0.1/watch?v=abcdefghijk",
-        "http://youtu.be/abcdefghijk",
-        "https://youtube.com.evil.org/watch?v=abcdefghijk",
-        "file:///test.mp4",
-    ] {
-        assert!(selected_id(s).is_none())
-    }
 }

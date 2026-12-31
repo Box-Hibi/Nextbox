@@ -1,6 +1,6 @@
 # Nextbox Connect 2.0 · contrato para Android y Windows
 
-Implementación de referencia de Windows 0.21.0-rc.1. Esta rama solo genera un ZIP de pruebas. Android 2.1.0 beta 33 debe seguir usando el QR anterior hasta que implemente v2. No se modifica el proyecto Android.
+Implementación de referencia de Windows 0.21.0-rc.2. Esta rama solo genera un ZIP de pruebas. Android 2.1.0 beta 33 debe seguir usando el QR anterior hasta que implemente v2. No se modifica el proyecto Android.
 
 ## Inicio rápido
 

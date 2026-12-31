@@ -141,6 +141,7 @@ impl App {
         );
 
         let linked = self.db.discord;
+        let online = self.presence.online();
         let account = self.presence.profile.as_ref();
         let r = band(ui, 94.);
         card(ui, r, true);
@@ -178,13 +179,14 @@ impl App {
                 MUTED,
                 w,
             );
-            ui.painter().circle_filled(pos2(dot, y), 4.5, MINT);
-            text(ui, dot + 11., y, "Conectado", 14., WHITE);
+            let (status, tint) = if online { ("Conectado", MINT) } else { ("Sin conexión", MUTED) };
+            ui.painter().circle_filled(pos2(dot, y), 4.5, tint);
+            text(ui, dot + 11., y, status, 13., WHITE);
         } else {
             let (main, sub) = if !linked {
                 ("Sin vincular", "Usa Discord de escritorio")
             } else if self.presence.state == State::Offline {
-                ("Abre Discord en esta PC", "Reconexión automática")
+                ("Sin vincular", "Reconexión automática")
             } else {
                 ("Conectando…", "Esperando la cuenta de Discord")
             };
@@ -192,20 +194,50 @@ impl App {
             title(ui, x, y - 12., main, 17., WHITE, w);
             title(ui, x, y + 13., sub, 13., MUTED, w);
         }
-        let label = if linked {
+        let label = if account.is_some() {
             "Desvincular"
+        } else if linked {
+            "Cancelar"
         } else {
             "Vincular con Discord"
         };
         if prefs::key(ui, button, "", label, !linked) {
             self.db.discord = !linked;
+            if linked { self.presence.unlink(); }
             self.presence.sync(&self.db, &self.now, ctx);
             self.changed();
             self.save_db();
             ctx.request_repaint();
         }
 
-        if self.db.discord {
+        if self.db.discord && !online {
+            if self.presence.profile.is_some() {
+                ui.weak("Último perfil confirmado. La actividad está desconectada.");
+            }
+            if let Some(reason) = self.presence.reason {
+                ui.label(reason);
+                ui.horizontal(|ui| {
+                    if ui.button("Abrir Discord").clicked() {
+                        #[cfg(windows)]
+                        {
+                            use windows_sys::Win32::UI::Shell::ShellExecuteW;
+                            let url: Vec<u16> = "discord://-/channels/@me".encode_utf16().chain([0]).collect();
+                            let ptr = std::ptr::null();
+                            if (unsafe { ShellExecuteW(std::ptr::null_mut(), ptr, url.as_ptr(), ptr, ptr, 1) } as isize) <= 32 {
+                                self.note("No se pudo abrir Discord de escritorio.");
+                            }
+                        }
+                        self.presence.retry();
+                        ctx.request_repaint();
+                    }
+                    if ui.button("Reintentar").clicked() {
+                        self.presence.retry();
+                        ctx.request_repaint();
+                    }
+                });
+            }
+        }
+        if self.db.discord && self.presence.profile.is_some() {
             let row = band(ui, 56.);
             let response = hit(ui, row, Sense::click());
             if response.clicked() {
@@ -244,9 +276,11 @@ impl App {
                 if on { 1. } else { 0. },
                 on,
             );
-            self.discord_preview(ui);
-            ui.weak("Quién puede ver tu actividad depende de tu privacidad en Discord.");
-        } else {
+            if online {
+                self.discord_preview(ui);
+                ui.weak("Quién puede ver tu actividad depende de tu privacidad en Discord.");
+            }
+        } else if !self.db.discord {
             ui.label("Vincula la cuenta abierta en Discord de escritorio para mostrar tu perfil y compartir la música que escuchas.");
             ui.weak("Puedes dejar de compartir sin desvincular la cuenta.");
         }

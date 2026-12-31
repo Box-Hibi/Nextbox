@@ -81,20 +81,27 @@ fn set_activity(a: &Value) -> Value {
     json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":a},"nonce":fastrand::u64(..).to_string()})
 }
 #[cfg(windows)]
-fn connect() -> io::Result<std::fs::File> {
+fn connect(cursor: &mut usize) -> io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
-    for n in 0..10 {
+    let mut error = io::Error::from(io::ErrorKind::NotFound);
+    for i in 0..10 {
+        let n = (*cursor + i) % 10;
         // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION
-        if let Ok(f) = std::fs::OpenOptions::new()
+        match std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .custom_flags(0x00110000)
             .open(format!(r"\\.\pipe\discord-ipc-{n}"))
         {
-            return Ok(f);
+            Ok(f) => {
+                *cursor = (n + 1) % 10;
+                return Ok(f);
+            }
+            Err(e) if e.kind() != io::ErrorKind::NotFound => error = e,
+            Err(_) => {}
         }
     }
-    Err(io::ErrorKind::NotFound.into())
+    Err(error)
 }
 #[cfg(windows)]
 fn available(f: &std::fs::File) -> io::Result<usize> {
@@ -128,7 +135,7 @@ fn available(f: &std::fs::File) -> io::Result<usize> {
     Ok(n as usize)
 }
 #[cfg(not(windows))]
-fn connect() -> io::Result<std::fs::File> {
+fn connect(_: &mut usize) -> io::Result<std::fs::File> {
     Err(io::ErrorKind::Unsupported.into())
 }
 #[cfg(not(windows))]
@@ -136,14 +143,15 @@ fn available(_: &std::fs::File) -> io::Result<usize> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Account {
+    id: u64,
     pub name: String,
     pub username: String,
     avatar_url: String,
 }
 pub(crate) fn account(u: &Value) -> Option<Account> {
-    let id = u["id"].as_str()?.parse::<u64>().ok()?;
+    let id = u["id"].as_u64().or_else(|| u["id"].as_str()?.parse::<u64>().ok())?;
     let username = label(u["username"].as_str()?);
     if id == 0 || username.is_empty() {
         return None;
@@ -169,12 +177,14 @@ pub(crate) fn account(u: &Value) -> Option<Account> {
         format!("https://cdn.discordapp.com/embed/avatars/{index}.png")
     };
     Some(Account {
+        id,
         name,
         username,
         avatar_url,
     })
 }
-fn avatar(url: &str) -> Option<egui::ColorImage> {
+fn avatar(url: &str) -> Option<(egui::ColorImage, Vec<u8>)> {
+    if !url.starts_with("https://cdn.discordapp.com/") { return None; }
     let tls = native_tls::TlsConnector::new().ok()?;
     let agent = ureq::AgentBuilder::new()
         .tls_connector(std::sync::Arc::new(tls))
@@ -198,7 +208,46 @@ fn avatar(url: &str) -> Option<egui::ColorImage> {
     if bytes.len() > 524288 {
         return None;
     }
-    crate::library::decode(&bytes, 128)
+    Some((crate::library::decode(&bytes, 128)?, bytes))
+}
+
+// Store only display data from READY, never credentials, RPC frames or tokens.
+fn cache_path() -> Option<std::path::PathBuf> {
+    if cfg!(test) { return None; }
+    Some(crate::library::location()?.with_file_name("discord-profile.dat"))
+}
+fn save_profile(path: &std::path::Path, user: &Account, png: &[u8]) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec(user)?;
+    bytes.push(b'\n');
+    bytes.extend_from_slice(png);
+    crate::vault::save(path, &bytes)
+}
+fn load_profile(path: &std::path::Path) -> Option<(Account, Vec<u8>)> {
+    if std::fs::metadata(path).ok()?.len() > 600_000 { return None; }
+    let bytes = crate::vault::read(path).ok()?;
+    let end = bytes.iter().position(|&b| b == b'\n')?;
+    let user = serde_json::from_slice(&bytes[..end]).ok()?;
+    Some((user, bytes[end+1..].to_vec()))
+}
+fn problem(e: &io::Error) -> &'static str {
+    match e.kind() {
+        io::ErrorKind::NotFound => "Abre Discord de escritorio e inicia sesión.",
+        io::ErrorKind::PermissionDenied => "Abre ambas aplicaciones sin permisos de administrador.",
+        io::ErrorKind::TimedOut => "Discord no respondió. Comprueba tu sesión.",
+        io::ErrorKind::InvalidData => "Discord no confirmó una cuenta. Inicia sesión en Discord.",
+        io::ErrorKind::InvalidInput => "Discord rechazó el identificador de Nextbox.",
+        _ if e.raw_os_error() == Some(231) => "Discord está ocupado. Se reintentará automáticamente.",
+        _ => "Se perdió la conexión con Discord. Reintentando…",
+    }
+}
+fn rejection(value: &Value) -> io::Error {
+    let code = value["code"].as_i64().or_else(|| value["data"]["code"].as_i64());
+    let message = value["message"].as_str().or_else(|| value["data"]["message"].as_str()).unwrap_or_default().to_ascii_lowercase();
+    if code == Some(4000) || message.contains("client id") || message.contains("client_id") {
+        io::ErrorKind::InvalidInput.into()
+    } else {
+        io::ErrorKind::InvalidData.into()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -213,7 +262,7 @@ pub(crate) enum State {
 }
 enum Event {
     Ready(Account),
-    Offline,
+    Offline(&'static str),
     Reply(u64, State),
 }
 type Update = (u64, Value);
@@ -233,8 +282,7 @@ fn reply(v: &Value, nonce: &str, clear: bool) -> Option<State> {
     }
 }
 
-fn session(rx: &Receiver<Update>, a: &mut Update, notify: &impl Fn(Event)) -> io::Result<bool> {
-    let mut f = connect()?;
+fn session(mut f: std::fs::File, rx: &Receiver<Update>, a: &mut Update, notify: &impl Fn(Event)) -> io::Result<bool> {
     frame(
         &mut f,
         0,
@@ -266,12 +314,14 @@ fn session(rx: &Receiver<Update>, a: &mut Update, notify: &impl Fn(Event)) -> io
                 if op == 4 {
                     continue;
                 }
-                if op != 1 {
-                    return Ok(true);
+                if op == 2 {
+                    return Err(rejection(&serde_json::from_slice(&body).unwrap_or(Value::Null)));
                 }
+                if op != 1 { return Err(io::ErrorKind::InvalidData.into()); }
                 let v: Value = serde_json::from_slice(&body)?;
-                if v["evt"] == "READY" {
-                    let profile = account(&v["data"]["user"]).ok_or(io::ErrorKind::InvalidData)?;
+                if !ready && v["evt"] == "ERROR" { return Err(rejection(&v)); }
+                if v["evt"] == "READY" || (ready && v["evt"] == "CURRENT_USER_UPDATE") {
+                    let profile = account(&v["data"]["user"]).or_else(|| account(&v["data"])).ok_or(io::ErrorKind::InvalidData)?;
                     notify(Event::Ready(profile));
                     ready = true;
                     pending = None;
@@ -343,39 +393,77 @@ pub struct Presence {
     worker: Option<(Sender<Update>, Receiver<Event>)>,
     last: Option<(Option<usize>, u64, bool, u64, u64)>,
     revision: u64,
-    photo: Option<Receiver<egui::ColorImage>>,
+    photo: Option<Receiver<(egui::ColorImage, Vec<u8>)>>,
+    retry_photo: Option<Instant>,
+    png: Vec<u8>,
+    pub reason: Option<&'static str>,
     pub profile: Option<Account>,
     pub avatar: Option<egui::TextureHandle>,
     pub state: State,
 }
 impl Presence {
+    pub fn online(&self) -> bool {
+        self.profile.is_some() && !matches!(self.state, State::Offline | State::Connecting)
+    }
+    pub fn retry(&mut self) {
+        self.worker = None;
+        self.last = None;
+        self.reason = None;
+        self.state = State::Connecting;
+    }
+    pub fn unlink(&mut self) {
+        *self = Self::default();
+        if let Some(path) = cache_path() {
+            let _ = std::fs::remove_file(path.with_extension("pending"));
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    fn persist(&self) {
+        if let (Some(path), Some(profile)) = (cache_path(), self.profile.as_ref()) {
+            let _ = save_profile(&path, profile, &self.png);
+        }
+    }
+    fn request_avatar(&mut self, ctx: &egui::Context) {
+        if cfg!(test) || !self.online() || self.avatar.is_some() || self.photo.is_some() { return; }
+        if let Some(next) = self.retry_photo {
+            if next > Instant::now() {
+                ctx.request_repaint_after(next.saturating_duration_since(Instant::now()));
+                return;
+            }
+        }
+        let url = self.profile.as_ref().unwrap().avatar_url.clone();
+        let wake = ctx.clone();
+        let (tx,rx) = mpsc::channel();
+        self.photo = Some(rx);
+        self.retry_photo = None;
+        std::thread::spawn(move || {
+            if let Some(img) = avatar(&url) { let _ = tx.send(img); }
+            drop(tx);
+            wake.request_repaint();
+        });
+    }
     fn receive(&mut self, event: Event, ctx: &egui::Context) {
         match event {
             Event::Ready(user) => {
                 self.state = State::Sending;
-                self.avatar = None;
-                self.photo = None;
-                if !cfg!(test) {
-                    let url = user.avatar_url.clone();
-                    let wake = ctx.clone();
-                    let (tx, rx) = mpsc::channel();
-                    self.photo = Some(rx);
-                    std::thread::spawn(move || {
-                        if let Some(img) = avatar(&url) {
-                            let _ = tx.send(img);
-                        }
-                        wake.request_repaint();
-                    });
+                self.reason = None;
+                if self.profile.as_ref() != Some(&user) {
+                    if !self.profile.as_ref().is_some_and(|p| p.id == user.id && p.avatar_url == user.avatar_url) {
+                        self.avatar = None;
+                        self.photo = None;
+                        self.png.clear();
+                        self.retry_photo = None;
+                    }
+                    self.profile = Some(user);
+                    self.persist();
                 }
-                self.profile = Some(user);
+                self.request_avatar(ctx);
             }
-            Event::Offline => {
+            Event::Offline(reason) => {
                 self.state = State::Offline;
-                self.profile = None;
-                self.avatar = None;
-                self.photo = None;
+                self.reason = Some(reason);
             }
-            Event::Reply(id, state) if id == self.revision && self.profile.is_some() => {
+            Event::Reply(id, state) if id == self.revision && self.online() => {
                 self.state = state;
             }
             _ => {}
@@ -387,6 +475,15 @@ impl Presence {
             return;
         }
         if self.worker.is_none() {
+            if self.profile.is_none() {
+                if let Some((user, bytes)) = cache_path().and_then(|path| load_profile(&path)) {
+                    self.profile = Some(user);
+                    if let Some(img) = crate::library::decode(&bytes, 128) {
+                        self.avatar = Some(ctx.load_texture("discord-avatar",img,Default::default()));
+                        self.png = bytes;
+                    }
+                }
+            }
             let (tx, rx) = mpsc::channel();
             let (send, recv) = mpsc::channel();
             let wake = ctx.clone();
@@ -397,12 +494,15 @@ impl Presence {
                     wake.request_repaint();
                 };
                 let Ok(mut a) = rx.recv() else { return };
+                let mut cursor = 0;
                 loop {
-                    if let Ok(false) = session(&rx, &mut a, &notify) {
-                        break;
-                    }
-                    notify(Event::Offline);
-                    let end = Instant::now() + Duration::from_secs(10);
+                    let reason = match connect(&mut cursor).and_then(|f| session(f, &rx, &mut a, &notify)) {
+                        Ok(false) => break,
+                        Err(err) => problem(&err),
+                        Ok(true) => "Discord cerró la conexión. Reintentando…",
+                    };
+                    notify(Event::Offline(reason));
+                    let end = Instant::now() + Duration::from_secs(4);
                     loop {
                         match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
                             Ok(v) => a = v,
@@ -418,14 +518,20 @@ impl Presence {
         }
         if let Some(rx) = &self.photo {
             match rx.try_recv() {
-                Ok(img) => {
+                Ok((img, bytes)) => {
                     self.avatar = Some(ctx.load_texture("discord-avatar", img, Default::default()));
                     self.photo = None;
+                    self.png = bytes;
+                    self.persist();
                 }
-                Err(mpsc::TryRecvError::Disconnected) => self.photo = None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.photo = None;
+                    self.retry_photo = Some(Instant::now() + Duration::from_secs(30));
+                },
                 Err(_) => {}
             }
         }
+        self.request_avatar(ctx);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -447,7 +553,7 @@ impl Presence {
         }) {
             self.last = Some(key);
             self.revision = self.revision.wrapping_add(1);
-            if self.profile.is_some() {
+            if self.online() {
                 self.state = State::Sending;
             }
             let tx = &self.worker.as_ref().unwrap().0;
@@ -524,9 +630,10 @@ fn old_responses_cannot_confirm_a_new_track() {
     assert_eq!(p.state, State::Sending);
     p.receive(Event::Reply(2, State::Accepted), &ctx);
     assert_eq!(p.state, State::Accepted);
-    p.receive(Event::Offline, &ctx);
+    p.receive(Event::Offline("offline"), &ctx);
     p.receive(Event::Reply(2, State::Accepted), &ctx);
-    assert!(p.profile.is_none() && p.avatar.is_none());
+    assert_eq!(p.profile.as_ref().unwrap().username, "ana");
+    assert!(!p.online());
     assert_eq!(p.state, State::Offline);
 }
 
@@ -545,4 +652,38 @@ fn linked_account_can_keep_music_private() {
     let saved = serde_json::to_string(&db).unwrap();
     let loaded: Library = serde_json::from_str(&saved).unwrap();
     assert!(loaded.discord && loaded.discord_muted);
+}
+
+#[test]
+fn cached_identity_is_offline_and_cannot_leak_between_accounts() {
+    let ctx = egui::Context::default();
+    let a = account(&json!({"id":"13","username":"uno","global_name":"Primer perfil"})).unwrap();
+    let b = account(&json!({"id":14,"username":"dos"})).unwrap();
+    let file = std::env::temp_dir().join(format!("profile-{}.dat",fastrand::u64(..)));
+    let png = include_bytes!("../assets/discord.png");
+    save_profile(&file, &a, png).unwrap();
+    let (user, bytes) = load_profile(&file).unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert_eq!((user.clone(), bytes.as_slice()), (a.clone(), png.as_slice()));
+    let mut p = Presence::default();
+    p.profile = Some(user);
+    p.png = bytes;
+    p.avatar = Some(ctx.load_texture("cached", crate::library::decode(&p.png,128).unwrap(), Default::default()));
+    assert!(!p.online());
+    p.receive(Event::Ready(a), &ctx);
+    assert!(p.online() && p.avatar.is_some());
+    p.receive(Event::Offline("closed"), &ctx);
+    assert!(!p.online() && p.avatar.is_some());
+    p.receive(Event::Ready(b), &ctx);
+    assert_eq!(p.profile.as_ref().unwrap().username,"dos");
+    assert!(p.png.is_empty() && p.avatar.is_none());
+    p.unlink();
+    assert!(!p.online() && p.profile.is_none());
+}
+
+#[test]
+fn handshake_failure_is_distinct_from_an_absent_client() {
+    let error = rejection(&json!({"code":4000,"message":"Invalid client ID"}));
+    assert!(problem(&error).contains("identificador"));
+    assert_ne!(problem(&error), problem(&io::ErrorKind::NotFound.into()));
 }

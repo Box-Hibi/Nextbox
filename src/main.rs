@@ -460,7 +460,6 @@ impl App {
                 let extra = self.db.extras.entry(id).or_default();
                 if ext == "mp4" {
                     self.gallery.reset_clip();
-                    extra.video_id = None;
                     extra.clip = Some(file)
                 } else {
                     extra.lyric = Some(file)
