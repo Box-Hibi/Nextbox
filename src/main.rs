@@ -17,6 +17,7 @@ mod library;
 mod media;
 mod motion;
 mod opus;
+mod runtime;
 mod storage;
 mod stream;
 #[cfg(test)]
@@ -97,6 +98,8 @@ mod smtc;
 #[cfg(windows)]
 mod taskbar;
 fn main() -> Result<(), winit::error::EventLoopError> {
+    #[cfg(feature="portable")]
+    std::thread::spawn(runtime::engine_dir);
     let exit = desktop::run();
     extractor_service::shutdown();
     exit

@@ -1,10 +1,10 @@
-name: Nextbox Connect 2 · pruebas Windows
+name: Nextbox Windows · portable y actualización beta
 on:
   push:
-    branches: [test/connect-v2-windows]
+    branches: [distribution/windows-0.21.0]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
@@ -91,7 +91,7 @@ jobs:
               if (!$p.WaitForExit(2000)) { $p.Kill() }
             }
           }
-      - name: Preparar prueba aislada
+      - name: Incluir documentación y diagnóstico
         if: hashFiles('NEXTBOX_CONNECT_V2.md') != ''
         shell: pwsh
         run: |
@@ -104,10 +104,57 @@ jobs:
           if (!(Test-Path dist/motor/python/python.exe)) {throw 'Falta el motor'}
           if (!(Test-Path dist/motor/extractor_worker.py)) {throw 'Falta el servicio de video'}
           if (!(Test-Path dist/Nextbox.exe)) { throw 'Falta el ejecutable' }
-      - uses: actions/upload-artifact@v4
-        if: hashFiles('NEXTBOX_CONNECT_V2.md') != ''
-        with:
-          name: Nextbox-Connect-2-Windows-x64-Pruebas
-          path: dist/
-          retention-days: 14
-          if-no-files-found: error
+      - name: Crear y probar el instalador de escritorio
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $iscc scripts\nextbox.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP "Nextbox Installer Test"
+          $p = Start-Process .\Nextbox-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode) { throw "Instalación fallida $($p.ExitCode)" }
+          foreach ($file in 'Nextbox.exe','motor\node.exe','motor\python\python.exe','unins000.exe') {
+            if (!(Test-Path (Join-Path $dir $file))) { throw "No instalado $file" }
+          }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nextbox.lnk'
+          if (!(Test-Path $shortcut)) { throw 'Falta acceso directo' }
+          $dest = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+          if ($dest -ne (Join-Path $dir 'Nextbox.exe')) { throw 'Destino incorrecto' }
+          if ((Get-FileHash $dest).Hash -ne (Get-FileHash dist/Nextbox.exe).Hash) { throw 'Exe incorrecto' }
+          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($p.ExitCode -or (Test-Path $shortcut)) { throw 'Error al desinstalar' }
+          "Installer SHA256 $((Get-FileHash Nextbox-Setup.exe).Hash)"
+      - name: Generar un único EXE con el motor incluido
+        shell: pwsh
+        run: |
+          python scripts/pack_portable.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --features portable runtime::embedded::portable_roundtrip_and_repair
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked --features portable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/nextbox.exe Nextbox-Portable.exe
+      - name: Verificar la actualización de 0.20 y el EXE portable
+        shell: pwsh
+        run: ./scripts/check-package.ps1
+      - name: Publicar beta para Windows
+        if: github.repository == 'Box-Hibi/Nextbox' && github.event_name == 'push' && github.ref == 'refs/heads/distribution/windows-0.21.0'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'windows-0.21.0'
+          $files = @('Nextbox-Portable.exe','Nextbox-Setup.exe','Nextbox-Windows-x64.zip')
+          foreach($file in $files) { "$((Get-FileHash $file).Hash.ToLower())  $file" | Add-Content -Encoding ascii SHA256SUMS.txt }
+          Get-Content SHA256SUMS.txt
+          gh release create $tag @files SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Nextbox para Windows · Beta 0.21.0' --notes 'Abre Nextbox-Portable.exe directamente, sin instalar ni descomprimir. Incluye el motor de reproducción y las DLL. Para instalar con accesos directos usa Nextbox-Setup.exe. El ZIP es para el actualizador de las instalaciones anteriores. La versión 0.21.0 incorpora las mejoras de video, los controles de Windows y Discord de la RC2. Nextbox Connect 2.0 sigue en pruebas. Los manifiestos de actualización se firman con Ed25519. Sin certificado Authenticode.'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in $files) {
+            curl.exe --fail --silent --show-error --location --retry 4 --retry-all-errors --output check.bin "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$file"
+            if ($LASTEXITCODE -or (Get-FileHash check.bin).Hash -ne (Get-FileHash $file).Hash) {throw "Error de verificación $file"}
+            "PUBLIC VERIFIED $file"
+          }

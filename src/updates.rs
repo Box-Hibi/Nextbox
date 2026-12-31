@@ -88,7 +88,11 @@ fn check() -> Fallible<Option<Release>> {
         .redirects(0)
         .timeout(Duration::from_secs(15))
         .build()
-        .get("https://raw.githubusercontent.com/Box-Hibi/Nextbox/signed-windows/windows.sig")
+        .get(if cfg!(feature="portable") {
+            "https://raw.githubusercontent.com/Box-Hibi/Nextbox/signed-windows/portable.sig"
+        } else {
+            "https://raw.githubusercontent.com/Box-Hibi/Nextbox/signed-windows/windows.sig"
+        })
         .set("User-Agent", "Nextbox-Windows")
         .set("Cache-Control", "no-cache")
         .call()?
@@ -150,7 +154,7 @@ fn install(r: Release, progress: &AtomicU8) -> Fallible<()> {
         .join(format!(".nextbox-{:016x}", fastrand::u64(..)));
     fs::create_dir(&dir)?;
     let task = || -> Fallible<()> {
-        let zip = dir.join("Nextbox.zip");
+        let zip = dir.join(if cfg!(feature="portable") { "Nextbox.exe" } else { "Nextbox.zip" });
         let resp = request(
             &format!("releases/assets/{}", r.asset),
             "application/octet-stream",
@@ -164,7 +168,11 @@ fn install(r: Release, progress: &AtomicU8) -> Fallible<()> {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            include_str!("../scripts/install.ps1"),
+            if cfg!(feature="portable") {
+                include_str!("../scripts/update-portable.ps1")
+            } else {
+                include_str!("../scripts/install.ps1")
+            },
         ])
         .env("NB_PID", std::process::id().to_string())
         .env("NB_EXE", current)

@@ -1,14 +1,14 @@
 # Nextbox Connect 2.0 · contrato para Android y Windows
 
-Implementación de referencia de Windows 0.21.0-rc.2. Esta rama solo genera un ZIP de pruebas. Android 2.1.0 beta 33 debe seguir usando el QR anterior hasta que implemente v2. No se modifica el proyecto Android.
+Implementación de referencia de Windows 0.21.0. Beta de Windows con Connect 2.0 en pruebas. Android 2.1.0 beta 33 debe seguir usando el QR anterior hasta que implemente v2. No se modifica el proyecto Android.
 
 ## Inicio rápido
 
-1. Cierra la otra instancia de Nextbox. Extrae el ZIP completo y ejecuta `Nextbox.exe` junto a `motor`. No reemplaces el ejecutable de la instalación oficial.
+1. Cierra la otra instancia de Nextbox. Abre Nextbox-Portable.exe o actualiza la instalación existente desde la campana.
 2. En Ajustes → Nextbox Connect elige la IPv4 del adaptador físico y activa la red. Abre **Vincular teléfono**. El QR y el PIN comparten la misma ventana de 60 segundos.
 3. Android descubre la PC o permite escribir su IP, ejecuta el intercambio de abajo y espera la aprobación en Windows. Al terminar guarda la identidad y el token. Tras reiniciar usa `resume`.
 4. Compara título, posición y volumen en ambos extremos. Cambia de pista desde la PC y desde Android. Cierra Android y comprueba que la PC sigue sonando. Prueba también la suspensión, un cambio de IP y la revocación individual.
-5. La carpeta de datos de esta compilación es `Pruebas-Connect2` dentro de los datos locales de Nextbox. Al crearse toma una copia de la biblioteca y reutiliza la clave local existente si se puede descifrar. Las autorizaciones se conceden por separado. No copia el audio descargado ni importa los tokens antiguos. Las listas guardadas persisten en el perfil de pruebas.
+5. La beta 0.21.0 reutiliza el perfil habitual de Windows y la identidad de Connect de la 0.20.0. Las RC de pruebas anteriores usaban Pruebas-Connect2 por separado.
 
 ## Transporte y descubrimiento
 

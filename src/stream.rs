@@ -19,7 +19,7 @@ pub(crate) const RATE: &str = "Demasiadas solicitudes (429). Espera antes de rei
 pub(crate) const RESTRICTED: &str = "La pista requiere acceso del proveedor.";
 pub(crate) const DENIED: &str = "Acceso denegado al audio (403).";
 pub(crate) const FORMAT: &str = "No se encontró audio compatible para esta versión.";
-pub(crate) const MISSING: &str = "Falta el motor de Nextbox. Extrae la carpeta completa del ZIP.";
+pub(crate) const MISSING: &str = "No se pudo preparar el motor de Nextbox. Comprueba el espacio disponible y vuelve a abrir la app.";
 type Result<T> = std::result::Result<T, &'static str>;
 const NO_RANGES: &str = "El servidor no admite lectura por bloques.";
 const START_ATTEMPTS: usize = 3;
@@ -223,11 +223,7 @@ fn resolve_until(
     if !catalog::valid_id(id) {
         return Err(UNAVAILABLE);
     }
-    let base = std::env::current_exe()
-        .map_err(|_| MISSING)?
-        .parent()
-        .ok_or(MISSING)?
-        .join("motor");
+    let base = crate::runtime::engine_dir().ok_or(MISSING)?;
     let t = Instant::now();
     let result = crate::extractor_service::request(&base, id, mode, stop, promoted, until);
     crate::audio_cache::log(mode, t, result.as_ref().err().copied().unwrap_or("ok"));

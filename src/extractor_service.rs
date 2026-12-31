@@ -120,13 +120,10 @@ fn service() -> &'static Mutex<Option<Worker>> {
 }
 pub fn prime() {
     std::thread::spawn(|| {
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        let Some(dir) = exe.parent() else { return };
+        let Some(dir) = crate::runtime::engine_dir() else {return};
         if let Ok(mut state) = service().try_lock() {
             if state.is_none() && !foreground() {
-                *state = Worker::start(&dir.join("motor")).ok();
+                *state = Worker::start(&dir).ok();
             }
         }
     });

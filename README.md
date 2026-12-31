@@ -1,10 +1,10 @@
 # Nextbox para Windows
 
-Prueba portable 0.21.0-rc.2 para Windows 10 y 11 de 64 bits.
+Beta 0.21.0 para Windows 10 y 11 de 64 bits.
 
 ## Instalación
 
-Cierra la otra versión, extrae el ZIP del artefacto de GitHub Actions y abre Nextbox.exe junto a la carpeta motor. Esta compilación usa el perfil Pruebas-Connect2 y tiene el actualizador de versiones oficiales desactivado.
+Si tienes Nextbox 0.20.0, abre Ajustes → Actualizaciones → Buscar actualizaciones y pulsa Instalar. Conserva tu biblioteca y la identidad de Connect. En una PC nueva, abre Nextbox-Portable.exe directamente. Para instalar con accesos directos usa Nextbox-Setup.exe. Cierra la otra versión antes de abrir la nueva.
 
 ## Cambios de esta versión
 
@@ -43,7 +43,7 @@ La importación de playlists trabaja en segundo plano. Pulsa el aviso superior p
 
 ## Probar la versión portable
 
-Usa el ZIP de pruebas de la acción Nextbox Connect 2. Extrae la carpeta completa antes de abrir el programa. Esta compilación no incluye firma de distribución y Windows puede indicar editor desconocido.
+El portable incluye el motor y las DLL. Al abrirlo, prepara una caché verificada en los datos locales del usuario y utiliza el mismo perfil que la versión instalada. No requiere instalación. Cada formato tiene su propio manifiesto Ed25519. Estas firmas de actualización no son certificados Authenticode y Windows puede indicar editor desconocido.
 
 ## Reproductor
 
@@ -123,6 +123,8 @@ El responsable puede [editar avisos.json](https://github.com/Box-Hibi/Nextbox/ed
 La aplicación comprueba los avisos al iniciar y cada diez minutos mientras se usa. Al abrir la campana puede actualizar antes. GitHub puede conservar unos minutos la versión anterior. Se guarda la última lista localmente. El asunto y el mensaje identifican cada aviso, también se admite un campo id opcional. Los avisos son públicos y no ejecutan código ni instalan actualizaciones.
 
 ## Desarrollo
+
+Para compilar el portable desde la raíz, prepara el motor con scripts/motor.ps1, ejecuta python scripts/pack_portable.py y después cargo build --release --locked --features portable. El canal firmado usa portable.sig para el ejecutable individual, windows.sig para las instalaciones existentes y setup.sig para el instalador.
 
 Con Rust estable MSVC y las herramientas de compilación C++ de Visual Studio instaladas, ejecuta `cargo test --locked` y `cargo build --release --locked`. El ejecutable se crea en `target/release/nextbox.exe`. Con PowerShell 7 y curl.exe, ejecuta `./scripts/motor.ps1 -Destination target/release/motor` para empaquetar el adaptador. Las dependencias se comprueban con SHA-256 y el paso de verificación de arranque no accede a música remota. Las pruebas usan archivos temporales y un MP4 sintético con un segundo de color y silencio. Para comprobar los metadatos en vivo ejecuta `cargo test live_metadata -- --ignored --nocapture`. No necesitan altavoces.
 

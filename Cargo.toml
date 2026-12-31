@@ -1,9 +1,12 @@
 [package]
 name = "nextbox"
-version = "0.21.0-rc.2"
+version = "0.21.0"
 edition = "2021"
 publish = false
 description = "Nextbox para Windows"
+
+[features]
+portable = []
 
 [dependencies]
 spake2 = "=0.4.0"
