@@ -39,14 +39,15 @@ def check_failure(request, reason):
 
 if __name__ == "__main__":
     worker.yt_dlp.YoutubeDL = Probe
-    for mode, first in [("audio", "m4a"), ("offline", "m4a"), ("m4a", "m4a"), ("opus", "webm")]:
+    for mode, first in [("audio", "m4a"), ("checked", "m4a"), ("offline", "m4a"), ("m4a", "m4a"), ("opus", "webm")]:
         request = dict(mode=mode, target="https://www.youtube.com/watch?v=abcdefghijk")
         reply = worker.resolve(request)
         assert reply["headers"] == {"user-agent": "unit"}
         assert reply["bytes"] == 123
         probe = worker.players[mode]
         assert probe.opts["format"].startswith("bestaudio[ext=" + first + "]")
-        assert probe.opts["check_formats"] == "selected"
+        assert probe.opts["check_formats"] == (False if mode == "audio" else "selected")
+        assert {"dash", "hls"} <= set(probe.opts["extractor_args"]["youtube"]["skip"])
         for bad in [None, -1, 0, 8_000_000_001, True, "123"]:
             probe.size = bad
             assert worker.resolve(request)["bytes"] is None

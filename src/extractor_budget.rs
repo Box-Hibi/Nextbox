@@ -31,7 +31,7 @@ impl Budget {
                 ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE
                     | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
                 Anonymous: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0 {
-                    CpuRate: if priority == 0 { 2500 } else { 800 },
+                    CpuRate: match priority { 0 => 2500, 1 => 1600, _ => 800 },
                 },
             };
             if SetInformationJobObject(
@@ -53,7 +53,7 @@ impl Budget {
         let limits = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
             ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
             Anonymous: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0 {
-                CpuRate: if priority == 0 { 2500 } else { 800 },
+                CpuRate: match priority { 0 => 2500, 1 => 1600, _ => 800 },
             },
         };
         unsafe {

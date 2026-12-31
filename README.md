@@ -1,10 +1,10 @@
 # Nextbox para Windows
 
-Beta 0.21.0 para Windows 10 y 11 de 64 bits.
+Prueba 0.21.1-rc.1 para Windows 10 y 11 de 64 bits. Abre Nextbox-Setup.exe para instalar Nextbox Prueba en paralelo. Usa una copia independiente de la biblioteca.
 
 ## Instalación
 
-Si tienes Nextbox 0.20.0, abre Ajustes → Actualizaciones → Buscar actualizaciones y pulsa Instalar. Conserva tu biblioteca y la identidad de Connect. En una PC nueva, abre Nextbox-Portable.exe directamente. Para instalar con accesos directos usa Nextbox-Setup.exe. Cierra la otra versión antes de abrir la nueva.
+Si tienes Nextbox 0.20.0, abre Ajustes → Actualizaciones → Buscar actualizaciones y pulsa Instalar. Conserva tu biblioteca y la identidad de Connect. En una PC nueva, abre Nextbox-Setup.exe y sigue el asistente. Cierra la otra versión antes de abrir la nueva.
 
 ## Cambios de esta versión
 

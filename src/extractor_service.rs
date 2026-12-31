@@ -1,5 +1,5 @@
 // Adapted from Box-Hibi/Nextbox-PC (HikibiBox), bc7509b1c1. GPL-3.0.
-//! One lazy, persistent extractor supervised by Rust; IPC stays off the UI thread.
+//! Independent lazy audio/video workers keep IPC off the UI thread.
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -8,7 +8,9 @@ use std::{
     sync::{mpsc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
-static SERVICE: OnceLock<Mutex<Option<Worker>>> = OnceLock::new();
+type Slot = OnceLock<Mutex<Option<Worker>>>;
+static AUDIO: Slot = Slot::new();
+static VIDEO: Slot = Slot::new();
 struct Worker {
     last: Instant,
     child: Child,
@@ -101,11 +103,11 @@ impl Drop for Priority {
 pub fn foreground() -> bool {
     FOREGROUND.load(Ordering::SeqCst) > 0
 }
-fn service() -> &'static Mutex<Option<Worker>> {
-    SERVICE.get_or_init(|| {
-        std::thread::spawn(|| loop {
+fn service(slot: &'static Slot) -> &'static Mutex<Option<Worker>> {
+    slot.get_or_init(|| {
+        std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(45));
-            let Some(s) = SERVICE.get() else { return };
+            let Some(s) = slot.get() else { return };
             if let Ok(mut guard) = s.try_lock() {
                 if guard
                     .as_ref()
@@ -121,7 +123,7 @@ fn service() -> &'static Mutex<Option<Worker>> {
 pub fn prime() {
     std::thread::spawn(|| {
         let Some(dir) = crate::runtime::engine_dir() else {return};
-        if let Ok(mut state) = service().try_lock() {
+        if let Ok(mut state) = service(&AUDIO).try_lock() {
             if state.is_none() && !foreground() {
                 *state = Worker::start(&dir).ok();
             }
@@ -139,19 +141,6 @@ pub fn request(
     use crate::stream::{permitted, FORMAT, MISSING, OFFLINE, UNAVAILABLE};
     if !crate::catalog::valid_id(id) {
         return Err(UNAVAILABLE);
-    }
-    static VIDEO_WAITING: AtomicUsize = AtomicUsize::new(0);
-    struct Waiting(bool);
-    impl Drop for Waiting {
-        fn drop(&mut self) {
-            if self.0 {
-                VIDEO_WAITING.fetch_sub(1, Ordering::Relaxed);
-            }
-        }
-    }
-    let _waiting = Waiting(mode.starts_with("video"));
-    if _waiting.0 {
-        VIDEO_WAITING.fetch_add(1, Ordering::Relaxed);
     }
     let budget = Duration::from_secs(if mode.starts_with("video") {
         20
@@ -176,10 +165,10 @@ pub fn request(
     }
     let mut _request = Priority(priority);
     let kind = match mode {
-        "video" | "video480" | "video720" | "video1080" | "offline" | "m4a" | "opus" => mode,
+        "video" | "video480" | "video720" | "video1080" | "offline" | "m4a" | "opus" | "checked" => mode,
         _ => "audio",
     };
-    let state = service();
+    let state = service(if priority == 1 { &VIDEO } else { &AUDIO });
     let start = Instant::now();
     let mut promote = |priority: &mut u8| {
         if *priority == 2 && promoted.is_some_and(|flag| flag.load(Ordering::Acquire)) {
@@ -195,8 +184,7 @@ pub fn request(
         if cancel.load(Ordering::Relaxed) || start.elapsed() > budget {
             return Err(OFFLINE);
         }
-        if priority == 0
-            || (!foreground() && (priority == 1 || VIDEO_WAITING.load(Ordering::Relaxed) == 0))
+        if priority != 2 || !foreground()
         {
             match state.try_lock() {
                 Ok(g) => break g,
@@ -231,8 +219,7 @@ pub fn request(
             guard.as_ref().unwrap().budget.set_priority(priority);
         }
         if cancel.load(Ordering::Relaxed)
-            || (priority > 0 && foreground())
-            || (priority == 2 && mode == "warm" && VIDEO_WAITING.load(Ordering::Relaxed) > 0)
+            || (priority == 2 && foreground())
             || start.elapsed() > budget
         {
             *guard = None;
@@ -274,7 +261,7 @@ pub fn request(
     }
 }
 pub fn shutdown() {
-    if let Some(service) = SERVICE.get() {
+    for service in [AUDIO.get(), VIDEO.get()].into_iter().flatten() {
         if let Ok(mut worker) = service.try_lock() {
             *worker = None;
         }
@@ -284,6 +271,12 @@ pub fn shutdown() {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    #[test]
+    fn audio_and_video_do_not_share_a_lock() {
+        let _audio = service(&AUDIO).lock().unwrap();
+        assert!(service(&VIDEO).try_lock().is_ok());
+    }
+
     #[test]
     fn resident_process_is_reused_and_stopped() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/motor");

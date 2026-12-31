@@ -184,12 +184,12 @@ impl Hints {
     fn remember(&mut self, id: &str, url: &MediaLink) {
         self.0.retain(|e| e.0 != id);
         self.0.push_front((id.into(), Instant::now(), url.clone()));
-        self.0.truncate(10);
+        self.0.truncate(40);
     }
     fn lookup(&self, id: &str) -> Option<Vec<MediaLink>> {
         self.0
             .iter()
-            .find(|e| e.0 == id && e.2.current() && e.1.elapsed() < Duration::from_secs(180))
+            .find(|e| e.0 == id && e.2.current() && e.1.elapsed() < Duration::from_secs(480))
             .map(|e| vec![e.2.clone()])
     }
 }
@@ -511,7 +511,16 @@ fn start_audio<T>(
         let result = hint
             .take()
             .filter(|a| a.first().is_some_and(MediaLink::current))
-            .map_or_else(|| resolve(mode), Ok)
+            .map_or_else(|| {
+                // Let the native reader validate the first candidate. After a
+                // failure ask yt-dlp to probe alternatives before returning.
+                let kind = if attempt > 0 && matches!(mode, "normal" | "eco") {
+                    "checked"
+                } else {
+                    mode
+                };
+                resolve(kind)
+            }, Ok)
             .and_then(|links| {
                 if stop.load(Ordering::Relaxed) {
                     return Err(OFFLINE);
@@ -813,14 +822,16 @@ mod tests {
     #[test]
     fn replay_hints_are_bounded_and_expire() {
         let mut h = Hints::default();
-        for k in 0..20 {
+        for k in 0..50 {
             h.remember(&k.to_string(), &"fixture".into());
         }
-        assert_eq!(h.0.len(), 10);
+        assert_eq!(h.0.len(), 40);
         assert!(h.lookup("1").is_none());
-        assert_eq!(h.lookup("19").unwrap()[0].url, "fixture");
-        h.0[0].1 -= Duration::from_secs(181);
-        assert!(h.lookup("19").is_none());
+        assert_eq!(h.lookup("49").unwrap()[0].url, "fixture");
+        h.0[0].1 -= Duration::from_secs(240);
+        assert!(h.lookup("49").is_some());
+        h.0[0].1 -= Duration::from_secs(241);
+        assert!(h.lookup("49").is_none());
     }
     #[test]
     fn validate_origin_and_ranges() {
@@ -906,7 +917,7 @@ mod tests {
             "normal",
             &AtomicBool::new(false),
             |mode| {
-                assert_eq!(mode, "normal");
+                assert_eq!(mode, if attempts == 0 { "normal" } else { "checked" });
                 attempts += 1;
                 Ok(vec![sources.next().unwrap().into()])
             },
@@ -986,7 +997,7 @@ mod tests {
             &AtomicBool::new(false),
             |kind| {
                 n += 1;
-                assert_eq!(kind, if n == 3 { "opus" } else { "normal" });
+                assert_eq!(kind, match n { 1 => "normal", 2 => "checked", _ => "opus" });
                 Ok(vec![if n == 1 {
                     "https://example.invalid/?expire=1"
                 } else {

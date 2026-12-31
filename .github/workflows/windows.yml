@@ -1,15 +1,15 @@
-name: Nextbox Windows · portable y actualización beta
+name: Nextbox Windows · instalador de prueba 0.21.1-rc.1
 on:
   push:
-    branches: [distribution/windows-0.21.0]
+    branches: [test/windows-setup-0.21.1-rc.1]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  portable:
+  setup:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -59,7 +59,7 @@ jobs:
           if ($peak -gt 0) { "Pico observado sin ventana | {0:N1} MiB" -f ($peak / 1MB) }
       - name: Compilar Nextbox x64
         run: cargo build --release --locked
-      - name: Preparar paquete portable
+      - name: Preparar archivos del instalador
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force
@@ -120,7 +120,7 @@ jobs:
           foreach ($file in 'Nextbox.exe','motor\node.exe','motor\python\python.exe','unins000.exe') {
             if (!(Test-Path (Join-Path $dir $file))) { throw "No instalado $file" }
           }
-          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nextbox.lnk'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nextbox Prueba.lnk'
           if (!(Test-Path $shortcut)) { throw 'Falta acceso directo' }
           $dest = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
           if ($dest -ne (Join-Path $dir 'Nextbox.exe')) { throw 'Destino incorrecto' }
@@ -128,33 +128,10 @@ jobs:
           $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           if ($p.ExitCode -or (Test-Path $shortcut)) { throw 'Error al desinstalar' }
           "Installer SHA256 $((Get-FileHash Nextbox-Setup.exe).Hash)"
-      - name: Generar un único EXE con el motor incluido
-        shell: pwsh
-        run: |
-          python scripts/pack_portable.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --features portable runtime::embedded::portable_roundtrip_and_repair
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo build --release --locked --features portable
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item target/release/nextbox.exe Nextbox-Portable.exe
-      - name: Verificar la actualización de 0.20 y el EXE portable
-        shell: pwsh
-        run: ./scripts/check-package.ps1
-      - name: Publicar beta para Windows
-        if: github.repository == 'Box-Hibi/Nextbox' && github.event_name == 'push' && github.ref == 'refs/heads/distribution/windows-0.21.0'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = 'windows-0.21.0'
-          $files = @('Nextbox-Portable.exe','Nextbox-Setup.exe','Nextbox-Windows-x64.zip')
-          foreach($file in $files) { "$((Get-FileHash $file).Hash.ToLower())  $file" | Add-Content -Encoding ascii SHA256SUMS.txt }
-          Get-Content SHA256SUMS.txt
-          gh release create $tag @files SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Nextbox para Windows · Beta 0.21.0' --notes 'Abre Nextbox-Portable.exe directamente, sin instalar ni descomprimir. Incluye el motor de reproducción y las DLL. Para instalar con accesos directos usa Nextbox-Setup.exe. El ZIP es para el actualizador de las instalaciones anteriores. La versión 0.21.0 incorpora las mejoras de video, los controles de Windows y Discord de la RC2. Nextbox Connect 2.0 sigue en pruebas. Los manifiestos de actualización se firman con Ed25519. Sin certificado Authenticode.'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($file in $files) {
-            curl.exe --fail --silent --show-error --location --retry 4 --retry-all-errors --output check.bin "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$file"
-            if ($LASTEXITCODE -or (Get-FileHash check.bin).Hash -ne (Get-FileHash $file).Hash) {throw "Error de verificación $file"}
-            "PUBLIC VERIFIED $file"
-          }
+      - name: Guardar solo el instalador probado
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nextbox-Setup-0.21.1-rc.1
+          path: Nextbox-Setup.exe
+          if-no-files-found: error
+          compression-level: 0

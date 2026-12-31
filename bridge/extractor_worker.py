@@ -38,6 +38,9 @@ root = Path(__file__).resolve().parent
 common = dict(quiet=True, no_warnings=True, logger=Quiet(), noplaylist=True,
               cachedir=False, socket_timeout=10, retries=1, extractor_retries=1,
               age_limit=17, skip_download=True,
+              # Only direct HTTPS formats are accepted by the native readers.
+              extractor_args={'youtube': {'skip': ['hls', 'dash', 'translated_subs'],
+                                          'player_skip': ['initial_data']}},
               js_runtimes={'node': {'path': str(root / 'node.exe')}})
 # Retain extractor objects, downloaded player scripts and HTTP sessions across tracks.
 players = {}
@@ -59,8 +62,11 @@ def resolve(request):
            for k,h in [('video',720),('video480',480),('video720',720),('video1080',1080)]}
     }
     if key not in players:
-        # Match HikibiBox audio selection. Rust still validates the first range.
-        opts = dict(common, check_formats='selected', format=choices[key])
+        # A selected-format probe issues a test download before the native
+        # reader's GET. Keep probing on retries, offline saves and video.
+        selector = choices['audio' if key == 'checked' else key]
+        opts = dict(common, check_formats=False if key == 'audio' else 'selected',
+                    format=selector)
         players[key] = yt_dlp.YoutubeDL(opts)
     info = players[key].extract_info(target, download=False)
     if not info or info.get('id') != target[-11:] or info.get('is_live'):

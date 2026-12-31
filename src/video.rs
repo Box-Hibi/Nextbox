@@ -131,24 +131,13 @@ fn open_clip(
     stop: &Stop,
     at: f32,
 ) -> Result<Session, Box<dyn std::error::Error>> {
-    let begin = Instant::now();
     let mode = match quality {
         480 => "video480",
         720 => "video720",
         1080 => "video1080",
         _ => "video",
     };
-    // A foreground song request may preempt the single worker. Resume the same
-    // video only once when that happens, within the original deadline.
-    let links = match stream::resolve(clip, mode, stop) {
-        Err(stream::OFFLINE)
-            if !stop.load(std::sync::atomic::Ordering::Relaxed)
-                && begin.elapsed() < Duration::from_secs(9) =>
-        {
-            stream::resolve(clip, mode, stop)?
-        }
-        r => r?,
-    };
+    let links = stream::resolve(clip, mode, stop)?;
     let url = links.into_iter().next().ok_or("source")?;
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("cancel".into());

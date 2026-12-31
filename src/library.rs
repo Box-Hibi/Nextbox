@@ -124,7 +124,7 @@ pub fn location() -> Option<PathBuf> {
     if env!("CARGO_PKG_VERSION_PRE").is_empty() || cfg!(test) {
         return Some(root.join("library.json"));
     }
-    Some(root.join("Pruebas-Connect2").join("library.json"))
+    Some(root.join("Pruebas-Reproduccion").join("library.json"))
 }
 impl Library {
     pub fn register_in_feed(
