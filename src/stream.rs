@@ -28,7 +28,7 @@ pub struct Warm {
     since: Instant,
     promote: Cancel,
     stop: Cancel,
-    rx: Receiver<Result<Vec<String>>>,
+    rx: Receiver<Result<Vec<MediaLink>>>,
 }
 impl Drop for Warm {
     fn drop(&mut self) {
@@ -36,7 +36,7 @@ impl Drop for Warm {
     }
 }
 impl Warm {
-    fn finish(&self, stop: &Cancel) -> Option<Vec<String>> {
+    fn finish(&self, stop: &Cancel) -> Option<Vec<MediaLink>> {
         self.promote.store(true, Ordering::Release);
         let t = Instant::now();
         while !stop.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(9) {
@@ -110,20 +110,74 @@ pub fn permitted(link: &str) -> bool {
                 .is_some_and(|s| s.ends_with(".googlevideo.com"))
     })
 }
+// Per-format public request headers stay in memory alongside the expiring URL.
+#[derive(Clone, PartialEq)]
+pub(crate) struct MediaLink {
+    pub(crate) url: String,
+    headers: Vec<(String, String)>,
+}
+impl MediaLink {
+    pub(crate) fn new(url: String, value: &serde_json::Value) -> Self {
+        let mut headers = Vec::new();
+        for name in [
+            "user-agent",
+            "accept",
+            "accept-language",
+            "referer",
+            "origin",
+        ] {
+            if let Some(v) = value[name].as_str().filter(|s| {
+                !s.is_empty() && s.len() <= 2048 && s.bytes().all(|b| (32..=126).contains(&b))
+            }) {
+                headers.push((name.to_owned(), v.to_owned()));
+            }
+        }
+        Self { url, headers }
+    }
+    pub(crate) fn get(&self, agent: &ureq::Agent) -> ureq::Request {
+        let mut request = agent.get(&self.url);
+        for (k, v) in &self.headers {
+            request = request.set(k, v);
+        }
+        request.set("Accept-Encoding", "identity")
+    }
+    fn current(&self) -> bool {
+        let Some(exp) = url::Url::parse(&self.url).ok().and_then(|u| {
+            u.query_pairs()
+                .find(|(k, _)| k == "expire")
+                .and_then(|(_, v)| v.parse::<u64>().ok())
+        }) else {
+            return true;
+        };
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            .saturating_add(20)
+            < exp
+    }
+}
+#[cfg(test)]
+impl<T: Into<String>> From<T> for MediaLink {
+    fn from(v: T) -> Self {
+        Self::new(v.into(), &serde_json::Value::Null)
+    }
+}
+
 // Volatile, bounded hints for recently selected tracks. Only the native reader
 // validates a hint. A rejected or stale link must never be reused on retry.
 #[derive(Default)]
-struct Hints(std::collections::VecDeque<(String, Instant, String)>);
+struct Hints(std::collections::VecDeque<(String, Instant, MediaLink)>);
 impl Hints {
-    fn remember(&mut self, id: &str, url: &str) {
+    fn remember(&mut self, id: &str, url: &MediaLink) {
         self.0.retain(|e| e.0 != id);
-        self.0.push_front((id.into(), Instant::now(), url.into()));
+        self.0.push_front((id.into(), Instant::now(), url.clone()));
         self.0.truncate(10);
     }
-    fn lookup(&self, id: &str) -> Option<Vec<String>> {
+    fn lookup(&self, id: &str) -> Option<Vec<MediaLink>> {
         self.0
             .iter()
-            .find(|e| e.0 == id && e.1.elapsed() < Duration::from_secs(180))
+            .find(|e| e.0 == id && e.2.current() && e.1.elapsed() < Duration::from_secs(180))
             .map(|e| vec![e.2.clone()])
     }
 }
@@ -131,7 +185,7 @@ static HINTS: std::sync::LazyLock<Mutex<Hints>> = std::sync::LazyLock::new(Defau
 pub fn recent(id: &str) -> bool {
     HINTS.lock().is_ok_and(|h| h.lookup(id).is_some())
 }
-pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<String>> {
+pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<MediaLink>> {
     resolve_inner(id, mode, stop, None)
 }
 fn resolve_inner(
@@ -139,7 +193,7 @@ fn resolve_inner(
     mode: &str,
     stop: &Cancel,
     promoted: Option<&AtomicBool>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<MediaLink>> {
     if !catalog::valid_id(id) {
         return Err(UNAVAILABLE);
     }
@@ -160,7 +214,7 @@ const FIRST: u64 = 32 * 1024;
 struct Network {
     writer: Option<crate::audio_cache::Writer>,
     agent: ureq::Agent,
-    url: String,
+    url: MediaLink,
     pos: u64,
     len: u64,
     base: u64,
@@ -169,7 +223,7 @@ struct Network {
     aborted: Cancel,
     failed: Cancel,
 }
-fn range(s: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn range(s: &str) -> Option<(u64, u64, u64)> {
     let (span, total) = s.strip_prefix("bytes ")?.split_once('/')?;
     let (lo, hi) = span.split_once('-')?;
     let (lo, hi, total) = (lo.parse().ok()?, hi.parse().ok()?, total.parse().ok()?);
@@ -220,8 +274,8 @@ impl Network {
             }
         }
         let resp = self
-            .agent
-            .get(&self.url)
+            .url
+            .get(&self.agent)
             .set("Range", &format!("bytes={}-{}", self.pos, end))
             .set("Accept-Encoding", "identity")
             .call()
@@ -239,7 +293,8 @@ impl Network {
                 _ => io::Error::other(OFFLINE),
             })?;
         #[cfg(test)]
-        let fixture = self.url.starts_with("http://127.0.0.1:") && resp.get_url() == self.url;
+        let fixture =
+            self.url.url.starts_with("http://127.0.0.1:") && resp.get_url() == self.url.url;
         #[cfg(not(test))]
         let fixture = false;
         if !fixture && !permitted(resp.get_url()) {
@@ -370,7 +425,7 @@ fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>) -> Result<Play
     }
     drop(warm);
     let cached = links.is_some();
-    let play = |v: Vec<String>| {
+    let play = |v: Vec<MediaLink>| {
         let hint = v.first().cloned();
         let result = connect(v, stop.clone(), agent.clone(), id);
         crate::audio_cache::log(
@@ -384,32 +439,48 @@ fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>) -> Result<Play
         }
         Ok(stream)
     };
-    let old = links.as_ref().and_then(|v| v.first().cloned());
-    let first = links
-        .map(Ok)
-        .unwrap_or_else(|| resolve(id, mode, &stop))
-        .and_then(play);
-    let result = match first {
-        Err(e) if cached && !matches!(e, LOGIN | RATE) && !stop.load(Ordering::Relaxed) => {
-            if let Ok(mut hints) = HINTS.lock() {
-                hints.0.retain(|v| v.0 != id);
-            }
-            let fresh = resolve(id, mode, &stop)?;
-            if fresh.first() == old.as_ref() && e != OFFLINE {
-                Err(e)
-            } else {
-                play(fresh)
-            }
-        }
-        other => other,
+    let links = match links.filter(|v| v.first().is_some_and(MediaLink::current)) {
+        Some(v) => v,
+        None => resolve(id, mode, &stop)?,
     };
+    let result = with_renewal(links, cached, &stop, play, || {
+        if let Ok(mut hints) = HINTS.lock() {
+            hints.0.retain(|v| v.0 != id);
+        }
+        resolve(id, mode, &stop)
+    });
     // A decoder error is distinct from an authorization failure.
     if matches!(result, Err(FORMAT)) && !stop.load(Ordering::Relaxed) {
         return play(resolve(id, "m4a", &stop)?);
     }
     result
 }
-fn connect(urls: Vec<String>, stop: Cancel, agent: ureq::Agent, id: &str) -> Result<Playback> {
+// At most one refresh for a stale signed transport URL. Never replay a
+// denied request, change identities or retry login and rate-limit errors.
+fn with_renewal<T>(
+    links: Vec<MediaLink>,
+    cached: bool,
+    stop: &AtomicBool,
+    play: impl Fn(Vec<MediaLink>) -> Result<T>,
+    refresh: impl FnOnce() -> Result<Vec<MediaLink>>,
+) -> Result<T> {
+    let old = links.first().cloned();
+    match play(links) {
+        Err(e)
+            if !stop.load(Ordering::Relaxed)
+                && (e == DENIED || cached && !matches!(e, LOGIN | RATE)) =>
+        {
+            let fresh = refresh().map_err(|err| if e == DENIED { e } else { err })?;
+            if stop.load(Ordering::Relaxed) || fresh.first() == old.as_ref() && e != OFFLINE {
+                Err(e)
+            } else {
+                play(fresh)
+            }
+        }
+        other => other,
+    }
+}
+fn connect(urls: Vec<MediaLink>, stop: Cancel, agent: ureq::Agent, id: &str) -> Result<Playback> {
     let mut reason = UNAVAILABLE;
     for url in urls {
         if stop.load(Ordering::Relaxed) {
@@ -654,11 +725,11 @@ mod tests {
     fn replay_hints_are_bounded_and_expire() {
         let mut h = Hints::default();
         for k in 0..20 {
-            h.remember(&k.to_string(), "fixture");
+            h.remember(&k.to_string(), &"fixture".into());
         }
         assert_eq!(h.0.len(), 10);
         assert!(h.lookup("1").is_none());
-        assert_eq!(h.lookup("19").unwrap(), ["fixture"]);
+        assert_eq!(h.lookup("19").unwrap()[0].url, "fixture");
         h.0[0].1 -= Duration::from_secs(181);
         assert!(h.lookup("19").is_none());
     }
@@ -685,7 +756,7 @@ mod tests {
         let network = Network {
             writer: None,
             agent,
-            url,
+            url: url.into(),
             pos: 0,
             len: u64::MAX,
             base: 0,
@@ -707,6 +778,53 @@ mod tests {
         serve(include_bytes!("../fixtures/silence.mp4"), 206)
     }
     #[test]
+    fn first_403_refreshes_once_and_preserves_headers() {
+        let (link, agent, server) = serve(&[], 403);
+        let (new, _, second) = local_server();
+        let fresh = MediaLink::new(
+            new,
+            &serde_json::json!({"user-agent":"Nextbox-Test","cookie":"no","authorization":"no","accept":"bad\r\nvalue"}),
+        );
+        assert_eq!(fresh.headers.len(), 1);
+        assert_eq!(fresh.get(&agent).header("User-Agent"), Some("Nextbox-Test"));
+        let mut audio = with_renewal(
+            vec![link.into()],
+            false,
+            &AtomicBool::new(false),
+            |v| connect(v, Arc::default(), agent.clone(), "test"),
+            || Ok(vec![fresh]),
+        )
+        .unwrap();
+        assert!(audio.next().is_some());
+        server.join().unwrap();
+        second.join().unwrap();
+        let attempts = std::cell::Cell::new(0);
+        let link: MediaLink = "https://example.org/file?expire=1".into();
+        assert!(!link.current());
+        let result: Result<()> = with_renewal(
+            vec![link.clone()],
+            false,
+            &AtomicBool::new(false),
+            |_| {
+                attempts.set(attempts.get() + 1);
+                Err(DENIED)
+            },
+            || Ok(vec![link]),
+        );
+        assert_eq!(result, Err(DENIED));
+        assert_eq!(attempts.get(), 1);
+        for code in [LOGIN, RATE] {
+            let r: Result<()> = with_renewal(
+                vec![],
+                true,
+                &AtomicBool::new(false),
+                |_| Err(code),
+                || panic!(),
+            );
+            assert_eq!(r, Err(code));
+        }
+    }
+    #[test]
     fn startup_formats_and_denials() {
         for (name, data) in [
             ("opus", &include_bytes!("../fixtures/silence.webm")[..]),
@@ -715,7 +833,7 @@ mod tests {
         ] {
             let (url, agent, server) = serve(data, 206);
             let t = Instant::now();
-            let mut stream = connect(vec![url], Arc::default(), agent, "test").unwrap();
+            let mut stream = connect(vec![url.into()], Arc::default(), agent, "test").unwrap();
             assert!(stream.next().is_some());
             println!("{name} first PCM {:?}", t.elapsed());
             server.join().unwrap();
@@ -723,7 +841,7 @@ mod tests {
         for (code, error) in [(401, LOGIN), (403, DENIED), (429, RATE)] {
             let (url, agent, server) = serve(&[], code);
             assert_eq!(
-                connect(vec![url], Arc::default(), agent, "test").err(),
+                connect(vec![url.into()], Arc::default(), agent, "test").err(),
                 Some(error)
             );
             server.join().unwrap();
@@ -766,7 +884,13 @@ mod tests {
     #[test]
     fn range_server_to_native_playback() {
         let (url, agent, server) = local_server();
-        let source = connect(vec![url], Arc::new(AtomicBool::new(false)), agent, "test").unwrap();
+        let source = connect(
+            vec![url.into()],
+            Arc::new(AtomicBool::new(false)),
+            agent,
+            "test",
+        )
+        .unwrap();
         assert!(source.total_duration().unwrap().as_secs_f32() > 0.8);
         let (sink, mut audio) = rodio::Sink::new();
         sink.append(source);
@@ -798,7 +922,7 @@ mod tests {
                 .try_proxy_from_env(false)
                 .timeout(Duration::from_secs(3))
                 .build(),
-            url,
+            url: url.into(),
             pos: 0,
             len: u64::MAX,
             base: 0,
@@ -823,7 +947,7 @@ mod tests {
         let data = Network {
             writer: None,
             agent: catalog::agent().unwrap(),
-            url: String::new(),
+            url: String::new().into(),
             pos: 0,
             len,
             base: 0,
@@ -1013,6 +1137,6 @@ fn reuse_matching_warm_without_restarting() {
         tx.send(Ok(vec!["fixture".into()])).unwrap();
     });
     assert!(!w.matches("different", false));
-    assert_eq!(w.finish(&Cancel::default()).unwrap()[0], "fixture");
+    assert_eq!(w.finish(&Cancel::default()).unwrap()[0].url, "fixture");
     worker.join().unwrap();
 }

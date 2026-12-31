@@ -398,25 +398,6 @@ fn paired(item: &Value, id: &str) -> Option<String> {
     }
 }
 
-pub fn clip_choices(title: String, artist: String, ctx: Context) -> Receiver<Vec<Song>> {
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let rows=(|| -> Option<Vec<Song>>{
-            let a=timed_agent(6).ok()?;
-            let mut version=String::new();version_for(&a,&mut version).ok()?;
-            let query=json!({"query":format!("{artist} {title}"),"params":"EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D","context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
-            let reply=a.post(&format!("{BASE}/youtubei/v1/search?prettyPrint=false")).set("Origin",BASE).send_json(query).ok()?;
-            let root:Value=serde_json::from_slice(&read(reply,6_000_000).ok()?).ok()?;
-            let mut rows=vec![];
-            collect(&root["contents"],&mut HashSet::new(),&mut rows);
-            rows.truncate(8);
-            Some(rows)
-        })().unwrap_or_default();
-        let _ = tx.send(rows);
-        ctx.request_repaint();
-    });
-    rx
-}
 fn matching_clip(v: &Value, original: &Song) -> Option<String> {
     if let Some(item) = v
         .get("musicResponsiveListItemRenderer")

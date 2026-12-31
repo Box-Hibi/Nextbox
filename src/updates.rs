@@ -2,6 +2,10 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ring::{digest, signature};
+use std::sync::{
+    atomic::{AtomicU8, Ordering},
+    Arc,
+};
 use std::{
     fs,
     io::{Read, Write},
@@ -94,7 +98,12 @@ fn check(token: &str) -> Fallible<Option<Release>> {
     let release = verify(&s, &STANDARD.decode(PUBLIC.trim())?)?;
     Ok((version(&release.version) > version(env!("CARGO_PKG_VERSION"))).then_some(release))
 }
-fn download(mut src: impl Read, mut dst: impl Write, manifest: &Release) -> Fallible<()> {
+fn download(
+    mut src: impl Read,
+    mut dst: impl Write,
+    manifest: &Release,
+    progress: &AtomicU8,
+) -> Fallible<()> {
     let mut hash = digest::Context::new(&digest::SHA256);
     let mut buf = [0; 65536];
     let mut count = 0;
@@ -109,6 +118,10 @@ fn download(mut src: impl Read, mut dst: impl Write, manifest: &Release) -> Fall
         }
         hash.update(&buf[..n]);
         dst.write_all(&buf[..n])?;
+        progress.store(
+            ((count * 100 / manifest.bytes).min(99)) as u8,
+            Ordering::Relaxed,
+        );
     }
     let actual: String = hash
         .finish()
@@ -120,9 +133,10 @@ fn download(mut src: impl Read, mut dst: impl Write, manifest: &Release) -> Fall
         return Err("digest".into());
     }
     dst.flush()?;
+    progress.store(100, Ordering::Relaxed);
     Ok(())
 }
-fn install(r: Release, token: &str) -> Fallible<()> {
+fn install(r: Release, token: &str, progress: &AtomicU8) -> Fallible<()> {
     if !cfg!(windows) {
         return Err("platform".into());
     }
@@ -139,7 +153,7 @@ fn install(r: Release, token: &str) -> Fallible<()> {
             token,
             "application/octet-stream",
         )?;
-        download(resp.into_reader(), fs::File::create(&zip)?, &r)?;
+        download(resp.into_reader(), fs::File::create(&zip)?, &r, progress)?;
         let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("windows")?)
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let mut p = std::process::Command::new(shell);
@@ -172,6 +186,9 @@ fn install(r: Release, token: &str) -> Fallible<()> {
 pub struct Updates {
     pub exit: bool,
     pub notify: bool,
+    progress: Arc<AtomicU8>,
+    applying: bool,
+    failed: bool,
     token: String,
     draft: String,
     ready: Option<Release>,
@@ -188,13 +205,42 @@ fn path() -> Option<PathBuf> {
     library::location().map(|p| p.with_file_name("github.dat"))
 }
 impl Updates {
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
     pub fn available(&self) -> bool {
         self.ready.is_some()
+    }
+    pub fn prompt(&mut self, ui: &mut Ui, ctx: &Context) {
+        let Some(release) = self.ready.as_ref() else {
+            return;
+        };
+        if self.applying {
+            let pct = self.progress.load(Ordering::Relaxed);
+            ui.add(ProgressBar::new(pct as f32 / 100.).text(if pct == 100 {
+                "Reiniciando…".to_string()
+            } else {
+                format!("Descargando · {pct} %")
+            }));
+            ctx.request_repaint_after(Duration::from_millis(200));
+        } else if self.work.is_none() {
+            let label = format!("Actualizar a {} y reiniciar", release.version);
+            if view::prefs::action(ui, egui_phosphor::regular::DOWNLOAD_SIMPLE, &label, true) {
+                self.run(ctx, true)
+            }
+        }
     }
     fn run(&mut self, ctx: &Context, apply: bool) {
         if self.work.is_some() || self.token.is_empty() {
             return;
         }
+        if apply && self.ready.is_none() {
+            return;
+        }
+        self.failed = false;
+        self.applying = apply;
+        self.progress.store(0, Ordering::Relaxed);
+        let progress = self.progress.clone();
         let token = self.token.clone();
         let next = self.ready.clone().filter(|_| apply);
         self.last = Some(Instant::now());
@@ -209,7 +255,7 @@ impl Updates {
         let ctx = ctx.clone();
         thread::spawn(move || {
             let result = match next {
-                Some(r) => install(r, &token).map(|_| Outcome::Installed),
+                Some(r) => install(r, &token, &progress).map(|_| Outcome::Installed),
                 None => check(&token).map(Outcome::Checked),
             };
             let _ = tx.send(result.unwrap_or(Outcome::Failed));
@@ -233,13 +279,26 @@ impl Updates {
             if self.last.is_some_and(|t| t.elapsed().as_secs() > 14400) {
                 self.run(ctx, false)
             }
-            ctx.request_repaint_after(Duration::from_secs(14401));
+            ctx.request_repaint_after(
+                Duration::from_secs(14401)
+                    .saturating_sub(self.last.unwrap().elapsed())
+                    .max(Duration::from_secs(1)),
+            );
         }
-        if let Some(result) = self.work.as_ref().and_then(|w| w.try_recv().ok()) {
+        if let Some(result) = self.work.as_ref().and_then(|w| match w.try_recv() {
+            Ok(v) => Some(v),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Outcome::Failed),
+            _ => None,
+        }) {
+            self.applying = false;
             self.work = None;
             match result {
                 Outcome::Checked(r) => {
-                    self.notify = r.is_some();
+                    self.notify = r.as_ref().is_some_and(|next| {
+                        self.ready
+                            .as_ref()
+                            .is_none_or(|old| old.version != next.version)
+                    });
                     self.ready = r;
                     self.message = if let Some(r) = &self.ready {
                         format!("Disponible · Nextbox {}", r.version)
@@ -249,6 +308,7 @@ impl Updates {
                 }
                 Outcome::Installed => self.exit = true,
                 Outcome::Failed => {
+                    self.failed = true;
                     self.message =
                         "Revisa la conexión, el acceso privado y la firma del paquete.".into()
                 }
@@ -286,6 +346,7 @@ impl Updates {
                     ui.spinner();
                 }
             });
+        self.prompt(ui, ctx);
         if !self.token.is_empty()
             && self.work.is_none()
             && view::prefs::action(
@@ -297,8 +358,9 @@ impl Updates {
         {
             self.run(ctx, false);
         }
-        ui.label("Repositorio privado de GitHub");
-        ui.weak("Token de solo lectura para Box-Hibi/Nextbox. Windows protege el acceso.");
+        ui.add_space(10.);
+        ui.label("Acceso a la beta privada");
+        ui.weak("Configura una vez el acceso de lectura a Box-Hibi/Nextbox. Windows lo guarda para las próximas versiones.");
         ui.add_enabled_ui(self.work.is_none(), |ui| {
             if ui
                 .add(
@@ -343,16 +405,6 @@ impl Updates {
                     }
                 }
             });
-            if self.ready.is_some()
-                && view::prefs::action(
-                    ui,
-                    egui_phosphor::regular::DOWNLOAD_SIMPLE,
-                    "Actualizar y reiniciar Nextbox",
-                    true,
-                )
-            {
-                self.run(ctx, true)
-            }
         });
     }
 }
@@ -369,8 +421,10 @@ fn signed_update() {
     let r = verify(&body, key).unwrap();
     assert!(verify(&body.replace("1.2.3", "9.2.3"), key).is_err());
     assert!(verify(&body, &STANDARD.decode(PUBLIC.trim()).unwrap()).is_err());
-    assert!(download(&b"abc"[..], Vec::new(), &r).is_ok());
-    assert!(download(&b"abd"[..], Vec::new(), &r).is_err());
-    assert!(download(&b"ab"[..], Vec::new(), &r).is_err());
+    let progress = AtomicU8::new(0);
+    assert!(download(&b"abc"[..], Vec::new(), &r, &progress).is_ok());
+    assert_eq!(progress.load(Ordering::Relaxed), 100);
+    assert!(download(&b"abd"[..], Vec::new(), &r, &progress).is_err());
+    assert!(download(&b"ab"[..], Vec::new(), &r, &progress).is_err());
     assert!(version("0.13.0") > version("0.9.1"));
 }

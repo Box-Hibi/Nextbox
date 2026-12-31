@@ -89,3 +89,10 @@ Se ejecutaron 82 pruebas de Rust con éxito. De las dos opcionales, se corrió a
 - [Windows x64, ejecución 22](https://github.com/Box-Hibi/Nextbox/actions/runs/52827075383). Pasaron 89 pruebas y se omitieron 2. Se comprobaron la instalación, el acceso directo y la desinstalación. La ventana registró 81.8 MiB al inicio y 89.4 MiB de pico en el arranque. La CPU media en reposo fue del 13.88 %. El entorno virtual no mide la GPU ni representa una sesión prolongada.
 - Se probaron los controles de Cristal y la edición del reloj de Escritorio a 850 × 545 y 1440 × 860. El ensayo local adicional de Connect con el cliente JVM y archivos de silencio pasó. Quedan pendientes las pruebas en un Android físico y en redes reales.
 - Los manifiestos Ed25519 de la actualización y el instalador son windows.sig y setup.sig. El instalador no tiene certificado Authenticode.
+
+## Publicación de la beta 0.17.0
+
+- [Windows x64, ejecución 23](https://github.com/Box-Hibi/Nextbox/actions/runs/52834229675). Pasaron 92 pruebas, se omitieron 2 y se verificaron instalación, acceso directo y desinstalación. La ventana registró 78,9 MiB al inicio y un pico de 86,9 MiB durante el arranque. La CPU media en reposo fue del 15,37 % en esta máquina virtual. Falta medir la GPU y una sesión prolongada en una PC física.
+- Windows abrió y avanzó un MP4 de prueba servido por la ruta local de video. Se verificó el manejo de un 403 simulado con un enlace renovado. Estas pruebas no confirman la disponibilidad del catálogo externo.
+- El ensayo adicional de Connect con cliente JVM, QR y pistas locales de silencio pasó tras incluir las tres pistas de prueba en la carpeta de descargas. Se comprobaron control, reconexión, cola, revocación y rechazo de QR reutilizado. Quedan pendientes los ensayos con teléfono físico y red real.
+- Se verificaron los dos manifiestos con la clave pública y las funciones de validación de la versión 0.16.0. El instalador no tiene certificado Authenticode.

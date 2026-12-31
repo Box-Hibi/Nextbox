@@ -140,17 +140,9 @@ impl App {
                     DIM,
                 );
                 if self.updates.available() {
-                    let action = band(ui, 42.);
-                    if prefs::key(
-                        ui,
-                        action,
-                        ic::ARROWS_CLOCKWISE,
-                        "Revisar actualización",
-                        true,
-                    ) {
-                        self.desk.section = 5;
-                        self.scene.settings = true;
-                        close = true;
+                    self.updates.prompt(ui, ctx);
+                    if self.updates.failed() {
+                        ui.weak("No se pudo actualizar. Revisa Ajustes → Actualizaciones.");
                     }
                 }
                 if let Some(note) = &self.offline.notice {

@@ -15,10 +15,6 @@ pub enum Mode {
 }
 #[derive(Default)]
 pub struct Gallery {
-    url: String,
-    choices: Vec<catalog::Song>,
-    clips: Option<Receiver<Vec<catalog::Song>>>,
-    pick: Option<(Id, Receiver<Option<PathBuf>>)>,
     pub open: bool,
     custom: styles::State,
     pub neighbors: Vec<Id>,
@@ -33,11 +29,9 @@ pub struct Gallery {
 }
 impl Gallery {
     pub fn transition(&mut self, queue: &[Id], old: Option<Id>, id: Id, now: f64) {
-        self.choices.clear();
-        self.clips = None;
-        self.pick = None;
         self.past = old.filter(|&o| o != id);
         self.since = now;
+        self.custom.quick = None;
         self.custom.offset = 0;
         self.scroll = 0;
         self.search = Default::default();
@@ -62,6 +56,7 @@ impl Gallery {
         }
     }
     pub fn hide(&mut self) {
+        self.custom.quick = None;
         self.custom.edit_clock = false;
         self.video = Default::default();
         self.edit = None;
@@ -256,7 +251,6 @@ fn card(
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Edit {
-    Link,
     Video,
     Text,
 }
@@ -274,6 +268,7 @@ pub struct Preferences {
     pub captions: [f32; 2],
     pub font: f32,
     pub caption_size: f32,
+    pub depth: u8,
     pub quality: u16,
     pub zoom: f32,
     pub fill: bool,
@@ -291,6 +286,7 @@ impl Default for Preferences {
             captions: [0.74, 0.27],
             font: 1.,
             caption_size: 1.,
+            depth: 62,
             quality: 0,
             zoom: 1.,
             fill: false,
@@ -315,6 +311,7 @@ impl Preferences {
         if ![0, 480, 720, 1080].contains(&self.quality) {
             self.quality = 0;
         }
+        self.depth = self.depth.min(100);
         self.clock.sanitize();
         self.minimal = self.selected() == Style::Hikiwi;
         self.zoom = self.zoom.clamp(0.5, 2.5);
@@ -452,7 +449,7 @@ impl App {
             }
         }
     }
-    fn movie(&mut self, ui: &mut Ui, l: &Layout, id: Id) {
+    fn movie(&mut self, ui: &mut Ui, l: &Layout, _id: Id) {
         let screen = ui.max_rect();
         let area = if self.db.player.minimal {
             screen
@@ -512,79 +509,11 @@ impl App {
                 layer.painter().add(m);
             }
         }
-        if clip.is_none() {
-            if self.gallery.video.error.is_none()
-                && (self.db.remote.contains_key(&id)
-                    || self.cache.items.get(&id).is_some_and(|a| a.clip.is_some()))
-            {
-                motion::skeleton(
-                    ui,
-                    l.area(
-                        800.,
-                        if self.db.player.minimal { 605. } else { 528. },
-                        206.,
-                        6.,
-                    ),
-                    3,
-                );
-            }
-            if self.gallery.video.error.is_some() && self.now.playing {
-                let t = ui.input(|i| i.time) as f32;
-                for k in 0..35 {
-                    let f = (k as f32 - 17.) / 17.;
-                    let level = if self.db.reduce_motion {
-                        0.35
-                    } else {
-                        ((t * 4. + f * 9.).sin() * 0.24 + (t * 3.1 - f * 14.).cos() * 0.2 + 0.51)
-                            * (1. - f.abs() * 0.7)
-                    };
-                    let bar = l.area(800. + f * 178., 421., 6., 8. + level * 99.);
-                    l.round(bar, 3., Color32::from_white_alpha(160));
-                }
-            }
-            let msg = self.gallery.video.error.as_deref().unwrap_or_else(|| {
-                if self.cache.items.get(&id).is_some_and(|a| a.clip.is_some()) {
-                    "Cargando video…"
-                } else {
-                    if self.db.remote.contains_key(&id) {
-                        "Buscando videoclip…"
-                    } else {
-                        "Sin videoclip asociado"
-                    }
-                }
-            });
+        if let Some(msg) = self.gallery.video.badge(ui.ctx()) {
             let y = if self.db.player.minimal { 572. } else { 495. };
-            let badge = l.area(
-                800.,
-                y,
-                (msg.chars().count() as f32 * 9.5 + 46.).clamp(240., 585.),
-                39.,
-            );
-            l.round(badge, 18., Color32::from_black_alpha(135));
+            let badge = l.area(800., y, 256., 39.);
+            l.round(badge, 18., Color32::from_black_alpha(155));
             l.text(800., y, msg, 17., WHITE);
-            if self.gallery.video.error.is_some()
-                || !self.db.remote.contains_key(&id)
-                    && self
-                        .db
-                        .extras
-                        .get(&id)
-                        .is_none_or(|v| v.video_id.is_none() && v.clip.is_none())
-            {
-                let find = l.area(800., y - 54., 234., 42.);
-                l.round(find, 20., Color32::from_black_alpha(210));
-                l.text(800., y - 54., "Elegir videoclip", 19., WHITE);
-                if l.hit(ui, "find-clip", find).clicked() {
-                    let t = &self.db.tracks[id];
-                    self.gallery.url.clear();
-                    self.gallery.choices.clear();
-                    self.gallery.clips = Some(catalog::clip_choices(
-                        t.title.clone(),
-                        t.artist.clone(),
-                        ui.ctx().clone(),
-                    ));
-                    self.gallery.edit = Some(Edit::Link);
-                }
-            }
         }
     }
     fn lyric_block(&mut self, ui: &mut Ui, l: &Layout, id: Id, video: bool) {
@@ -1101,8 +1030,6 @@ impl App {
         #[derive(Clone, Copy)]
         enum Tool {
             Desk,
-            Link,
-            Retry,
             Mini,
             Download,
             Queue,
@@ -1121,8 +1048,6 @@ impl App {
             actions.push((ic::HOUSE, "Volver a Escritorio", Tool::Desk));
         }
         if mode == Mode::Video {
-            actions.push((ic::LINK, "Buscar o asociar videoclip", Tool::Link));
-            actions.push((ic::ARROW_CLOCKWISE, "Reintentar video", Tool::Retry));
             actions.push((ic::FADERS_HORIZONTAL, "Ajustar video", Tool::Video));
             actions.push((
                 ic::SUBTITLES,
@@ -1143,8 +1068,6 @@ impl App {
         actions.push((ic::GEAR_SIX, "Ajustes", Tool::Settings));
         match view::flyout(ui, pos2(right, y), 39. * s, &actions, false) {
             Some(Tool::Desk) => self.custom_mode(Mode::Normal),
-            Some(Tool::Link) => self.pick_clip(id, ui.ctx()),
-            Some(Tool::Retry) => self.gallery.video = Default::default(),
             Some(Tool::Mini) => self.desk.mini = true,
             Some(Tool::Download) => {
                 self.offline.notice = None;
@@ -1162,160 +1085,12 @@ impl App {
             None => {}
         }
     }
-    fn pick_clip(&mut self, id: Id, ctx: &Context) {
-        let t = &self.db.tracks[id];
-        self.gallery.choices.clear();
-        self.gallery.clips = Some(catalog::clip_choices(
-            t.title.clone(),
-            t.artist.clone(),
-            ctx.clone(),
-        ));
-        self.gallery.url = self
-            .db
-            .extras
-            .get(&id)
-            .and_then(|x| x.video_id.as_ref())
-            .map(|k| format!("https://youtu.be/{k}"))
-            .unwrap_or_default();
-        self.gallery.edit = Some(Edit::Link)
-    }
-
     fn editor(&mut self, ctx: &Context) {
         let Some(edit) = self.gallery.edit else {
             return;
         };
         let mut done = false;
         let mut changed = false;
-        if edit == Edit::Link {
-            let Some(id) = self.now.id else { return };
-            let r = Modal::new("video-source".into())
-                .area(
-                    Modal::default_area("video-source".into())
-                        .anchor(Align2::RIGHT_TOP, vec2(-18., 62.)),
-                )
-                .backdrop_color(Color32::TRANSPARENT)
-                .frame(
-                    Frame::window(&ctx.style())
-                        .inner_margin(18)
-                        .corner_radius(20)
-                        .fill(Color32::from_rgba_unmultiplied(26, 25, 35, 245)),
-                )
-                .show(ctx, |ui| {
-                    ui.set_width(362.);
-                    view::prefs::style(ui);
-                    ui.spacing_mut().button_padding = vec2(10., 8.);
-                    ui.spacing_mut().item_spacing.y = 9.;
-                    ui.heading("Elegir videoclip");
-                    ui.strong(&self.db.tracks[id].title);
-                    if let Some(rows) = self.gallery.clips.as_ref().and_then(|r| r.try_recv().ok())
-                    {
-                        self.gallery.choices = rows;
-                        self.gallery.clips = None;
-                    }
-                    if self.gallery.clips.is_some() {
-                        ui.label("Buscando en YouTube Music…");
-                    } else if self.gallery.choices.is_empty() {
-                        ui.weak("Sin resultados. Prueba un enlace o un archivo de tu PC.");
-                    }
-                    ScrollArea::vertical()
-                        .max_height((ctx.screen_rect().height() - 315.).clamp(88., 250.))
-                        .show(ui, |ui| {
-                            for item in &self.gallery.choices {
-                                let text = format!("{}  ·  {}", item.name, item.artist);
-                                if ui
-                                    .add_sized(
-                                        [354., 44.],
-                                        Button::new(RichText::new(text).size(14.))
-                                            .truncate()
-                                            .corner_radius(9),
-                                    )
-                                    .clicked()
-                                {
-                                    self.db.extras.entry(id).or_default().video_id =
-                                        Some(item.id.clone());
-                                    self.gallery.video = Default::default();
-                                    done = true;
-                                }
-                            }
-                        });
-                    ui.separator();
-                    ui.add(
-                        TextEdit::singleline(&mut self.gallery.url)
-                            .desired_width(350.)
-                            .hint_text("Enlace de YouTube"),
-                    );
-                    let found = video::youtube_link(&self.gallery.url);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .add_enabled_ui(found.is_some(), |ui| {
-                                view::prefs::action(ui, ic::CHECK, "Usar video", true)
-                            })
-                            .inner
-                        {
-                            self.db.extras.entry(id).or_default().video_id = found;
-                            self.changed();
-                            done = true
-                        }
-                        if ui
-                            .add_enabled_ui(self.gallery.pick.is_none(), |ui| {
-                                view::prefs::action(ui, ic::MONITOR_PLAY, "MP4 de mi PC", false)
-                            })
-                            .inner
-                        {
-                            let (tx, rx) = mpsc::channel();
-                            let wake = ctx.clone();
-                            self.gallery.pick = Some((id, rx));
-                            thread::spawn(move || {
-                                let _ = tx.send(view::playlists::choose_media(true));
-                                wake.request_repaint();
-                            });
-                        }
-                        if view::prefs::action(
-                            ui,
-                            ic::MAGNIFYING_GLASS,
-                            "Búsqueda automática",
-                            false,
-                        ) {
-                            let extra = self.db.extras.entry(id).or_default();
-                            extra.video_id = None;
-                            extra.clip = None;
-                            self.cache.items.remove(&id);
-                            self.cache.plan(&self.db, &self.gallery.neighbors);
-                            self.gallery.video = Default::default();
-                            self.changed();
-                            done = true
-                        }
-                        if view::prefs::action(ui, ic::X, "Cancelar", false) {
-                            done = true
-                        }
-                    });
-                });
-            if let Some((key, rx)) = &self.gallery.pick {
-                if let Ok(p) = rx.try_recv() {
-                    if let Some(path) = p.filter(|f| {
-                        *key == id
-                            && f.extension()
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
-                    }) {
-                        let extra = self.db.extras.entry(id).or_default();
-                        extra.clip = Some(path);
-                        extra.video_id = None;
-                        self.cache.items.remove(&id);
-                        self.cache.plan(&self.db, &self.gallery.neighbors);
-                        done = true;
-                    }
-                    self.gallery.pick = None;
-                }
-            }
-            if done || r.should_close() {
-                self.gallery.pick = None;
-                self.gallery.edit = None;
-                if done {
-                    self.changed();
-                }
-            }
-            return;
-        }
         let p = &mut self.db.player;
         let compact = ctx.screen_rect().height() < 665. || ctx.screen_rect().width() < 975.;
         let width = if compact { 286. } else { 342. };
@@ -1463,6 +1238,10 @@ impl App {
         } else {
             None
         };
+        let clip = clip.or_else(|| {
+            (mode == Mode::Video && !self.gallery.video.has_unbound_frame())
+                .then_some(video::Source::Missing(id))
+        });
         self.gallery.video.update(ctx, clip.as_ref(), self.now.pos);
         let palette = self
             .cache
@@ -1540,7 +1319,13 @@ impl App {
         self.editor(ctx);
         self.dialog(ctx);
         self.options(ctx);
-        if desktop && self.gallery.custom.tab == 2 && !self.scene.settings {
+        if crystal {
+            self.crystal_popover(ctx);
+        }
+        if (desktop && self.gallery.custom.tab == 2
+            || crystal && self.gallery.custom.quick == Some(styles::Quick::Sound))
+            && !self.scene.settings
+        {
             self.engine
                 .eq
                 .meters

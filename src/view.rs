@@ -158,13 +158,21 @@ pub(crate) fn slider(ui: &mut Ui, r: Rect, value: f32) -> Option<f32> {
     slider_at(ui, r, r, value)
 }
 pub(crate) fn slider_at(ui: &mut Ui, r: Rect, hitbox: Rect, value: f32) -> Option<f32> {
+    slider_mapped(ui, r, hitbox, value, |p| {
+        ((p.x - hitbox.left()) / hitbox.width()).clamp(0., 1.)
+    })
+}
+pub(crate) fn slider_mapped(
+    ui: &mut Ui,
+    r: Rect,
+    hitbox: Rect,
+    value: f32,
+    map: impl Fn(Pos2) -> f32,
+) -> Option<f32> {
     let response = hit(ui, hitbox, Sense::click_and_drag());
     let active = response.dragged() || response.clicked();
     let v = if active {
-        response
-            .interact_pointer_pos()
-            .map(|p| ((p.x - hitbox.left()) / hitbox.width()).clamp(0., 1.))
-            .unwrap_or(value)
+        response.interact_pointer_pos().map(&map).unwrap_or(value)
     } else {
         value
     };
@@ -191,12 +199,8 @@ pub(crate) fn slider_at(ui: &mut Ui, r: Rect, hitbox: Rect, value: f32) -> Optio
         ui.painter()
             .circle_filled(pos2(r.left() + r.width() * v, y), 5., WHITE);
     }
-    (response.drag_stopped() || response.clicked()).then(|| {
-        response
-            .interact_pointer_pos()
-            .map(|p| ((p.x - hitbox.left()) / hitbox.width()).clamp(0., 1.))
-            .unwrap_or(v)
-    })
+    (response.drag_stopped() || response.clicked())
+        .then(|| response.interact_pointer_pos().map(&map).unwrap_or(v))
 }
 pub fn glyph(ui: &Ui, pos: Pos2, icon: &str, size: f32, color: Color32) {
     ui.painter().text(
@@ -759,6 +763,10 @@ impl App {
                             .interact(box_rect, ui.id().with("status-toast"), Sense::click())
                             .on_hover_text(&s);
                         if toast.clicked() {
+                            if s.starts_with("Nueva versión disponible") && self.updates.available()
+                            {
+                                self.desk.inbox.open = true;
+                            }
                             self.message = None;
                         }
                         block(
@@ -1069,6 +1077,97 @@ fn style_footer(ui: &Ui, r: Rect, style: gallery::Style, active: bool) {
     }
 }
 impl App {
+    pub(crate) fn timer_controls(&mut self, ui: &mut Ui, ctx: &Context) {
+        let remaining = self
+            .desk
+            .sleep
+            .and_then(|t| t.checked_duration_since(Instant::now()));
+        let row = ui
+            .allocate_exact_size(vec2(ui.available_width(), 88.), Sense::hover())
+            .0;
+        block(ui, row, 14, Color32::from_rgb(37, 40, 55));
+        let x = row.left() + 13.;
+        let y = row.top() + 22.;
+        center(
+            ui,
+            pos2(x + 9., y),
+            ic::MOON_STARS,
+            20.,
+            Color32::from_rgb(179, 175, 255),
+        );
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                "timer-test".into(),
+                [pos2(x + 377., y + 31.), pos2(row.right() - 24., y)],
+            )
+        });
+        title(ui, x + 28., y, "Temporizador", 15., WHITE, 150.);
+        let mut action = None;
+        if let Some(d) = remaining {
+            title(
+                ui,
+                row.right() - 173.,
+                y,
+                &format!("Pausa en {}", clock(d.as_secs())),
+                13.,
+                accent(),
+                130.,
+            );
+            if btn(
+                ui,
+                row.right() - 24.,
+                y,
+                ic::X,
+                "Cancelar temporizador",
+                WHITE,
+            ) {
+                action = Some(0)
+            }
+            ctx.request_repaint_after(Duration::from_secs(1));
+        } else {
+            title(ui, row.right() - 102., y, "Desactivado", 13., DIM, 99.);
+        }
+        for (i, n) in [15, 30, 45, 60].into_iter().enumerate() {
+            if prefs::key(
+                ui,
+                rect(x + i as f32 * 62., y + 19., 56., 31.),
+                "",
+                &format!("{n} m"),
+                remaining.is_some() && self.desk.minutes == n,
+            ) {
+                action = Some(n);
+            }
+        }
+        if self.desk.custom == 0 {
+            self.desk.custom = 20
+        }
+        let mut input = ui.new_child(UiBuilder::new().max_rect(row));
+        input.spacing_mut().button_padding = vec2(5., 4.);
+        input.spacing_mut().interact_size.y = 31.;
+        input
+            .put(
+                rect(x + 249., y + 19., 73., 31.),
+                DragValue::new(&mut self.desk.custom)
+                    .range(1..=1440)
+                    .suffix(" min"),
+            )
+            .on_hover_text("Minutos personalizados · 1 a 1440");
+        if prefs::key(
+            ui,
+            rect(x + 328., y + 19., 118., 31.),
+            ic::CLOCK,
+            "Iniciar",
+            true,
+        ) {
+            action = Some(self.desk.custom);
+        }
+        if let Some(n) = action {
+            self.desk.minutes = n;
+            self.desk.sleep = (n != 0).then(|| Instant::now() + Duration::from_secs(n * 60));
+            self.engine.send(Command::Sleep(self.desk.sleep));
+        }
+    }
     pub(super) fn options(&mut self, ctx: &Context) {
         self.engine.eq.meters.store(
             self.scene.settings && self.desk.section == 3,
@@ -1493,6 +1592,16 @@ impl App {
                                     changed = true
                                 }
                             }
+                            if self.db.player.selected()==gallery::Style::Crystal{
+                                ui.add_space(10.);
+                                ui.horizontal(|ui|{
+                                    ui.label("Perspectiva de Cristal");
+                                    ui.spacing_mut().slider_width=(ui.available_width()-140.).clamp(80.,220.);
+                                    changed|=ui.add(Slider::new(&mut self.db.player.depth,0..=100).suffix(" %")).changed();
+                                    if ui.small_button("Restablecer").clicked(){self.db.player.depth=62;changed=true;}
+                                });
+                                ui.weak("0 % deja los paneles planos. La portada se mantiene de frente.");
+                            }
                             let reduce = self.db.reduce_motion;
                             let mut motion = !self.db.player.still;
                             ui.spacing_mut().item_spacing.y = 8.;
@@ -1575,96 +1684,7 @@ impl App {
                             changed = true;
                         }
                         ui.weak("Con cinco temas pendientes se añaden hasta 20 más.");
-                        let remaining = self
-                            .desk
-                            .sleep
-                            .and_then(|t| t.checked_duration_since(Instant::now()));
-                        let row = ui
-                            .allocate_exact_size(vec2(ui.available_width(), 88.), Sense::hover())
-                            .0;
-                        block(ui, row, 14, Color32::from_rgb(37, 40, 55));
-                        let x = row.left() + 13.;
-                        let y = row.top() + 22.;
-                        center(
-                            ui,
-                            pos2(x + 9., y),
-                            ic::MOON_STARS,
-                            20.,
-                            Color32::from_rgb(179, 175, 255),
-                        );
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| {
-                            d.insert_temp(
-                                "timer-test".into(),
-                                [pos2(x + 377., y + 31.), pos2(row.right() - 24., y)],
-                            )
-                        });
-                        title(ui, x + 28., y, "Temporizador", 15., WHITE, 150.);
-                        let mut action = None;
-                        if let Some(d) = remaining {
-                            title(
-                                ui,
-                                row.right() - 173.,
-                                y,
-                                &format!("Pausa en {}", clock(d.as_secs())),
-                                13.,
-                                accent(),
-                                130.,
-                            );
-                            if btn(
-                                ui,
-                                row.right() - 24.,
-                                y,
-                                ic::X,
-                                "Cancelar temporizador",
-                                WHITE,
-                            ) {
-                                action = Some(0)
-                            }
-                            ctx.request_repaint_after(Duration::from_secs(1));
-                        } else {
-                            title(ui, row.right() - 102., y, "Desactivado", 13., DIM, 99.);
-                        }
-                        for (i, n) in [15, 30, 45, 60].into_iter().enumerate() {
-                            if prefs::key(
-                                ui,
-                                rect(x + i as f32 * 62., y + 19., 56., 31.),
-                                "",
-                                &format!("{n} m"),
-                                remaining.is_some() && self.desk.minutes == n,
-                            ) {
-                                action = Some(n);
-                            }
-                        }
-                        if self.desk.custom == 0 {
-                            self.desk.custom = 20
-                        }
-                        let mut input = ui.new_child(UiBuilder::new().max_rect(row));
-                        input.spacing_mut().button_padding = vec2(5., 4.);
-                        input.spacing_mut().interact_size.y = 31.;
-                        input
-                            .put(
-                                rect(x + 249., y + 19., 73., 31.),
-                                DragValue::new(&mut self.desk.custom)
-                                    .range(1..=1440)
-                                    .suffix(" min"),
-                            )
-                            .on_hover_text("Minutos personalizados · 1 a 1440");
-                        if prefs::key(
-                            ui,
-                            rect(x + 328., y + 19., 118., 31.),
-                            ic::CLOCK,
-                            "Iniciar",
-                            true,
-                        ) {
-                            action = Some(self.desk.custom);
-                        }
-                        if let Some(n) = action {
-                            self.desk.minutes = n;
-                            self.desk.sleep =
-                                (n != 0).then(|| Instant::now() + Duration::from_secs(n * 60));
-                            self.engine.send(Command::Sleep(self.desk.sleep));
-                        }
+                        self.timer_controls(ui,ctx);
                         let foot = band(ui, 40.);
                         for (i, (name, page)) in [
                             ("Historial", Page::History),
