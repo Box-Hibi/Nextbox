@@ -1,0 +1,59 @@
+name: Distribuir Nextbox 0.21.0 RC2
+on:
+  push:
+    branches: [distribution/windows-0.21.0-rc.2]
+permissions:
+  actions: read
+  contents: write
+concurrency: nextbox-rc2-distribution
+jobs:
+  prerelease:
+    if: github.repository == 'Box-Hibi/Nextbox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REPO: Box-Hibi/Nextbox
+      TAG: windows-0.21.0-rc.2
+      SOURCE: 689ac7b917a2053d6a830589eb7c691cfd833138
+      PKG: Nextbox-0.21.0-rc.2-Windows-x64.zip
+      DLL: Nextbox-0.21.0-rc.2-DLLs-x64.zip
+      EXPECTED: 16669151f7718ab57bbf9bcd9150613a6ab421de424071d92de6c03d55abc52c
+    steps:
+      - name: Verificar el artefacto de Windows ya probado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$REPO/actions/runs/53016695182 --jq .head_sha)" = "$SOURCE"
+          test "$(gh api repos/$REPO/actions/runs/53016695182 --jq .conclusion)" = success
+          gh api repos/$REPO/actions/artifacts/18350792703/zip > "$PKG"
+          echo "$EXPECTED  $PKG" | sha256sum -c -
+          python3 - <<'PY'
+          import os,zipfile
+          with zipfile.ZipFile(os.environ['PKG']) as src:
+              assert src.testzip() is None
+              assert 'Nextbox.exe' in src.namelist() and 'motor/python/python.exe' in src.namelist()
+              dlls = sorted(p for p in src.namelist() if p.lower().endswith('.dll'))
+              assert len(dlls)==9 and all(p.startswith('motor/python/') and '..' not in p for p in dlls)
+              with zipfile.ZipFile(os.environ['DLL'],'w',zipfile.ZIP_DEFLATED) as out:
+                  for path in dlls:
+                      out.writestr(src.getinfo(path),src.read(path))
+          PY
+          sha256sum "$PKG" "$DLL" > SHA256SUMS.txt
+      - name: Publicar exclusivamente la versión preliminar RC2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > NOTES.md <<'EOF'
+          **Prueba portable para Windows 10 y 11 de 64 bits.**
+
+          Descarga [Nextbox-0.21.0-rc.2-Windows-x64.zip](https://github.com/Box-Hibi/Nextbox/releases/download/windows-0.21.0-rc.2/Nextbox-0.21.0-rc.2-Windows-x64.zip). Cierra la versión anterior, extrae todo el ZIP en una carpeta nueva y abre Nextbox.exe junto a la carpeta motor.
+
+          Incluye búsqueda automática de videoclips, corrección del borde verde, perfiles de Discord y Nextbox Connect 2.0 en pruebas. La vinculación v2 necesita un cliente Android compatible.
+
+          Las nueve DLL ya vienen incluidas. El ZIP de DLLs es opcional, solo para restaurar la carpeta motor de esta compilación. Esta RC no modifica el canal de actualizaciones oficiales.
+          EOF
+          gh release create "$TAG" --repo "$REPO" --target "$SOURCE" --prerelease --latest=false --title "Nextbox 0.21.0 RC2 · Windows x64" --notes-file NOTES.md "$PKG" "$DLL" SHA256SUMS.txt
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "https://github.com/Box-Hibi/Nextbox/releases/download/windows-0.21.0-rc.2/Nextbox-0.21.0-rc.2-Windows-x64.zip" -o check.zip
+          echo "$EXPECTED  check.zip" | sha256sum -c -
