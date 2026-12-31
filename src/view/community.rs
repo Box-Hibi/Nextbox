@@ -9,13 +9,15 @@ const LILAC: Color32 = Color32::from_rgb(184, 170, 255);
 pub(super) fn mark(ui: &Ui, at: Pos2, size: f32, tint: Color32) {
     let id = egui::Id::new("discord-brand");
     let ctx = ui.ctx();
-    let texture = ctx.data(|d| d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
-        let bytes = include_bytes!("../../assets/discord.png");
-        let img = library::decode(bytes, 160).expect("Discord PNG");
-        let tex = ctx.load_texture("discord-brand", img, TextureOptions::LINEAR);
-        ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
-        tex
-    });
+    let texture = ctx
+        .data(|d| d.get_temp::<TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let bytes = include_bytes!("../../assets/discord.png");
+            let img = library::decode(bytes, 160).expect("Discord PNG");
+            let tex = ctx.load_texture("discord-brand", img, TextureOptions::LINEAR);
+            ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+            tex
+        });
     let bounds = Rect::from_center_size(at, Vec2::splat(size));
     Image::new(&texture).tint(tint).paint_at(ui, bounds);
 }
@@ -23,21 +25,27 @@ pub(super) fn mark(ui: &Ui, at: Pos2, size: f32, tint: Color32) {
 fn card(ui: &Ui, r: Rect, profile: bool) {
     let id = egui::Id::new(("discord-card", profile));
     let ctx = ui.ctx();
-    let texture = ctx.data(|d| d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
-        let left = if profile { [55, 61, 119] } else { [67, 48, 102] };
-        let mut pixels = Vec::new();
-        for x in 0..128 {
-            let weight = (1.0 - x as f32 / 127.).powi(3);
-            for (a, b) in left.into_iter().zip([29, 37, 56]) {
-                pixels.push((b as f32 + (a - b) as f32 * weight) as u8);
+    let texture = ctx
+        .data(|d| d.get_temp::<TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let left = if profile {
+                [55, 61, 119]
+            } else {
+                [67, 48, 102]
+            };
+            let mut pixels = Vec::new();
+            for x in 0..128 {
+                let weight = (1.0 - x as f32 / 127.).powi(3);
+                for (a, b) in left.into_iter().zip([29, 37, 56]) {
+                    pixels.push((b as f32 + (a - b) as f32 * weight) as u8);
+                }
+                pixels.push(255);
             }
-            pixels.push(255);
-        }
-        let img = ColorImage::from_rgba_unmultiplied([128, 1], &pixels);
-        let tex = ctx.load_texture("discord-card", img, TextureOptions::LINEAR);
-        ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
-        tex
-    });
+            let img = ColorImage::from_rgba_unmultiplied([128, 1], &pixels);
+            let tex = ctx.load_texture("discord-card", img, TextureOptions::LINEAR);
+            ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+            tex
+        });
     Image::new(&texture).corner_radius(16).paint_at(ui, r);
     prefs::rim(ui, r, 16, glass::white(24));
 }
@@ -122,7 +130,15 @@ impl App {
         use discord::State;
         let head = band(ui, 42.);
         mark(ui, head.left_center() + vec2(21., 0.), 42., BLURPLE);
-        title(ui, head.left() + 56., head.center().y, "Discord", 28., WHITE, 255.);
+        title(
+            ui,
+            head.left() + 56.,
+            head.center().y,
+            "Discord",
+            28.,
+            WHITE,
+            255.,
+        );
 
         let linked = self.db.discord;
         let account = self.presence.profile.as_ref();
@@ -141,14 +157,27 @@ impl App {
             }
         }
         let button_width = if linked { 119. } else { 168. };
-        let button = rect(r.right() - button_width - 15., r.center().y - 19., button_width, 38.);
+        let button = rect(
+            r.right() - button_width - 15.,
+            r.center().y - 19.,
+            button_width,
+            38.,
+        );
         let x = photo.right() + 15.;
         let y = r.center().y;
         if let Some(user) = account {
             let dot = button.left() - 105.;
             let w = dot - x - 12.;
             title(ui, x, y - 12., &user.name, 20., WHITE, w);
-            title(ui, x, y + 14., &format!("@{}", user.username), 13.5, MUTED, w);
+            title(
+                ui,
+                x,
+                y + 14.,
+                &format!("@{}", user.username),
+                13.5,
+                MUTED,
+                w,
+            );
             ui.painter().circle_filled(pos2(dot, y), 4.5, MINT);
             text(ui, dot + 11., y, "Conectado", 14., WHITE);
         } else {
@@ -163,7 +192,11 @@ impl App {
             title(ui, x, y - 12., main, 17., WHITE, w);
             title(ui, x, y + 13., sub, 13., MUTED, w);
         }
-        let label = if linked { "Desvincular" } else { "Vincular con Discord" };
+        let label = if linked {
+            "Desvincular"
+        } else {
+            "Vincular con Discord"
+        };
         if prefs::key(ui, button, "", label, !linked) {
             self.db.discord = !linked;
             self.presence.sync(&self.db, &self.now, ctx);
@@ -182,15 +215,35 @@ impl App {
                 self.save_db();
             }
             let on = !self.db.discord_muted;
-            response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, "Compartir actividad de escucha"));
-            title(ui, row.left(), row.top() + 14., "Compartir actividad de escucha", 18., WHITE, row.width() - 70.);
+            response.widget_info(|| {
+                WidgetInfo::selected(
+                    WidgetType::Checkbox,
+                    true,
+                    on,
+                    "Compartir actividad de escucha",
+                )
+            });
+            title(
+                ui,
+                row.left(),
+                row.top() + 14.,
+                "Compartir actividad de escucha",
+                18.,
+                WHITE,
+                row.width() - 70.,
+            );
             let message = if on {
                 "Al pausar, se oculta la canción."
             } else {
                 "La cuenta sigue vinculada sin compartir música."
             };
             text(ui, row.left(), row.bottom() - 14., message, 14., MUTED);
-            prefs::switch(ui, row.right_center() - vec2(29., 0.), if on { 1. } else { 0. }, on);
+            prefs::switch(
+                ui,
+                row.right_center() - vec2(29., 0.),
+                if on { 1. } else { 0. },
+                on,
+            );
             self.discord_preview(ui);
             ui.weak("Quién puede ver tu actividad depende de tu privacidad en Discord.");
         } else {
@@ -222,11 +275,27 @@ impl App {
         let right = r.right() - 18.;
         let y = r.top() + 25.;
         center(ui, pos2(left + 10., y), ic::MUSIC_NOTES, 20., LILAC);
-        let caption = if sharing { "Escuchando Nextbox" } else { "Actividad de escucha" };
+        let caption = if sharing {
+            "Escuchando Nextbox"
+        } else {
+            "Actividad de escucha"
+        };
         title(ui, left + 29., y, caption, 16., WHITE, r.width() - 266.);
-        let label = ui.painter().text(pos2(right, y), Align2::RIGHT_CENTER, status, FontId::proportional(13.), color);
+        let label = ui.painter().text(
+            pos2(right, y),
+            Align2::RIGHT_CENTER,
+            status,
+            FontId::proportional(13.),
+            color,
+        );
         if color == MINT {
-            center(ui, label.left_center() - vec2(13., 0.), ic::CHECK_CIRCLE, 17., color);
+            center(
+                ui,
+                label.left_center() - vec2(13., 0.),
+                ic::CHECK_CIRCLE,
+                17.,
+                color,
+            );
         }
         let art = rect(left, r.top() + 51., 96., 96.);
         let live = self.now.live.as_deref();
@@ -243,7 +312,10 @@ impl App {
         } else if let Some(t) = track {
             (t.title.as_str(), t.artist.as_str())
         } else {
-            ("Sin reproducción", "Elige una canción para ver la actividad.")
+            (
+                "Sin reproducción",
+                "Elige una canción para ver la actividad.",
+            )
         };
         let x = art.right() + 17.;
         let w = right - x;
@@ -258,7 +330,13 @@ impl App {
                 block(ui, rect(x, bar.top(), w * pos / total, 5.), 3, LILAC);
             }
             text(ui, x, art.bottom() - 9., &clock(pos as u64), 13., MUTED);
-            ui.painter().text(pos2(right, art.bottom() - 9.), Align2::RIGHT_CENTER, clock(total as u64), FontId::proportional(13.), MUTED);
+            ui.painter().text(
+                pos2(right, art.bottom() - 9.),
+                Align2::RIGHT_CENTER,
+                clock(total as u64),
+                FontId::proportional(13.),
+                MUTED,
+            );
         }
     }
 }

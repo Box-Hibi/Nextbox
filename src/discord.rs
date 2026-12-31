@@ -159,7 +159,10 @@ fn account(u: &Value) -> Option<Account> {
     }) {
         format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=128")
     } else {
-        let index = match u["discriminator"].as_str().and_then(|s| s.parse::<u32>().ok()) {
+        let index = match u["discriminator"]
+            .as_str()
+            .and_then(|s| s.parse::<u32>().ok())
+        {
             Some(n) if n > 0 => n % 5,
             _ => ((id >> 22) % 6) as u32,
         };
@@ -178,12 +181,20 @@ fn avatar(url: &str) -> Option<egui::ColorImage> {
         .redirects(0)
         .timeout(Duration::from_secs(8))
         .build();
-    let response = agent.get(url).set("User-Agent", "Nextbox-Windows").call().ok()?;
+    let response = agent
+        .get(url)
+        .set("User-Agent", "Nextbox-Windows")
+        .call()
+        .ok()?;
     if response.status() != 200 {
         return None;
     }
     let mut bytes = Vec::new();
-    response.into_reader().take(524289).read_to_end(&mut bytes).ok()?;
+    response
+        .into_reader()
+        .take(524289)
+        .read_to_end(&mut bytes)
+        .ok()?;
     if bytes.len() > 524288 {
         return None;
     }
@@ -298,13 +309,18 @@ fn session(rx: &Receiver<Update>, a: &mut Update, notify: &impl Fn(Event)) -> io
         if ready
             && dirty
             && (a.1.is_null()
-                || (pending.is_none() && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3))))
+                || (pending.is_none()
+                    && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3))))
         {
             let command = set_activity(&a.1);
             frame(&mut f, 1, command.to_string().as_bytes())?;
             since = Instant::now();
             last = Some(since);
-            pending = Some((command["nonce"].as_str().unwrap().to_owned(), a.0, a.1.is_null()));
+            pending = Some((
+                command["nonce"].as_str().unwrap().to_owned(),
+                a.0,
+                a.1.is_null(),
+            ));
             dirty = false;
         }
         match rx.recv_timeout(Duration::from_millis(if n > 0 { 5 } else { 400 })) {
@@ -484,7 +500,10 @@ fn account_and_photo_use_the_desktop_identity() {
     let invalid = json!({"id":"42","username":"ana","avatar":"../invalid"});
     let p = account(&invalid).unwrap();
     assert_eq!(p.name, "ana");
-    assert_eq!(p.avatar_url, "https://cdn.discordapp.com/embed/avatars/0.png");
+    assert_eq!(
+        p.avatar_url,
+        "https://cdn.discordapp.com/embed/avatars/0.png"
+    );
     assert!(account(&json!({"username":"missing"})).is_none());
 }
 
