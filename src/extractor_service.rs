@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 type Slot = OnceLock<Mutex<Option<Worker>>>;
+static CLIP: Slot = Slot::new();
 static PIPE: Slot = Slot::new();
 static AUDIO: Slot = Slot::new();
 static VIDEO: Slot = Slot::new();
@@ -120,10 +121,12 @@ fn service(slot: &'static Slot) -> &'static Mutex<Option<Worker>> {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(45));
             let Some(s) = slot.get() else { return };
+            // A normal song often outlasts the old 90-second idle timeout.
+            let idle = if std::ptr::eq(slot, &PIPE) { 300 } else { 90 };
             if let Ok(mut guard) = s.try_lock() {
                 if guard
                     .as_ref()
-                    .is_some_and(|w| w.last.elapsed() >= Duration::from_secs(90))
+                    .is_some_and(|w| w.last.elapsed() >= Duration::from_secs(idle))
                 {
                     *guard = None;
                 }
@@ -162,6 +165,18 @@ pub fn request(
     }
     request_using(dir, id, mode, cancel, promoted, until, false)
 }
+pub fn video_candidate(id: &str, mode: &str, cancel: &AtomicBool)
+    -> Result<crate::stream::MediaLink, &'static str> {
+    if !matches!(mode, "video" | "video480" | "video720" | "video1080") {
+        return Err(crate::stream::FORMAT);
+    }
+    let dir = crate::runtime::engine_dir().ok_or(crate::stream::MISSING)?;
+    let start = Instant::now();
+    let result = request_using(&dir, id, mode, cancel, None, None, true);
+    crate::audio_cache::log("newpipe_video", start, result.as_ref().err().copied().unwrap_or("ok"));
+    result
+}
+
 fn request_using(
     dir: &Path,
     id: &str,
@@ -202,7 +217,12 @@ fn request_using(
         "video" | "video480" | "video720" | "video1080" | "offline" | "m4a" | "opus" | "checked" => mode,
         _ => "audio",
     };
-    let state = service(if pipe { &PIPE } else if priority == 1 { &VIDEO } else { &AUDIO });
+    let state = service(match (pipe, priority == 1) {
+        (true, true) => &CLIP,
+        (true, false) => &PIPE,
+        (false, true) => &VIDEO,
+        (false, false) => &AUDIO,
+    });
     let start = Instant::now();
     let mut promote = |priority: &mut u8| {
         if *priority == 2 && promoted.is_some_and(|flag| flag.load(Ordering::Acquire)) {
@@ -235,7 +255,7 @@ fn request_using(
     worker.last = Instant::now();
     #[cfg(windows)]
     worker.budget.set_priority(priority);
-    let payload = if pipe { format!("{id}\n") } else { json!({"target":format!("https://www.youtube.com/watch?v={id}"),"mode":kind})
+    let payload = if pipe && priority == 1 { format!("{id} {kind}\n") } else if pipe { format!("{id}\n") } else { json!({"target":format!("https://www.youtube.com/watch?v={id}"),"mode":kind})
         .to_string()
         + "\n" };
     if worker
@@ -295,7 +315,7 @@ fn request_using(
     }
 }
 pub fn shutdown() {
-    for service in [PIPE.get(), AUDIO.get(), VIDEO.get()].into_iter().flatten() {
+    for service in [PIPE.get(), CLIP.get(), AUDIO.get(), VIDEO.get()].into_iter().flatten() {
         if let Ok(mut worker) = service.try_lock() {
             *worker = None;
         }
@@ -307,6 +327,8 @@ mod tests {
     use super::*;
     #[test]
     fn audio_and_video_do_not_share_a_lock() {
+        let _pipe = service(&PIPE).lock().unwrap();
+        assert!(service(&CLIP).try_lock().is_ok());
         let _audio = service(&AUDIO).lock().unwrap();
         assert!(service(&VIDEO).try_lock().is_ok());
     }
@@ -318,8 +340,8 @@ mod tests {
             return;
         }
         let mut worker = Worker::pipe(&dir).unwrap();
-        for _ in 0..2 {
-            worker.input.write_all(b"invalid\n").unwrap();
+        for bad in ["invalid\n", "abcdefghijk video900\n"] {
+            worker.input.write_all(bad.as_bytes()).unwrap();
             worker.input.flush().unwrap();
             let response = worker.output.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
             assert_eq!(response["reason"], "unavailable");

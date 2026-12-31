@@ -69,7 +69,13 @@ public final class Catalog extends Downloader {
         if (type != StreamType.VIDEO_STREAM && type != StreamType.AUDIO_STREAM)
             throw new IOException();
         boolean low=mode.equals("eco");
-        if (mode.equals("video")) {
+        if (mode.startsWith("video")) {
+            int limit = switch (mode) {
+                case "video480" -> 480;
+                case "video1080" -> 1080;
+                case "video", "video720" -> 720;
+                default -> throw new IOException();
+            };
             // Independent of the audio clock. Media Foundation selects only video.
             var clips = new ArrayList<VideoStream>();
             clips.addAll(extractor.getVideoStreams());
@@ -77,8 +83,9 @@ public final class Catalog extends Downloader {
             return clips.stream().filter(v -> v.isUrl()
                 && v.getDeliveryMethod()==DeliveryMethod.PROGRESSIVE_HTTP
                 && v.getFormat()==MediaFormat.MPEG_4 && v.getContent().startsWith("https://")
-                && v.getHeight()<=720)
-                .sorted(Comparator.comparingInt(v -> Math.abs(480-v.getHeight())))
+                && v.getCodec()!=null && v.getCodec().startsWith("avc")
+                && v.getHeight()>0 && v.getHeight()<=limit)
+                .sorted(Comparator.comparingInt(VideoStream::getHeight).reversed())
                 .map(VideoStream::getContent).distinct().limit(2).toList();
         }
         var choices = new ArrayList<AudioStream>();
@@ -96,10 +103,15 @@ public final class Catalog extends Downloader {
         if (!low) choices.sort(Comparator.comparingInt(a -> a.getFormat()==MediaFormat.WEBMA_OPUS ? 0 : 1));
         return choices.stream().map(AudioStream::getContent).distinct().limit(3).toList();
     }
-    static String reply(String id) {
+    static String reply(String query) {
+        int split = query.indexOf(' ');
+        String id = split < 0 ? query : query.substring(0, split);
+        String mode = split < 0 ? "audio" : query.substring(split+1);
         try {
             if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IOException();
-            var urls = streams(id, "audio");
+            if (!Set.of("audio","video","video480","video720","video1080").contains(mode))
+                throw new IOException();
+            var urls = streams(id, mode);
             if (urls.isEmpty()) throw new IOException();
             return JsonWriter.string(Map.of("ok", true, "data", Map.of(
                 "id", id, "url", urls.get(0), "headers", Map.of("user-agent", UA))));
@@ -126,6 +138,12 @@ public final class Catalog extends Downloader {
                 return;
             }
             if (args.length==1 && args[0].equals("--worker")) {
+                // Initialize classes and the trust store without issuing any HTTP request.
+                try {
+                    var sample = "https://www.youtube.com/watch?v=abcdefghijk";
+                    NewPipe.getServiceByUrl(sample).getStreamExtractor(sample);
+                    javax.net.ssl.SSLContext.getDefault();
+                } catch (Exception ignored) { }
                 var input = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
                 String id;
                 while ((id = input.readLine()) != null) {

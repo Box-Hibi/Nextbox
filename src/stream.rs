@@ -179,14 +179,17 @@ impl<T: Into<String>> From<T> for MediaLink {
 // Volatile, bounded hints for recently selected tracks. Only the native reader
 // validates a hint. A rejected or stale link must never be reused on retry.
 #[derive(Default)]
-struct Hints(std::collections::VecDeque<(String, Instant, MediaLink)>);
+pub(crate) struct Hints(std::collections::VecDeque<(String, Instant, MediaLink)>);
 impl Hints {
-    fn remember(&mut self, id: &str, url: &MediaLink) {
+    pub(crate) fn remember(&mut self, id: &str, url: &MediaLink) {
         self.0.retain(|e| e.0 != id);
         self.0.push_front((id.into(), Instant::now(), url.clone()));
         self.0.truncate(40);
     }
-    fn lookup(&self, id: &str) -> Option<Vec<MediaLink>> {
+    pub(crate) fn forget(&mut self, id: &str) {
+        self.0.retain(|v| v.0 != id);
+    }
+    pub(crate) fn lookup(&self, id: &str) -> Option<Vec<MediaLink>> {
         self.0
             .iter()
             .find(|e| e.0 == id && e.2.current() && e.1.elapsed() < Duration::from_secs(480))
@@ -195,7 +198,7 @@ impl Hints {
 }
 pub(crate) fn invalidate(id: &str) {
     if let Ok(mut hints) = HINTS.lock() {
-        hints.0.retain(|v| v.0 != id);
+        hints.forget(id);
     }
 }
 static HINTS: std::sync::LazyLock<Mutex<Hints>> = std::sync::LazyLock::new(Default::default);

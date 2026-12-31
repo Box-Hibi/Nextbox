@@ -125,6 +125,10 @@ impl App {
             });
         let engine = Engine::new(ctx.clone(), db.volume());
         engine.eq.set(&db.eq);
+        // Prepare the runtime in the background. No track lookup until playback.
+        if !cfg!(test) {
+            engine.send(Command::Prime);
+        }
         audio_cache::ENABLED.store(db.disk_audio, std::sync::atomic::Ordering::Release);
         let mut app = Self {
             updates: Default::default(),

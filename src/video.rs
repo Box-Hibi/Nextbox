@@ -125,6 +125,19 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
     }
     .into())
 }
+static CLIPS: std::sync::LazyLock<std::sync::Mutex<stream::Hints>> =
+    std::sync::LazyLock::new(Default::default);
+
+#[test]
+fn video_links_are_scoped_to_resolution() {
+    let mut cache = stream::Hints::default();
+    cache.remember("abcdefghijk:video480", &"fixture".into());
+    assert!(cache.lookup("abcdefghijk:video720").is_none());
+    assert!(cache.lookup("abcdefghijk:video480").is_some());
+    cache.forget("abcdefghijk:video480");
+    assert!(cache.lookup("abcdefghijk:video480").is_none());
+}
+
 fn open_clip(
     clip: &str,
     quality: u16,
@@ -137,8 +150,38 @@ fn open_clip(
         1080 => "video1080",
         _ => "video",
     };
+    let key = format!("{clip}:{mode}");
+    // Release the cache lock before any IPC, HTTP or Media Foundation work.
+    let cached = CLIPS.lock().ok().and_then(|h| h.lookup(&key)?.pop());
+    if let Some(url) = cached {
+        let started = Instant::now();
+        if let Ok(session) = open_link(url, stop, at) {
+            audio_cache::log("video_cache", started, "ok");
+            return Ok(session);
+        }
+        if let Ok(mut h) = CLIPS.lock() { h.forget(&key); }
+    } else {
+        match crate::extractor_service::video_candidate(clip, mode, stop) {
+            Ok(url) => {
+                if let Ok(session) = open_link(url.clone(), stop, at) {
+                    if let Ok(mut h) = CLIPS.lock() { h.remember(&key, &url); }
+                    return Ok(session);
+                }
+            }
+            Err(e @ (stream::LOGIN | stream::RATE | stream::RESTRICTED)) => return Err(e.into()),
+            Err(_) => {}
+        }
+    }
+    if stop.load(std::sync::atomic::Ordering::Acquire) { return Err("cancel".into()); }
     let links = stream::resolve(clip, mode, stop)?;
     let url = links.into_iter().next().ok_or("source")?;
+    let session = open_link(url.clone(), stop, at)?;
+    if let Ok(mut h) = CLIPS.lock() { h.remember(&key, &url); }
+    Ok(session)
+}
+
+fn open_link(url: stream::MediaLink, stop: &Stop, at: f32)
+    -> Result<Session, Box<dyn std::error::Error>> {
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("cancel".into());
     }
