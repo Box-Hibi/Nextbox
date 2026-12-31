@@ -3,6 +3,7 @@ mod audio_cache;
 mod catalog;
 mod connect;
 mod continuation;
+mod discord;
 mod downloads;
 mod engine;
 mod equalizer;
@@ -49,6 +50,7 @@ enum Page {
 struct App {
     more: continuation::Continuation,
     updates: updates::Updates,
+    presence: discord::Presence,
     connect: connect::Connect,
     db: Library,
     path: Option<PathBuf>,
@@ -121,6 +123,7 @@ impl App {
         audio_cache::ENABLED.store(db.disk_audio, std::sync::atomic::Ordering::Release);
         let mut app = Self {
             updates: Default::default(),
+            presence: Default::default(),
             connect: connect::Connect::init(path.as_ref(), ctx),
             db,
             path,
@@ -341,6 +344,8 @@ impl App {
             }
         }
         self.now = next;
+        self.presence.sync(&self.db, &self.now, ctx);
+        self.poll_notices(ctx);
         self.remote_poll(ctx);
         self.continue_music(ctx);
         self.cache.drain(ctx);
@@ -541,6 +546,31 @@ impl App {
             self.db.player.subtitles = false;
             self.gallery.hide();
             self.window(ctx);
+            if !cfg!(test) {
+                self.beta_notice(ctx);
+            }
+        }
+        if self.gallery.open && !self.scene.settings {
+            if let Some((s, t)) = self
+                .message
+                .as_ref()
+                .filter(|(s, t)| s.starts_with("Nextbox · ") && t.elapsed().as_secs() < 8)
+            {
+                Area::new("player-news".into())
+                    .order(Order::Foreground)
+                    .anchor(Align2::RIGHT_TOP, vec2(-18., 18.))
+                    .show(ctx, |ui| {
+                        view::prefs::surface(ctx).show(ui, |ui| {
+                            ui.set_width(300.);
+                            ui.strong(s);
+                            if ui.button("Ver avisos").clicked() {
+                                self.gallery.open = false;
+                                self.desk.inbox.open = true;
+                            }
+                        });
+                    });
+                ctx.request_repaint_after(Duration::from_secs(8).saturating_sub(t.elapsed()));
+            }
         }
         if self.gallery.open
             && !self.scene.settings

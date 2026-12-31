@@ -1213,7 +1213,6 @@ impl App {
         {
             let t = &self.db.tracks[id];
             let remote = self.db.remote.get(&id);
-            let chosen = self.db.extras.get(&id).and_then(|x| x.video_id.clone());
             let local = self
                 .db
                 .extras
@@ -1221,15 +1220,14 @@ impl App {
                 .and_then(|v| v.clip.clone())
                 .or_else(|| self.cache.items.get(&id).and_then(|a| a.clip.clone()))
                 .map(video::Source::File);
-            if chosen.is_none() && local.is_some() {
+            if local.is_some() {
                 local
-            } else if remote.is_some() || chosen.is_some() {
+            } else if let Some(remote) = remote {
                 Some(video::Source::Catalog(
-                    remote.map(|s| s.id.clone()).unwrap_or_default(),
+                    remote.id.clone(),
                     t.title.clone(),
                     t.artist.clone(),
-                    remote.map(|s| s.channel.clone()).unwrap_or_default(),
-                    chosen,
+                    remote.channel.clone(),
                     self.db.player.quality,
                 ))
             } else {
@@ -1266,7 +1264,7 @@ impl App {
         }
         if self.now.playing {
             ctx.request_repaint_after(Duration::from_millis(
-                if clip.is_some() && self.gallery.video.error.is_none() {
+                if self.gallery.video.frame.is_some() {
                     33
                 } else if words && !self.db.reduce_motion {
                     35

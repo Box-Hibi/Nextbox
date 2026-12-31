@@ -99,13 +99,13 @@ jobs:
           $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           if ($p.ExitCode -or (Test-Path $shortcut)) { throw 'Error al desinstalar' }
           "Installer SHA256 $((Get-FileHash Nextbox-Setup.exe).Hash)"
-      - name: Guardar la beta en el repositorio privado
-        if: github.event.repository.private && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/connect-pc-13')
+      - name: Publicar la versión de Windows
+        if: github.repository == 'Box-Hibi/Nextbox' && github.event_name == 'push' && github.ref == 'refs/heads/connect-pc-13'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "windows-0.18.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $tag = "windows-0.19.0-$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
           $zip = 'Nextbox-Windows-x64.zip'
           [System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path dist).Path, (Join-Path $PWD $zip))
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD $zip))
@@ -116,7 +116,7 @@ jobs:
           } finally { $archive.Dispose() }
           $hash = (Get-FileHash $zip).Hash
           "ZIP | $((Get-Item $zip).Length) bytes | SHA256 $hash"
-          gh release create $tag $zip Nextbox-Setup.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · $tag" --notes "Prueba privada x64 sin dependencia de OpenGL. Instala Nextbox-Setup.exe para crear los accesos directos. El ZIP sirve para actualizar y para uso portable. Hasta tres intentos automáticos de audio, recuperación de cortes, mapa de Radio, mejoras de Connect y Compartir. Elige tu reproductor en Ajustes → Apariencia. Para actualizar, abre Ajustes y entra en Actualizaciones. Conserva la carpeta motor junto a Nextbox.exe. Firma Ed25519 del paquete en signed-windows/windows.sig tras la validación. Sin certificado Authenticode. SHA256 del ZIP $hash"
+          gh release create $tag $zip Nextbox-Setup.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Nextbox para Windows · Beta $tag" --notes "Instala Nextbox-Setup.exe. La versión 0.19.0 busca actualizaciones sin cuenta y permite instalarlas en la aplicación. Incluye actividad opcional en Discord, avisos, selección automática de video y ajustes de rendimiento. Reporta errores en https://discord.gg/4eFGkYukW4. El ZIP se usa para actualizar. Firma Ed25519 en signed-windows tras la validación. Sin certificado Authenticode. SHA256 del ZIP $hash"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets,url
           gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | [.name, .id, .size, .digest] | @tsv'

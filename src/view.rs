@@ -1,4 +1,5 @@
 use super::*;
+mod community;
 mod controls;
 mod explore;
 mod mini;
@@ -738,10 +739,13 @@ impl App {
                 } else if self.loading.is_some() {
                     Some(format!("Importando música…  {}", self.added))
                 } else if let Some((s, t)) = &self.message {
-                    if t.elapsed() < Duration::from_secs(4) {
-                        ctx.request_repaint_after(
-                            Duration::from_secs(4).saturating_sub(t.elapsed()),
-                        );
+                    let lifetime = if s.starts_with("Nueva versión disponible") {
+                        Duration::from_secs(10)
+                    } else {
+                        Duration::from_secs(4)
+                    };
+                    if t.elapsed() < lifetime {
+                        ctx.request_repaint_after(lifetime.saturating_sub(t.elapsed()));
                         Some(s.clone())
                     } else {
                         self.message = None;
@@ -763,7 +767,9 @@ impl App {
                             .interact(box_rect, ui.id().with("status-toast"), Sense::click())
                             .on_hover_text(&s);
                         if toast.clicked() {
-                            if s.starts_with("Nueva versión disponible") && self.updates.available()
+                            if (s.starts_with("Nueva versión disponible")
+                                && self.updates.available())
+                                || s.starts_with("Nextbox · ")
                             {
                                 self.desk.inbox.open = true;
                             }
@@ -1251,13 +1257,14 @@ impl App {
                     ("Sonido", ic::HEADPHONES),
                     ("Almacenamiento", ic::HARD_DRIVE),
                     ("Actualizaciones", ic::ARROWS_CLOCKWISE),
+                    ("Discord",ic::DISCORD_LOGO),
                 ]
                 .iter()
                 .enumerate()
                 {
                     let r = nav
                         .allocate_exact_size(
-                            vec2(col - 5., (h * 0.10).clamp(45., 54.)),
+                            vec2(col - 5., ((h-112.)/7.).clamp(38.,54.)),
                             Sense::hover(),
                         )
                         .0;
@@ -1327,6 +1334,7 @@ impl App {
                             3 => return self.sound_settings(ui, ctx),
                             4 => return self.storage.show(ui, ctx),
                             5 => return self.updates.settings(ui, ctx),
+                            6 => return self.discord_panel(ui,ctx),
                             _ => {}
                         }
                         if self.desk.section == 1 {

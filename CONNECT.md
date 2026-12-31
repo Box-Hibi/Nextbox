@@ -44,13 +44,13 @@ Se usó un cliente JVM basado en ConnectClient.java, OkHttp 4.12, sustitutos par
 
 La suite local pasó 75 pruebas con dos ensayos opcionales omitidos. El ensayo JVM se ejecutó por separado. El flujo de Windows comprueba también la lectura del MP4 local con Media Foundation. No integrar en main antes de la validación en equipos reales.
 
-## Actualizaciones privadas
+## Actualizaciones de Windows
 
-En **Ajustes → Actualizar** introduce un token de GitHub limitado a Box-Hibi/Nextbox con lectura de Contents. No uses una clave de firma, un token con permisos de escritura ni credenciales de Android. Puedes quitar el acceso cuando quieras. La PC revisa al arrancar y mientras la app está activa cada cuatro horas. La campana permite iniciar la descarga y el reinicio tras confirmación.
+Nextbox busca actualizaciones públicas firmadas al arrancar y cada cuatro horas, sin iniciar sesión en GitHub. Si falla reintenta en quince minutos. El botón Instalar está en la campana y en Ajustes → Actualizaciones. La 0.19.0 retira la antigua copia de acceso del actualizador de la PC. Si creaste un token de GitHub para ese fin puedes revocarlo en GitHub.
 
 El canal de publicación es la rama **signed-windows** y el archivo **windows.sig**. La primera línea contiene la firma Ed25519 en base64 y la segunda el JSON exacto UTF-8 sin salto final con version, asset numérico de GitHub Releases, bytes y sha256 hexadecimal del ZIP. La clave pública de assets/actualizaciones.pub no tiene fecha de caducidad. Ante pérdida de la clave privada o una rotación sin puente de confianza habrá que distribuir una nueva base manualmente. Mantén la clave cifrada y su contraseña en lugares separados y fuera del repositorio.
 
-Para publicar una nueva versión, aumenta el número de versión, comprueba las pruebas y el SHA256 del ZIP de la release privada y ejecuta scripts/sign.py con sus metadatos. Publica únicamente el archivo windows.sig en la rama del canal. Un ZIP nuevo sin manifiesto firmado no activa la actualización. La firma verifica el paquete completo y no identifica al editor del EXE ante SmartScreen. El instalador verifica el ZIP antes de sustituir los archivos, conserva una copia durante el cambio e intenta revertir si falla el arranque.
+Para publicar una nueva versión, aumenta el número de versión, comprueba las pruebas y el SHA256 del ZIP de la versión publicada y ejecuta scripts/sign.py con sus metadatos. Publica únicamente el archivo windows.sig en la rama del canal. Un ZIP nuevo sin manifiesto firmado no activa la actualización. La firma verifica el paquete completo y no identifica al editor del EXE ante SmartScreen. El instalador verifica el ZIP antes de sustituir los archivos, conserva una copia durante el cambio e intenta revertir si falla el arranque.
 
 ## Archivos principales
 

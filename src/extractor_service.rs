@@ -157,7 +157,7 @@ pub fn request(
         VIDEO_WAITING.fetch_add(1, Ordering::Relaxed);
     }
     let budget = Duration::from_secs(if mode.starts_with("video") {
-        12
+        20
     } else if mode == "offline" {
         45
     } else {

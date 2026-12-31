@@ -83,10 +83,12 @@ pub fn skeleton(ui: &Ui, r: Rect, radius: u8) {
     }
     let base = Color32::from_rgb(36, 39, 46);
     ui.painter().rect_filled(r, radius, base);
-    if quiet(ui.ctx()) {
+    // A stalled feed must not keep the CPU rasterizer spinning indefinitely.
+    let sweep_id = ui.id().with(("loader", r.min.x as i32, r.min.y as i32));
+    if quiet(ui.ctx()) || age(ui.ctx(), sweep_id) >= 2.8 {
         return;
     }
-    ui.ctx().request_repaint_after(Duration::from_millis(25));
+    ui.ctx().request_repaint_after(Duration::from_millis(50));
     let viewport = ui.clip_rect();
     let phase = ui.input(|i| (i.time / 1.4).rem_euclid(1.) as f32);
     let spread = (viewport.width() * 0.21).clamp(95., 300.);

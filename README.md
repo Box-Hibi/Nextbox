@@ -1,14 +1,20 @@
 # Nextbox para Windows
 
-Versión 0.18.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Beta 0.19.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Instalación
 
-Cierra la versión portable, descarga Nextbox-Setup.exe desde la beta privada de Windows y ejecuta el instalador por usuario. Abre el acceso directo del escritorio. La biblioteca existente se conserva dentro del perfil de Windows. El ZIP se mantiene para el actualizador. No elimines la carpeta antigua hasta verificar tus archivos y listas.
+Cierra la versión portable, descarga Nextbox-Setup.exe desde la beta de Windows y ejecuta el instalador por usuario. Abre el acceso directo del escritorio. La biblioteca existente se conserva dentro del perfil de Windows. El ZIP se mantiene para el actualizador. No elimines la carpeta antigua hasta verificar tus archivos y listas.
 
 ## Cambios de esta versión
 
-La 0.18.0 inicia la misma pista con hasta tres intentos automáticos ante errores recuperables. Descarta los enlaces rechazados, conserva la información de formato y admite respuestas progresivas con tamaño exacto. Si una transmisión se interrumpe, intenta recuperar la posición una vez. Un rechazo persistente del proveedor puede impedir la reproducción. El mapa de Radio, el panel para compartir y la identificación del equipo en Connect se integran en la ventana de Nextbox.
+Nextbox busca actualizaciones al inicio y cada cuatro horas, sin cuenta de GitHub. En la primera apertura aparece un aviso de beta. Las actualizaciones se instalan desde la campana. Si tu versión anterior no tenía el acceso configurado, instala esta beta una vez con el instalador.
+
+Para una pista del catálogo, Video comprueba la asociación del proveedor y busca una coincidencia por artista y título en YouTube Music y YouTube. Solo se muestra un video, sin selector. Si no está disponible o no es compatible, la música sigue. Se mantiene la opción de usar videos propios junto a los archivos locales.
+
+En **Ajustes → Discord** puedes activar la actividad de escucha con la sesión de Discord de escritorio y desactivarla cuando quieras. Desactivada por defecto. Se comparten los metadatos de reproducción y la portada en las pistas compatibles. Pausar borra la actividad. Para [reportar errores](https://discord.gg/4eFGkYukW4) no hace falta activar la integración.
+
+El reproductor inicia la misma pista con hasta tres intentos automáticos ante errores recuperables. Descarta los enlaces rechazados, conserva la información de formato y admite respuestas progresivas con tamaño exacto. Si una transmisión se interrumpe, intenta recuperar la posición una vez. Un rechazo persistente del proveedor puede impedir la reproducción. El mapa de Radio, el panel para compartir y la identificación del equipo en Connect se integran en la ventana de Nextbox.
 
 En Ajustes → Apariencia puedes elegir un acento o personalizarlo y revisar el resultado sobre la canción actual. En Favoritas usa Ordenar o Seleccionar para trabajar con varias pistas. La ventana de Descargas muestra el progreso y la cola. Radio se abre desde la biblioteca.
 
@@ -21,7 +27,7 @@ La pestaña Artista del panel derecho pide la ficha sin salir de la página actu
 
 En Ajustes → Reproducción activa Recomendaciones infinitas para continuar pistas del catálogo con sugerencias de la radio de la canción. El modo Mismo artista le da prioridad. Funciona con conexión y sin repetición. En Radio puedes guardar emisoras MP3 HTTPS o buscar por código de país de dos letras. Para borrar una playlist, usa clic derecho y confirma. Las copias importadas se renombran automáticamente.
 
-Abre **Ajustes → Nextbox Connect**, activa la interfaz privada, pulsa **Vincular teléfono** y escanea el QR con Android. Confirma el vínculo en la PC. Para configurar las actualizaciones entra en **Ajustes → Actualizaciones**. Consulta [protocolo, pruebas y firma](CONNECT.md).
+Abre **Ajustes → Nextbox Connect**, activa la interfaz privada, pulsa **Vincular teléfono** y escanea el QR con Android. Confirma el vínculo en la PC. Para revisar la versión instalada entra en **Ajustes → Actualizaciones**. Consulta [protocolo, pruebas y firma](CONNECT.md).
 
 Las playlists permiten seleccionar pistas en bloque y compartir enlaces compatibles con Android desde el menú de tres puntos. El indicador de flecha señala las copias disponibles sin conexión. Video selecciona un solo clip automáticamente. Si falta, el aviso se retira a los pocos segundos. La disponibilidad depende del proveedor. La radio tiene zoom con rueda, giro en dos ejes y luz solar estimada.
 
@@ -35,7 +41,7 @@ La importación de playlists trabaja en segundo plano. Pulsa el aviso superior p
 
 ## Probar la versión portable
 
-En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última prueba privada. Extrae el ZIP completo y abre **Nextbox.exe**. Mantén la carpeta **motor** junto al ejecutable. Incluye el entorno que necesita el adaptador y funciona sin instalar Python ni Node por separado. La firma Ed25519 del paquete es independiente de Authenticode. Windows puede indicar editor desconocido.
+En [Releases](https://github.com/Box-Hibi/Nextbox/releases) descarga **Nextbox-Windows-x64.zip** de la última beta. Extrae el ZIP completo y abre **Nextbox.exe**. Mantén la carpeta **motor** junto al ejecutable. Incluye el entorno que necesita el adaptador y funciona sin instalar Python ni Node por separado. La firma Ed25519 del paquete es independiente de Authenticode. Windows puede indicar editor desconocido.
 
 ## Reproductor
 
@@ -102,13 +108,17 @@ En **Ajustes → Sonido** activa el ecualizador de nueve bandas. Arrastra cada c
 
 Para guardar material propio o con permiso del proveedor usa **⋯ → Descargar / gestionar**. Puedes continuar en segundo plano, cancelar o eliminar la copia desde el mismo menú. Una descarga a la vez, máximo 200 MiB por canción y 2 GiB en total. La sección **Descargas** reúne las copias terminadas. Se comprueba el audio antes de guardar el M4A. Las pistas guardadas se reproducen desde disco incluso si ya estaban en la cola. No se importan automáticamente archivos de otros programas.
 
-Las portadas y fotos permanecen guardadas sin caducidad. **Ajustes → Almacenamiento** muestra el tamaño y permite eliminar solo esas imágenes. Las que sigan visibles se conservarán en memoria mientras se usen. Las nuevas solicitudes volverán a crear archivos. El borde derecho de la biblioteca se puede arrastrar con el ratón. La destacada cambia cada siete segundos si el puntero está fuera de la franja y el movimiento está permitido.
+Las portadas y fotos permanecen guardadas sin caducidad. **Ajustes → Almacenamiento** muestra el tamaño y permite eliminar solo esas imágenes. Las que sigan visibles se conservarán en memoria mientras se usen. Las nuevas solicitudes volverán a crear archivos. El borde derecho de la biblioteca se puede arrastrar con el ratón. La destacada deja de girar tras un periodo sin interacción.
 
-Los avisos breves y el panel de la campana aparecen arriba a la derecha, debajo del progreso de las transferencias activas. La campana muestra la versión instalada. Para distribuir avisos o anunciar actualizaciones, el responsable puede incluir **avisos.url** junto al ejecutable con una única URL HTTPS a un JSON público de hasta 64 KiB. Ejemplo de contenido del JSON
+## Avisos de Nextbox
+
+El responsable puede [editar avisos.json](https://github.com/Box-Hibi/Nextbox/edit/signed-windows/avisos.json) sin compilar. Añade primero el mensaje más reciente. El archivo solo admite texto, hasta 64 KiB y 20 avisos. Conserva los anteriores que deban seguir en la bandeja. Guarda una lista vacía para retirar todos.
+
 ```json
-[{"id":"aviso-1","title":"Actualización disponible","body":"Ya puedes probar la siguiente versión."}]
+[{"asunto":"Novedades de la beta","mensaje":"Puedes reportar errores desde Ajustes → Discord."}]
 ```
-La aplicación consulta el canal al iniciar, al abrir la campana y como máximo una vez por hora durante el uso normal. Los mensajes son texto y se marcan como leídos localmente. Sin ese archivo no se conecta a ningún canal de avisos. La búsqueda de actualizaciones firmadas es independiente. En Ajustes → Actualizaciones configura una vez un token de solo lectura de contenido para el repositorio privado. La app comprueba la versión al iniciar y cada cuatro horas. Desde la campana puedes confirmar la descarga verificada y el reinicio.
+
+La aplicación comprueba los avisos al iniciar y cada diez minutos mientras se usa. Al abrir la campana puede actualizar antes. GitHub puede conservar unos minutos la versión anterior. Se guarda la última lista localmente. El asunto y el mensaje identifican cada aviso, también se admite un campo id opcional. Los avisos son públicos y no ejecutan código ni instalan actualizaciones.
 
 ## Desarrollo
 

@@ -45,7 +45,7 @@ fn verify(body: &str, key: &[u8]) -> Fallible<Release> {
     }
     Ok(release)
 }
-fn request(path: &str, token: &str, accept: &str) -> Fallible<ureq::Response> {
+fn request(path: &str, accept: &str) -> Fallible<ureq::Response> {
     let agent = ureq::AgentBuilder::new()
         .tls_connector(std::sync::Arc::new(native_tls::TlsConnector::new()?))
         .redirects(0)
@@ -55,7 +55,6 @@ fn request(path: &str, token: &str, accept: &str) -> Fallible<ureq::Response> {
         .get(&format!("{API}/{path}"))
         .set("User-Agent", "Nextbox-Windows")
         .set("Accept", accept)
-        .set("Authorization", &format!("Bearer {token}"))
         .call()?;
     if r.status() == 200 {
         return Ok(r);
@@ -82,16 +81,20 @@ fn request(path: &str, token: &str, accept: &str) -> Fallible<ureq::Response> {
         .set("User-Agent", "Nextbox-Windows")
         .call()?)
 }
-fn check(token: &str) -> Fallible<Option<Release>> {
+fn check() -> Fallible<Option<Release>> {
     let mut s = String::new();
-    request(
-        "contents/windows.sig?ref=signed-windows",
-        token,
-        "application/vnd.github.raw+json",
-    )?
-    .into_reader()
-    .take(4097)
-    .read_to_string(&mut s)?;
+    ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(native_tls::TlsConnector::new()?))
+        .redirects(0)
+        .timeout(Duration::from_secs(15))
+        .build()
+        .get("https://raw.githubusercontent.com/Box-Hibi/Nextbox/signed-windows/windows.sig")
+        .set("User-Agent", "Nextbox-Windows")
+        .set("Cache-Control", "no-cache")
+        .call()?
+        .into_reader()
+        .take(4097)
+        .read_to_string(&mut s)?;
     if s.len() > 4096 {
         return Err("size".into());
     }
@@ -136,7 +139,7 @@ fn download(
     progress.store(100, Ordering::Relaxed);
     Ok(())
 }
-fn install(r: Release, token: &str, progress: &AtomicU8) -> Fallible<()> {
+fn install(r: Release, progress: &AtomicU8) -> Fallible<()> {
     if !cfg!(windows) {
         return Err("platform".into());
     }
@@ -150,7 +153,6 @@ fn install(r: Release, token: &str, progress: &AtomicU8) -> Fallible<()> {
         let zip = dir.join("Nextbox.zip");
         let resp = request(
             &format!("releases/assets/{}", r.asset),
-            token,
             "application/octet-stream",
         )?;
         download(resp.into_reader(), fs::File::create(&zip)?, &r, progress)?;
@@ -189,8 +191,7 @@ pub struct Updates {
     progress: Arc<AtomicU8>,
     applying: bool,
     failed: bool,
-    token: String,
-    draft: String,
+    checked: bool,
     ready: Option<Release>,
     message: String,
     last: Option<Instant>,
@@ -201,24 +202,29 @@ enum Outcome {
     Installed,
     Failed,
 }
-fn path() -> Option<PathBuf> {
-    library::location().map(|p| p.with_file_name("github.dat"))
-}
+const INTERVAL: Duration = Duration::from_secs(4 * 3600);
+const RETRY: Duration = Duration::from_secs(15 * 60);
 impl Updates {
-    pub(crate) fn needs_access(&self) -> bool {
-        self.token.is_empty()
+    fn due_in(&self, now: Instant) -> Duration {
+        let period = if self.failed { RETRY } else { INTERVAL };
+        self.last.map_or(Duration::ZERO, |last| {
+            period.saturating_sub(now.saturating_duration_since(last))
+        })
+    }
+    pub(crate) fn retry(&mut self, ctx: &Context) {
+        self.run(ctx, false);
     }
     pub(crate) fn status_label(&self) -> &'static str {
         if self.applying {
             "Instalando actualización…"
         } else if self.work.is_some() {
             "Buscando actualizaciones…"
-        } else if self.token.is_empty() {
-            "Beta privada sin vincular"
         } else if self.failed {
             "No se pudo comprobar la versión"
         } else if self.ready.is_some() {
             "Actualización disponible"
+        } else if !self.checked {
+            "Comprobación pendiente"
         } else {
             "Estás al día"
         }
@@ -254,7 +260,7 @@ impl Updates {
         }
     }
     fn run(&mut self, ctx: &Context, apply: bool) {
-        if self.work.is_some() || self.token.is_empty() {
+        if self.work.is_some() {
             return;
         }
         if apply && self.ready.is_none() {
@@ -264,7 +270,6 @@ impl Updates {
         self.applying = apply;
         self.progress.store(0, Ordering::Relaxed);
         let progress = self.progress.clone();
-        let token = self.token.clone();
         let next = self.ready.clone().filter(|_| apply);
         self.last = Some(Instant::now());
         self.message = if apply {
@@ -278,8 +283,8 @@ impl Updates {
         let ctx = ctx.clone();
         thread::spawn(move || {
             let result = match next {
-                Some(r) => install(r, &token, &progress).map(|_| Outcome::Installed),
-                None => check(&token).map(Outcome::Checked),
+                Some(r) => install(r, &progress).map(|_| Outcome::Installed),
+                None => check().map(Outcome::Checked),
             };
             let _ = tx.send(result.unwrap_or(Outcome::Failed));
             ctx.request_repaint();
@@ -290,23 +295,13 @@ impl Updates {
             return;
         }
         if self.last.is_none() {
-            self.token = path()
-                .and_then(|p| vault::read(&p).ok())
-                .and_then(|v| String::from_utf8(v).ok())
-                .unwrap_or_default();
-            self.last = Some(Instant::now());
-            self.draft = self.token.clone();
-            self.run(ctx, false)
-        }
-        if !self.token.is_empty() {
-            if self.last.is_some_and(|t| t.elapsed().as_secs() > 14400) {
-                self.run(ctx, false)
+            // Retire only the legacy updater credential. Connect has its own vault.
+            if let Some(file) = library::location().map(|p| p.with_file_name("github.dat")) {
+                let _ = fs::remove_file(file);
             }
-            ctx.request_repaint_after(
-                Duration::from_secs(14401)
-                    .saturating_sub(self.last.unwrap().elapsed())
-                    .max(Duration::from_secs(1)),
-            );
+        }
+        if self.work.is_none() && self.due_in(Instant::now()).is_zero() {
+            self.run(ctx, false);
         }
         if let Some(result) = self.work.as_ref().and_then(|w| match w.try_recv() {
             Ok(v) => Some(v),
@@ -317,6 +312,7 @@ impl Updates {
             self.work = None;
             match result {
                 Outcome::Checked(r) => {
+                    self.checked = true;
                     self.notify = r.as_ref().is_some_and(|next| {
                         self.ready
                             .as_ref()
@@ -331,11 +327,16 @@ impl Updates {
                 }
                 Outcome::Installed => self.exit = true,
                 Outcome::Failed => {
+                    self.last = Some(Instant::now());
                     self.failed = true;
                     self.message =
-                        "Revisa la conexión, el acceso privado y la firma del paquete.".into()
+                        "No se pudo verificar la actualización. Volveremos a buscar en 15 minutos."
+                            .into()
                 }
             }
+        }
+        if self.work.is_none() && !self.exit {
+            ctx.request_repaint_after(self.due_in(Instant::now()));
         }
     }
     pub fn settings(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -359,7 +360,7 @@ impl Updates {
                             env!("CARGO_PKG_VERSION")
                         ));
                         ui.label(if self.message.is_empty() {
-                            "Configura el acceso para buscar versiones firmadas."
+                            "Comprobando la versión instalada…"
                         } else {
                             self.message.as_str()
                         });
@@ -370,8 +371,7 @@ impl Updates {
                 }
             });
         self.prompt(ui, ctx);
-        if !self.token.is_empty()
-            && self.work.is_none()
+        if self.work.is_none()
             && view::prefs::action(
                 ui,
                 egui_phosphor::regular::ARROWS_CLOCKWISE,
@@ -382,47 +382,22 @@ impl Updates {
             self.run(ctx, false);
         }
         ui.add_space(10.);
-        ui.collapsing("Acceso a la beta privada", |ui| {
-        ui.weak("Configura una vez el acceso de lectura a Box-Hibi/Nextbox. Windows lo guarda para las próximas versiones.");
-        ui.add_enabled_ui(self.work.is_none(), |ui| {
-            ui.add(TextEdit::singleline(&mut self.draft).password(true).desired_width(420.).hint_text("Token de GitHub"));
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled_ui(!self.draft.trim().is_empty(), |ui| {
-                        view::prefs::action(
-                            ui,
-                            egui_phosphor::regular::CHECK,
-                            "Guardar y buscar",
-                            true,
-                        )
-                    })
-                    .inner
-                {
-                    let candidate=self.draft.trim().to_owned();
-                    if path().is_some_and(|p| vault::save(&p, candidate.as_bytes()).is_ok()) {
-                        self.token=candidate;
-                        self.ready=None;
-                        self.run(ctx, false)
-                    } else {
-                        self.message = "No se pudo proteger el acceso.".into()
-                    }
-                }
-                if view::prefs::action(ui, egui_phosphor::regular::X, "Quitar acceso", false) {
-                    if let Some(p) = path() {
-                        if !p.exists() || fs::remove_file(p).is_ok() {
-                            self.draft.clear();
-                            self.token.clear();
-                            self.ready = None;
-                            self.message = "Acceso eliminado.".into()
-                        } else {
-                            self.message = "No se pudo borrar el acceso.".into()
-                        }
-                    }
-                }
-            });
-        });
-        });
+        ui.weak("Búsqueda automática al abrir Nextbox y cada 4 horas. Instala desde la campana cuando quieras reiniciar.");
     }
+}
+#[test]
+fn schedule_without_credentials() {
+    let mut u = Updates::default();
+    let now = Instant::now();
+    assert_eq!(u.due_in(now), Duration::ZERO);
+    u.last = Some(now);
+    assert_eq!(
+        u.due_in(now + Duration::from_secs(10)),
+        INTERVAL - Duration::from_secs(10)
+    );
+    assert!(u.due_in(now + INTERVAL).is_zero());
+    u.failed = true;
+    assert!(u.due_in(now + RETRY).is_zero());
 }
 #[test]
 fn signed_update() {
@@ -448,8 +423,7 @@ fn signed_update() {
 #[test]
 fn updates_require_a_completed_check() {
     let mut u = Updates::default();
-    assert_eq!(u.status_label(), "Beta privada sin vincular");
-    u.token = "test".into();
+    assert_eq!(u.status_label(), "Comprobación pendiente");
     u.work = Some(mpsc::channel().1);
     assert_eq!(u.status_label(), "Buscando actualizaciones…");
     u.work = None;

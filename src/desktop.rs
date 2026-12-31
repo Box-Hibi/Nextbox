@@ -32,6 +32,7 @@ struct Desktop {
     raster: Raster,
     next: Option<Instant>,
     earliest: Instant,
+    interactive_until: Instant,
 }
 pub fn run() -> Result<(), winit::error::EventLoopError> {
     let events = EventLoop::<()>::with_user_event().build()?;
@@ -61,6 +62,7 @@ pub fn run() -> Result<(), winit::error::EventLoopError> {
         raster: Raster::default(),
         next: None,
         earliest: Instant::now(),
+        interactive_until: Instant::now(),
     };
     events.run_app(&mut shell)
 }
@@ -105,7 +107,17 @@ impl Desktop {
         let _ = buffer.present();
         let now = Instant::now();
         // Include the raster time in the frame budget instead of sleeping after painting.
-        let budget = if self.app.db.reduce_motion { 33 } else { 16 };
+        let budget = if self.app.db.reduce_motion {
+            33
+        } else if now < self.interactive_until {
+            16
+        } else if self.app.gallery.open && self.app.now.playing {
+            32
+        } else if !window.has_focus() {
+            150
+        } else {
+            65
+        };
         self.earliest = started + Duration::from_millis(budget);
         self.next = started.checked_add(delay).map(|t| t.max(now));
         if std::mem::take(&mut self.app.desk.drag_window) {
@@ -200,7 +212,12 @@ impl ApplicationHandler<()> for Desktop {
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::Resized(_) => window.request_redraw(),
-            _ if response.repaint => self.next = Some(Instant::now()),
+            _ if response.repaint => {
+                let now = Instant::now();
+                self.interactive_until = now + Duration::from_millis(400);
+                self.earliest = self.earliest.min(now + Duration::from_millis(16));
+                self.next = Some(now);
+            }
             _ => (),
         }
     }

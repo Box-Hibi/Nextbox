@@ -205,7 +205,23 @@ impl App {
         {
             self.desk.slide_at = now + 3.8;
         }
-        if count > 1 && !self.db.reduce_motion {
+        // Do not animate the feature behind dialogs or while the window is idle.
+        let interactive = ui.input(|i| i.focused && (!i.events.is_empty() || i.pointer.any_down()));
+        let recent = ui.ctx().data_mut(|d| {
+            let last = d.get_temp_mut_or_insert_with("featured-interaction".into(), || now);
+            if interactive {
+                *last = now;
+            }
+            now - *last < 12.
+        });
+        if count > 1
+            && !self.db.reduce_motion
+            && recent
+            && !self.scene.settings
+            && !self.desk.queue_open
+            && !self.desk.inbox.open
+            && ui.input(|i| i.focused)
+        {
             if now >= self.desk.slide_at {
                 self.desk.slide_start = now;
                 self.desk.featured = (self.desk.featured + 1) % count;
@@ -239,7 +255,7 @@ impl App {
             && self.desk.slide_start > 0.
             && now - self.desk.slide_start < 0.48
         {
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(Duration::from_millis(32));
             (1. - glass::settle(((now - self.desk.slide_start) / 0.48) as f32)) * 52.
         } else {
             0.

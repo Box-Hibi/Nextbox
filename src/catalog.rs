@@ -410,6 +410,127 @@ fn paired(item: &Value, id: &str) -> Option<String> {
     }
 }
 
+fn clip_text(v: &str) -> String {
+    v.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(|c| match c {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' | 'ü' => 'u',
+            _ => c,
+        })
+        .collect()
+}
+
+// Public YouTube search metadata, as a fallback for tracks without a paired video.
+// Never treat an arbitrary first search result as a match.
+fn youtube_match(v: &Value, song: &Song) -> Option<String> {
+    if let Some(row) = v.get("videoRenderer") {
+        let id = row["videoId"].as_str().filter(|s| valid_id(s))?;
+        let name = clip_text(&song.name);
+        let artist = clip_text(&song.artist);
+        if name.is_empty() || artist.is_empty() || artist == "youtubemusic" {
+            return None;
+        }
+        let author = &row["ownerText"]["runs"][0];
+        let owner = clip_text(author["text"].as_str().unwrap_or(""));
+        let same = !song.channel.is_empty() && channel(author) == song.channel;
+        if !same && owner.trim_end_matches("vevo") != artist.trim_end_matches("vevo") {
+            return None;
+        }
+        let title = clip_text(label(&row["title"]));
+        let title = title
+            .trim_end_matches("4k")
+            .trim_end_matches("1080p")
+            .trim_end_matches("hd");
+        let title = [
+            "officialmusicvideo",
+            "officialvideo",
+            "videoclipoficial",
+            "videooficial",
+            "officialmv",
+            "musicvideo",
+            "videoclip",
+            "mv",
+        ]
+        .iter()
+        .find_map(|suffix| title.strip_suffix(suffix))
+        .unwrap_or(title);
+        let name = name
+            .trim_end_matches("officialaudio")
+            .trim_end_matches("audiooficial");
+        if name.is_empty() || !row["lengthText"].is_object() {
+            return None;
+        }
+        let secs = label(&row["lengthText"])
+            .split(':')
+            .try_fold(0u32, |n, x| n.checked_mul(60)?.checked_add(x.parse().ok()?))?;
+        if !(30..=1800).contains(&secs) {
+            return None;
+        }
+        return (title == name
+            || title == format!("{artist}{name}")
+            || title == format!("{name}{artist}"))
+        .then(|| id.to_string());
+    }
+    match v {
+        Value::Array(list) => list.iter().find_map(|v| youtube_match(v, song)),
+        Value::Object(obj) => obj.values().find_map(|v| youtube_match(v, song)),
+        _ => None,
+    }
+}
+pub fn youtube_video(song: &Song) -> Option<String> {
+    if song.name.is_empty() || song.artist.is_empty() {
+        return None;
+    }
+    let a = timed_agent(9).ok()?;
+    let r = a
+        .get("https://www.youtube.com/results")
+        .query(
+            "search_query",
+            &format!("{} {} official music video", song.artist, song.name),
+        )
+        .query("hl", "es")
+        .call()
+        .ok()?;
+    let raw = String::from_utf8(read(r, 6_000_000).ok()?).ok()?;
+    let (_, data) = raw
+        .split_once("var ytInitialData = ")
+        .or_else(|| raw.split_once("ytInitialData = "))?;
+    let rows = serde_json::Deserializer::from_str(data)
+        .into_iter::<Value>()
+        .next()?
+        .ok()?;
+    youtube_match(&rows["contents"], song)
+}
+#[test]
+fn youtube_rejects_mismatches_and_static_audio() {
+    let s = Song {
+        id: "abcdefghijk".into(),
+        name: "Azul".into(),
+        artist: "Cielo".into(),
+        channel: String::new(),
+        art: String::new(),
+    };
+    let row = |t: &str, a: &str| json!({"videoRenderer":{"videoId":"11122233344","ownerText":{"runs":[{"text":a}]},"title":{"runs":[{"text":t}]},"lengthText":{"simpleText":"3:54"}}});
+    assert_eq!(
+        youtube_match(&row("Cielo – Azul (Video Oficial)", "CíeloVEVO"), &s).as_deref(),
+        Some("11122233344")
+    );
+    assert!(youtube_match(&row("Azul", "Otro"), &s).is_none());
+    for t in [
+        "Azul remix",
+        "Azul (Official Audio)",
+        "Azul Cover",
+        "Azul (live)",
+        "Azul (Letra)",
+    ] {
+        assert!(youtube_match(&row(t, "Cielo"), &s).is_none())
+    }
+}
 fn matching_clip(v: &Value, original: &Song) -> Option<String> {
     if let Some(item) = v
         .get("musicResponsiveListItemRenderer")
@@ -422,20 +543,7 @@ fn matching_clip(v: &Value, original: &Song) -> Option<String> {
         {
             return None;
         }
-        let normalize = |v: &str| {
-            v.to_lowercase()
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .map(|c| match c {
-                    'á' => 'a',
-                    'é' => 'e',
-                    'í' => 'i',
-                    'ó' => 'o',
-                    'ú' | 'ü' => 'u',
-                    _ => c,
-                })
-                .collect::<String>()
-        };
+        let normalize = clip_text;
         let artist = normalize(&original.artist);
         let author = normalize(&other.artist);
         let same_channel = !original.channel.is_empty() && original.channel == other.channel;
@@ -498,7 +606,10 @@ fn video_row<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
     }
 }
 pub fn video_id(id: &str) -> Option<String> {
-    let a = timed_agent(4).ok()?;
+    if !valid_id(id) {
+        return None;
+    }
+    let a = timed_agent(7).ok()?;
     let mut version = String::new();
     version_for(&a, &mut version).ok()?;
     let data = json!({"videoId":id,"isAudioOnly":false,"context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
@@ -521,7 +632,7 @@ pub fn video_id(id: &str) -> Option<String> {
     None
 }
 pub fn find_video(song: &Song) -> Option<String> {
-    let a = timed_agent(4).ok()?;
+    let a = timed_agent(6).ok()?;
     let mut version = String::new();
     version_for(&a, &mut version).ok()?;
     for params in ["EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D", ""] {

@@ -1,44 +1,55 @@
 use super::*;
-use std::{fs, io::Read};
+use std::io::Read;
+const FEED: &str = "https://raw.githubusercontent.com/Box-Hibi/Nextbox/signed-windows/avisos.json";
+const PERIOD: Duration = Duration::from_secs(600);
 #[derive(serde::Deserialize)]
 struct Item {
+    #[serde(default)]
     id: String,
+    #[serde(alias = "asunto")]
     title: String,
+    #[serde(alias = "mensaje")]
     body: String,
 }
 fn read(bytes: &[u8]) -> Option<Vec<Item>> {
     let list: Vec<Item> = serde_json::from_slice(bytes).ok()?;
-    Some(
-        list.into_iter()
-            .filter(|n| {
-                !n.id.is_empty() && n.id.len() < 81 && n.title.len() <= 120 && n.body.len() <= 900
-            })
-            .take(20)
-            .collect(),
-    )
-}
-fn valid(link: &str) -> bool {
-    url::Url::parse(link).is_ok_and(|u| {
-        u.scheme() == "https"
-            && u.username().is_empty()
-            && u.password().is_none()
-            && u.host().is_some()
-    })
+    let mut items = Vec::<Item>::new();
+    for mut item in list {
+        item.title = item.title.trim().to_owned();
+        item.body = item.body.trim().to_owned();
+        if item.title.is_empty()
+            || item.title.chars().count() > 120
+            || item.title.chars().any(char::is_control)
+            || item.body.is_empty()
+            || item.body.chars().count() > 900
+            || item.id.len() > 80
+        {
+            continue;
+        }
+        if item.id.is_empty() {
+            let hash = ring::digest::digest(
+                &ring::digest::SHA256,
+                format!("{}\0{}", item.title, item.body).as_bytes(),
+            );
+            item.id = hash.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        }
+        if !items.iter().any(|i| i.id == item.id) {
+            items.push(item);
+        }
+        if items.len() == 20 {
+            break;
+        }
+    }
+    Some(items)
 }
 fn fetch() -> Result<Vec<Item>, ()> {
-    let root = std::env::current_exe()
-        .map_err(|_| ())?
-        .with_file_name("avisos.url");
-    if !root.exists() {
-        return Ok(vec![]);
-    }
-    let link = fs::read_to_string(root).map_err(|_| ())?;
-    if !valid(link.trim()) {
-        return Err(());
-    }
     let agent = catalog::agent().map_err(|_| ())?;
-    let result = agent.get(link.trim()).call().map_err(|_| ())?;
-    if !valid(result.get_url()) {
+    let result = agent
+        .get(FEED)
+        .set("Cache-Control", "no-cache")
+        .call()
+        .map_err(|_| ())?;
+    if result.get_url() != FEED {
         return Err(());
     }
     let mut bytes = vec![];
@@ -59,6 +70,7 @@ pub(crate) struct Inbox {
     rx: Option<Receiver<Result<Vec<Item>, ()>>>,
     last: Option<Instant>,
     failed: bool,
+    pending: Option<String>,
 }
 pub(super) fn top(importing: bool, downloading: bool) -> f32 {
     if importing && downloading {
@@ -70,15 +82,97 @@ pub(super) fn top(importing: bool, downloading: bool) -> f32 {
     }
 }
 impl App {
+    pub(crate) fn poll_notices(&mut self, ctx: &Context) {
+        if cfg!(test) {
+            return;
+        }
+        let inbox = &mut self.desk.inbox;
+        if inbox.last.is_none() {
+            inbox.feed = self
+                .db
+                .notice_cache
+                .iter()
+                .take(20)
+                .map(|(id, title, body)| Item {
+                    id: id.clone(),
+                    title: title.clone(),
+                    body: body.clone(),
+                })
+                .collect();
+        }
+        if let Some(result) = inbox.rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(v) => Some(v),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
+            _ => None,
+        }) {
+            inbox.failed = result.is_err();
+            inbox.rx = None;
+            if let Ok(items) = result {
+                let cached: Vec<_> = items
+                    .iter()
+                    .map(|i| (i.id.clone(), i.title.clone(), i.body.clone()))
+                    .collect();
+                if cached != self.db.notice_cache {
+                    let fresh = items.iter().find(|i| {
+                        !self.db.notice_ids.contains(&i.id) && !self.db.seen.contains(&i.id)
+                    });
+                    if !inbox.open {
+                        if let Some(item) = fresh {
+                            inbox.pending = Some(item.title.clone());
+                        }
+                    }
+                    self.db
+                        .notice_ids
+                        .retain(|id| !items.iter().any(|i| &i.id == id));
+                    self.db
+                        .notice_ids
+                        .extend(items.iter().map(|i| i.id.clone()));
+                    self.db
+                        .notice_ids
+                        .drain(..self.db.notice_ids.len().saturating_sub(100));
+                    self.db.notice_cache = cached;
+                    self.dirty = Some(Instant::now());
+                }
+                inbox.feed = items;
+            }
+        }
+        if inbox.rx.is_none() && inbox.last.is_none_or(|t| t.elapsed() >= PERIOD) {
+            inbox.last = Some(Instant::now());
+            let (tx, rx) = mpsc::channel();
+            inbox.rx = Some(rx);
+            let wake = ctx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(fetch());
+                wake.request_repaint();
+            });
+        }
+        ctx.request_repaint_after(
+            PERIOD
+                .saturating_sub(inbox.last.unwrap().elapsed())
+                .max(Duration::from_secs(1)),
+        );
+        if inbox.pending.is_some()
+            && self.db.beta_read
+            && !self.scene.settings
+            && !self.desk.mini
+            && !ctx.input(|i| i.viewport().minimized.unwrap_or(false))
+        {
+            if self
+                .message
+                .as_ref()
+                .is_none_or(|(_, t)| t.elapsed().as_secs() >= 10)
+            {
+                self.message = Some((
+                    format!("Nextbox · {}", inbox.pending.take().unwrap()),
+                    Instant::now(),
+                ));
+            } else {
+                ctx.request_repaint_after(Duration::from_secs(1));
+            }
+        }
+    }
     pub(super) fn bell(&mut self, ui: &mut Ui, x: f32) {
         let inbox = &mut self.desk.inbox;
-        if let Some(result) = inbox.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            inbox.failed = result.is_err();
-            if let Ok(items) = result {
-                inbox.feed = items
-            }
-            inbox.rx = None;
-        }
         let hit = btn(ui, x, 30., ic::BELL, "Avisos", WHITE);
         if self.updates.available()
             || self.db.seen_version != env!("CARGO_PKG_VERSION")
@@ -88,26 +182,17 @@ impl App {
         }
         if hit {
             inbox.open = true;
-        }
-        if !cfg!(test)
-            && inbox.rx.is_none()
-            && (hit || inbox.last.is_none_or(|t| t.elapsed().as_secs() >= 3600))
-        {
-            inbox.last = Some(Instant::now());
-            let (tx, rx) = mpsc::channel();
-            inbox.rx = Some(rx);
-            let ctx = ui.ctx().clone();
-            thread::spawn(move || {
-                let _ = tx.send(fetch());
-                ctx.request_repaint();
-            });
+            inbox.pending = None;
+            if inbox.rx.is_none() && inbox.last.is_some_and(|t| t.elapsed().as_secs() > 30) {
+                inbox.last = None;
+                ui.ctx().request_repaint();
+            }
         }
     }
     pub(super) fn notices(&mut self, ctx: &Context) {
         let top = top(self.desk.importer.busy(), self.offline.transfer().is_some());
         let inbox = &mut self.desk.inbox;
         let mut close = false;
-        let mut configure = false;
         let out = Modal::new("notices".into())
             .area(Modal::default_area("notices".into()).anchor(Align2::RIGHT_TOP, vec2(-18., top)))
             .backdrop_color(Color32::TRANSPARENT)
@@ -142,8 +227,10 @@ impl App {
                 );
                 if !self.updates.available() {
                     ui.strong(self.updates.status_label());
-                    if self.updates.needs_access() || self.updates.failed() {
-                        configure = prefs::action(ui, ic::GEAR, "Revisar acceso", false);
+                    if self.updates.failed()
+                        && prefs::action(ui, ic::ARROWS_CLOCKWISE, "Volver a buscar", false)
+                    {
+                        self.updates.retry(ctx);
                     }
                 } else {
                     self.updates.prompt(ui, ctx);
@@ -247,11 +334,6 @@ impl App {
             });
         #[cfg(test)]
         ctx.data_mut(|d| d.insert_temp("notice-bounds".into(), out.response.rect));
-        if configure {
-            self.scene.settings = true;
-            self.desk.section = 5;
-            close = true;
-        }
         if close || out.should_close() {
             inbox.open = false;
             self.db.seen_version = env!("CARGO_PKG_VERSION").into();
@@ -262,8 +344,11 @@ impl App {
 }
 #[test]
 fn notifications_are_data_only() {
-    assert!(!valid("file:///C:/archivo"));
-    assert!(!valid("https://u:secret@example.org"));
+    let feed = br#"[{"asunto":"Aviso","mensaje":"Hola"},{"asunto":"Aviso","mensaje":"Hola"}]"#;
+    let a = read(feed).unwrap();
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0].id, read(feed).unwrap()[0].id);
+    assert_eq!(read(br#"[{"asunto":"","mensaje":"x"}]"#).unwrap().len(), 0);
     assert_eq!(
         read(br#"[{"id":"1","title":"Aviso","body":"Hola"}]"#)
             .unwrap()
