@@ -32,12 +32,13 @@ jobs:
       - name: Verificar Rust
         run: |
           rustup default stable
-          cargo metadata --format-version 1 | Out-Null
+          cargo fetch --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git diff --unified=3 -- Cargo.lock
           cargo fmt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo fmt --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -c "import base64,gzip,subprocess,textwrap; diff=subprocess.check_output(['git','diff','--','src']); print('fmt-start'); print(*textwrap.wrap(base64.b64encode(gzip.compress(diff)).decode(),3000),sep='\n'); print('fmt-end')"
       - name: Probar biblioteca, motor e interfaz
         run: cargo test --release --locked
       - name: Medir el proceso de prueba con 10000 registros sin ventana

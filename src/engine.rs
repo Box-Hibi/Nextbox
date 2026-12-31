@@ -41,6 +41,8 @@ pub enum Command {
     Prime,
     Tune(String, String),
     Start(Vec<(Id, Input)>, usize),
+    Clear,
+    Transfer(Vec<(Id,Input)>,usize,f32),
     Jump(usize),
     Reorder(Id, Vec<(Id, Input)>),
     Toggle,
@@ -441,6 +443,8 @@ impl Player {
                 self.pending = Some(crate::stream::Pending::tune(url));
             }
             Toggle if self.status.live.is_some() => self.stop_station(),
+            Clear=>{self.cancel_fade();self.stop_station();self.queue.clear();self.index=0;self.warm=None;self.warmed=None;self.resume=None;}
+            Transfer(q,i,pos)=>{self.queue=q;self.start(i);if self.pending.is_some(){self.resume=Some(pos)}else{self.command(Seek(pos))}}
             Start(q, i) => {
                 self.queue = q;
                 self.start(i);
