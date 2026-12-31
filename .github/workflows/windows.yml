@@ -24,9 +24,15 @@ jobs:
           key: connect-v2-windows-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
           restore-keys: |
             connect-v2-windows-
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Empaquetar y probar el motor residente de HikibiBox
         shell: pwsh
         run: ./scripts/motor.ps1
+      - name: Incorporar NewPipe con Java mínimo y verificar el protocolo local
+        run: ./scripts/pipe.ps1
       - name: Comprobar el extractor sin red
         run: ./dist/motor/python/python.exe -B scripts/test_audio.py
       - name: Verificar Rust
@@ -117,7 +123,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP "Nextbox Installer Test"
           $p = Start-Process .\Nextbox-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
           if ($p.ExitCode) { throw "Instalación fallida $($p.ExitCode)" }
-          foreach ($file in 'Nextbox.exe','motor\node.exe','motor\python\python.exe','unins000.exe') {
+          foreach ($file in 'Nextbox.exe','motor\node.exe','motor\jre\bin\java.exe','motor\pipe\Catalog.class','motor\python\python.exe','unins000.exe') {
             if (!(Test-Path (Join-Path $dir $file))) { throw "No instalado $file" }
           }
           $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nextbox Prueba.lnk'

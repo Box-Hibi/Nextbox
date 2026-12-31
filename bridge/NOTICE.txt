@@ -11,3 +11,8 @@ yt-dlp 2026.11.23 · https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23
 yt-dlp-ejs 0.8.0 · https://github.com/yt-dlp/ejs
 Las licencias de las bibliotecas están en python/*.dist-info/licenses.
 El motor no recibe cookies ni claves. Utiliza solamente contenido autorizado.
+
+Nextbox Prueba · Audio por NewPipeExtractor v0.27.1 (GPL-3.0)
+https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1
+Se incluyen el adaptador Catalog.java y las versiones y sumas de las bibliotecas en pipe/libraries.json.
+Java 21 Eclipse Temurin · https://adoptium.net/ · avisos de los módulos en jre/legal.

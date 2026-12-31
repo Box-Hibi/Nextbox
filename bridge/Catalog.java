@@ -5,6 +5,8 @@
 import org.schabi.newpipe.extractor.*;
 import org.schabi.newpipe.extractor.downloader.*;
 import org.schabi.newpipe.extractor.stream.*;
+import org.schabi.newpipe.extractor.exceptions.*;
+import com.grack.nanojson.JsonWriter;
 import java.io.*;
 import java.net.*;
 import java.util.*;
@@ -40,6 +42,8 @@ public final class Catalog extends Downloader {
                 try(OutputStream out=c.getOutputStream()){out.write(req.dataToSend());}
             }
             int status=c.getResponseCode();
+            if (status==429) throw new RateLimited();
+            if (status==401) throw new Restricted();
             InputStream in=status>=400?c.getErrorStream():c.getInputStream();
             if(in!=null && "gzip".equalsIgnoreCase(c.getContentEncoding())) in=new GZIPInputStream(in);
             Map<String,List<String>> headers=new HashMap<>(c.getHeaderFields());
@@ -48,12 +52,22 @@ public final class Catalog extends Downloader {
         } finally {c.disconnect();}
     }
 
-    // The PC decoder supports progressive AAC in MP4. Do not select WebM/Opus.
+    // Only public, direct tracks that our native decoder can consume.
+    static final class Restricted extends IOException {}
+    static final class RateLimited extends IOException {}
     static List<String> streams(String id, String mode) throws Exception {
         if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IOException();
         String link = "https://www.youtube.com/watch?v=" + id;
         var extractor = NewPipe.getServiceByUrl(link).getStreamExtractor(link);
         extractor.fetchPage();
+        if (!id.equals(extractor.getId())) throw new IOException();
+        var privacy = extractor.getPrivacy();
+        if ((privacy != StreamExtractor.Privacy.PUBLIC && privacy != StreamExtractor.Privacy.UNLISTED)
+                || extractor.getAgeLimit() != StreamExtractor.NO_AGE_LIMIT)
+            throw new Restricted();
+        var type = extractor.getStreamType();
+        if (type != StreamType.VIDEO_STREAM && type != StreamType.AUDIO_STREAM)
+            throw new IOException();
         boolean low=mode.equals("eco");
         if (mode.equals("video")) {
             // Independent of the audio clock. Media Foundation selects only video.
@@ -70,15 +84,37 @@ public final class Catalog extends Downloader {
         var choices = new ArrayList<AudioStream>();
         for (var a : extractor.getAudioStreams()) {
             if (a.isUrl() && a.getDeliveryMethod()==DeliveryMethod.PROGRESSIVE_HTTP
-                    && a.getFormat()==MediaFormat.M4A && a.getContent().startsWith("https://"))
+                    && (a.getAudioTrackType()==null || a.getAudioTrackType()==AudioTrackType.ORIGINAL)
+                    && (a.getFormat()==MediaFormat.WEBMA_OPUS || a.getFormat()==MediaFormat.M4A) && a.getContent().startsWith("https://"))
                 choices.add(a);
         }
         choices.sort(Comparator.comparingInt(a -> {
             int rate = Math.max(a.getAverageBitrate(), a.getBitrate()/1000);
             return rate<=0 ? Integer.MAX_VALUE : low ? rate : -rate;
         }));
+        // Prefer the same Opus path as the PC player when available.
+        if (!low) choices.sort(Comparator.comparingInt(a -> a.getFormat()==MediaFormat.WEBMA_OPUS ? 0 : 1));
         return choices.stream().map(AudioStream::getContent).distinct().limit(3).toList();
     }
+    static String reply(String id) {
+        try {
+            if (!id.matches("[a-zA-Z0-9_-]{11}")) throw new IOException();
+            var urls = streams(id, "audio");
+            if (urls.isEmpty()) throw new IOException();
+            return JsonWriter.string(Map.of("ok", true, "data", Map.of(
+                "id", id, "url", urls.get(0), "headers", Map.of("user-agent", UA))));
+        } catch (Exception | LinkageError problem) {
+            String reason = "unavailable";
+            for (Throwable e=problem; e!=null; e=e.getCause()) {
+                if (e instanceof Restricted || e instanceof PrivateContentException
+                        || e instanceof GeographicRestrictionException || e instanceof AgeRestrictedContentException)
+                    reason = "restricted";
+                if (e instanceof RateLimited || e instanceof ReCaptchaException) reason = "rate";
+            }
+            return JsonWriter.string(Map.of("ok", false, "reason", reason));
+        }
+    }
+
     public static void main(String[] args) {
         try {
             if (args.length==1 && args[0].equals("--check")) {
@@ -87,6 +123,15 @@ public final class Catalog extends Downloader {
                 var ex = NewPipe.getServiceByUrl(url).getStreamExtractor(url);
                 if (ex == null) throw new IOException();
                 System.out.println("OK");
+                return;
+            }
+            if (args.length==1 && args[0].equals("--worker")) {
+                var input = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
+                String id;
+                while ((id = input.readLine()) != null) {
+                    System.out.println(reply(id));
+                    System.out.flush();
+                }
                 return;
             }
             if (args.length!=2) throw new IOException();

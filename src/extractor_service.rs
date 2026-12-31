@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 type Slot = OnceLock<Mutex<Option<Worker>>>;
+static PIPE: Slot = Slot::new();
 static AUDIO: Slot = Slot::new();
 static VIDEO: Slot = Slot::new();
 struct Worker {
@@ -37,8 +38,19 @@ impl Worker {
         command
             .arg("-B")
             .arg("-u")
-            .arg(dir.join("extractor_worker.py"))
-            .stdin(Stdio::piped())
+            .arg(dir.join("extractor_worker.py"));
+        Self::spawn(command)
+    }
+    fn pipe(dir: &Path) -> Result<Self, String> {
+        let mut command = Command::new(dir.join("jre/bin/java.exe"));
+        command.arg("-Xms8m").arg("-Xmx96m").arg("-XX:+UseSerialGC")
+            .arg("-Dfile.encoding=UTF-8").arg("-cp")
+            .arg(std::env::join_paths([dir.join("pipe"),dir.join("pipe/*")]).map_err(|_| "Ruta de Java inválida")?)
+            .arg("Catalog").arg("--worker");
+        Self::spawn(command)
+    }
+    fn spawn(mut command: Command) -> Result<Self, String> {
+        command.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         #[cfg(windows)]
@@ -123,9 +135,9 @@ fn service(slot: &'static Slot) -> &'static Mutex<Option<Worker>> {
 pub fn prime() {
     std::thread::spawn(|| {
         let Some(dir) = crate::runtime::engine_dir() else {return};
-        if let Ok(mut state) = service(&AUDIO).try_lock() {
+        if let Ok(mut state) = service(&PIPE).try_lock() {
             if state.is_none() && !foreground() {
-                *state = Worker::start(&dir).ok();
+                *state = Worker::pipe(&dir).ok();
             }
         }
     });
@@ -138,6 +150,27 @@ pub fn request(
     promoted: Option<&AtomicBool>,
     until: Option<Instant>,
 ) -> Result<crate::stream::MediaLink, &'static str> {
+    use crate::stream::{LOGIN, RATE, RESTRICTED};
+    if matches!(mode, "normal" | "eco" | "warm") && dir.join("jre/bin/java.exe").is_file() {
+        let start = Instant::now();
+        let fast = request_using(dir, id, mode, cancel, promoted, until, true);
+        crate::audio_cache::log("newpipe", start, fast.as_ref().err().copied().unwrap_or("ok"));
+        if matches!(fast, Ok(_) | Err(LOGIN | RATE | RESTRICTED))
+            || cancel.load(Ordering::Relaxed) || (mode == "warm" && foreground()) {
+            return fast;
+        }
+    }
+    request_using(dir, id, mode, cancel, promoted, until, false)
+}
+fn request_using(
+    dir: &Path,
+    id: &str,
+    mode: &str,
+    cancel: &AtomicBool,
+    promoted: Option<&AtomicBool>,
+    until: Option<Instant>,
+    pipe: bool,
+) -> Result<crate::stream::MediaLink, &'static str> {
     use crate::stream::{permitted, FORMAT, MISSING, OFFLINE, UNAVAILABLE};
     if !crate::catalog::valid_id(id) {
         return Err(UNAVAILABLE);
@@ -149,6 +182,7 @@ pub fn request(
     } else {
         18
     });
+    let budget = if pipe { Duration::from_millis(3500) } else { budget };
     let budget = until.map_or(budget, |end| {
         budget.min(end.saturating_duration_since(Instant::now()))
     });
@@ -168,7 +202,7 @@ pub fn request(
         "video" | "video480" | "video720" | "video1080" | "offline" | "m4a" | "opus" | "checked" => mode,
         _ => "audio",
     };
-    let state = service(if priority == 1 { &VIDEO } else { &AUDIO });
+    let state = service(if pipe { &PIPE } else if priority == 1 { &VIDEO } else { &AUDIO });
     let start = Instant::now();
     let mut promote = |priority: &mut u8| {
         if *priority == 2 && promoted.is_some_and(|flag| flag.load(Ordering::Acquire)) {
@@ -195,15 +229,15 @@ pub fn request(
         std::thread::sleep(Duration::from_millis(35));
     };
     if guard.is_none() {
-        *guard = Some(Worker::start(dir).map_err(|_| MISSING)?);
+        *guard = Some((if pipe { Worker::pipe(dir) } else { Worker::start(dir) }).map_err(|_| MISSING)?);
     }
     let worker = guard.as_mut().unwrap();
     worker.last = Instant::now();
     #[cfg(windows)]
     worker.budget.set_priority(priority);
-    let payload = json!({"target":format!("https://www.youtube.com/watch?v={id}"),"mode":kind})
+    let payload = if pipe { format!("{id}\n") } else { json!({"target":format!("https://www.youtube.com/watch?v={id}"),"mode":kind})
         .to_string()
-        + "\n";
+        + "\n" };
     if worker
         .input
         .write_all(payload.as_bytes())
@@ -261,7 +295,7 @@ pub fn request(
     }
 }
 pub fn shutdown() {
-    for service in [AUDIO.get(), VIDEO.get()].into_iter().flatten() {
+    for service in [PIPE.get(), AUDIO.get(), VIDEO.get()].into_iter().flatten() {
         if let Ok(mut worker) = service.try_lock() {
             *worker = None;
         }
@@ -277,6 +311,20 @@ mod tests {
         assert!(service(&VIDEO).try_lock().is_ok());
     }
 
+    #[test]
+    fn pipe_rejects_bad_ids_without_network() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/motor");
+        if !dir.join("jre/bin/java.exe").is_file() && std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let mut worker = Worker::pipe(&dir).unwrap();
+        for _ in 0..2 {
+            worker.input.write_all(b"invalid\n").unwrap();
+            worker.input.flush().unwrap();
+            let response = worker.output.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+            assert_eq!(response["reason"], "unavailable");
+        }
+    }
     #[test]
     fn resident_process_is_reused_and_stopped() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/motor");
