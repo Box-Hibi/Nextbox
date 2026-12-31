@@ -1,0 +1,45 @@
+name: Verificar actualización pública desde Nextbox 0.20.0
+on:
+  push:
+    branches: [quality/check-021]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verificar avisos, firmas, API sin sesión y descarga directa
+        run: python -u scripts/check-public-021.py
+      - name: Actualizar el paquete público de la 0.20 en Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = (Resolve-Path 'test 020').Path
+          $env:NB_DIR = Join-Path $dir '.nextbox-test'
+          $env:NB_EXE = Join-Path $dir 'Nextbox.exe'
+          $env:NB_HASH = (Get-FileHash 'next.zip').Hash
+          New-Item -ItemType Directory $env:NB_DIR | Out-Null
+          Move-Item next.zip (Join-Path $env:NB_DIR 'Nextbox.zip')
+          $before = (Get-FileHash $env:NB_EXE).Hash
+          $p = Start-Process -FilePath $env:NB_EXE -WorkingDirectory $dir -PassThru
+          $env:NB_PID = $p.Id
+          Start-Sleep -Seconds 9
+          $p.Refresh()
+          if ($p.HasExited -or !$p.Responding -or !$p.MainWindowHandle) {throw 'Inicio 0.20'}
+          Write-Host "PASS 0.20 $($p.MainWindowTitle)"
+          $null = $p.CloseMainWindow()
+          if (!$p.WaitForExit(4000)) { $p.Kill(); $p.WaitForExit() }
+          $script = Get-Content -Raw scripts/install.ps1
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command $script
+          if ($LASTEXITCODE) { throw 'Actualización' }
+          $after=(Get-FileHash $env:NB_EXE).Hash
+          if ($after -eq $before -or $after -ne (Get-Content next.hash)) {throw 'Versión incorrecta'}
+          $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
+          if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio'}
+          Write-Host "PASS 0.20 -> 0.21 $($next.MainWindowTitle)"
+          $null=$next.CloseMainWindow()
+          if (!$next.WaitForExit(4000)) { $next.Kill() }
