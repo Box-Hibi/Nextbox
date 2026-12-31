@@ -24,7 +24,26 @@ type Result<T> = std::result::Result<T, &'static str>;
 const NO_RANGES: &str = "El servidor no admite lectura por bloques.";
 const START_ATTEMPTS: usize = 3;
 type Cancel = Arc<AtomicBool>;
-// Warm only the next link, never PCM or media bytes. No URLs on disk.
+// One optional compressed prefix. Never decode speculatively or persist signed links.
+const PREFIX_LIMIT: u64 = 64 * 1024;
+type Prefix = Arc<std::sync::OnceLock<(u64, Vec<u8>)>>;
+fn preload_prefix(link: &MediaLink, agent: &ureq::Agent, stop: &AtomicBool) -> Option<(u64, Vec<u8>)> {
+    if stop.load(Ordering::Acquire) || !link.current() { return None; }
+    let response = link.get(agent).timeout(Duration::from_secs(4))
+        .set("Range", "bytes=0-65535").call().ok()?;
+    let fixture = cfg!(test) && link.url.starts_with("http://127.0.0.1:") && response.get_url() == link.url;
+    if response.status()!=206 || (!fixture && !permitted(response.get_url())) { return None; }
+    let (lo, hi, total) = range(response.header("Content-Range")?)?;
+    if lo!=0 || hi>=PREFIX_LIMIT || total>8_000_000_000 ||
+        link.exact_bytes.is_some_and(|n| n!=total) { return None; }
+    let mut data = vec![0; hi as usize + 1];
+    let mut reader = response.into_reader();
+    for buf in data.chunks_mut(4096) {
+        if stop.load(Ordering::Acquire) { return None; }
+        reader.read_exact(buf).ok()?;
+    }
+    Some((total,data))
+}
 pub struct Warm {
     key: String,
     eco: bool,
@@ -54,7 +73,7 @@ impl Warm {
     pub fn matches(&self, id: &str, eco: bool) -> bool {
         self.key == id && self.eco == eco && self.since.elapsed() < Duration::from_secs(240)
     }
-    pub fn new(key: String, eco: bool) -> Self {
+    pub fn new(key: String, eco: bool, fast: bool) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
         let (tx, rx) = mpsc::channel();
@@ -62,7 +81,37 @@ impl Warm {
         let promote = Cancel::default();
         let urgent = promote.clone();
         thread::spawn(move || {
-            let _ = tx.send(resolve_inner(&id, "warm", &cancel, Some(&urgent)));
+            let links = HINTS.lock().ok().and_then(|h| h.lookup(&id));
+            let result = match links {
+                Some(v) => Ok(v),
+                None => resolve_inner(&id, "warm", &cancel, Some(&urgent)),
+            };
+            let mut links = match result {
+                Ok(v) if fast && !urgent.load(Ordering::Acquire) => v,
+                other => { let _ = tx.send(other); return; }
+            };
+            let Some(first) = links.first_mut() else { let _ = tx.send(Err(UNAVAILABLE)); return; };
+            let link = first.clone();
+            let slot = Prefix::default();
+            first.prefix = Some(slot.clone());
+            // Publish the URL immediately. Skipping ahead never waits on a slow prefetch.
+            if tx.send(Ok(links)).is_err() { return; }
+            // Let the current song settle and skip short-lived queue selections.
+            for _ in 0..12 {
+                if cancel.load(Ordering::Acquire) || urgent.load(Ordering::Acquire) { return; }
+                thread::sleep(Duration::from_millis(100));
+            }
+            static BUSY: AtomicBool = AtomicBool::new(false);
+            if BUSY.swap(true, Ordering::AcqRel) { return; }
+            let start = Instant::now();
+            let bytes = catalog::media_agent().ok().and_then(|a| preload_prefix(&link,&a,&cancel));
+            BUSY.store(false,Ordering::Release);
+            if let Some(data) = bytes {
+                if !cancel.load(Ordering::Acquire) {
+                    let _ = slot.set(data);
+                    crate::audio_cache::log("precarga",start,"ok");
+                }
+            }
         });
         Self {
             key,
@@ -118,6 +167,7 @@ pub fn permitted(link: &str) -> bool {
 pub(crate) struct MediaLink {
     pub(crate) url: String,
     headers: Vec<(String, String)>,
+    prefix: Option<Prefix>,
     pub(crate) exact_bytes: Option<u64>,
 }
 impl MediaLink {
@@ -139,6 +189,7 @@ impl MediaLink {
         Self {
             url,
             headers,
+            prefix: None,
             exact_bytes: None,
         }
     }
@@ -183,7 +234,9 @@ pub(crate) struct Hints(std::collections::VecDeque<(String, Instant, MediaLink)>
 impl Hints {
     pub(crate) fn remember(&mut self, id: &str, url: &MediaLink) {
         self.0.retain(|e| e.0 != id);
-        self.0.push_front((id.into(), Instant::now(), url.clone()));
+        let mut hint = url.clone();
+        hint.prefix = None;
+        self.0.push_front((id.into(), Instant::now(), hint));
         self.0.truncate(40);
     }
     pub(crate) fn forget(&mut self, id: &str) {
@@ -297,6 +350,17 @@ impl Network {
         let error = || io::Error::new(io::ErrorKind::InvalidData, FORMAT);
         if self.aborted.load(Ordering::Relaxed) {
             return Err(io::Error::other(OFFLINE));
+        }
+        if self.pos == 0 && !self.progressive {
+            if let Some(prefix) = self.url.prefix.take() {
+                if let Some((total, data)) = prefix.get() {
+                    self.len = *total;
+                    self.base = 0;
+                    self.data.clone_from(data);
+                    crate::audio_cache::log("precarga_usada", Instant::now(), "ok");
+                    return Ok(());
+                }
+            }
         }
         let count = if self.pos == 0 { FIRST } else { BLOCK };
         let end = (self.pos + count - 1).min(self.len - 1);
@@ -1147,6 +1211,28 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build();
         (url, agent, server)
+    }
+    #[test]
+    fn preloaded_audio_plays_after_server_closes() {
+        let (url, agent, server) = local_server();
+        let mut link: MediaLink = url.into();
+        let data = preload_prefix(&link, &agent, &AtomicBool::new(false)).unwrap();
+        server.join().unwrap();
+        assert!(data.1.len() <= PREFIX_LIMIT as usize);
+        link.prefix = Some(Arc::new(std::sync::OnceLock::from(data)));
+        let mut hints=Hints::default();
+        hints.remember("test",&link);
+        assert!(hints.lookup("test").unwrap()[0].prefix.is_none());
+        let mut audio=connect(vec![link],Arc::default(),agent,"test").unwrap();
+        assert!(audio.next().is_some());
+    }
+    #[test]
+    fn preload_rejects_full_response_and_cancelled_work() {
+        let (url,agent,server)=serve(&[],200);
+        let link: MediaLink=url.into();
+        assert!(preload_prefix(&link,&agent,&AtomicBool::new(false)).is_none());
+        server.join().unwrap();
+        assert!(preload_prefix(&link,&agent,&AtomicBool::new(true)).is_none());
     }
     #[test]
     fn range_server_to_native_playback() {

@@ -125,6 +125,7 @@ impl App {
             });
         let engine = Engine::new(ctx.clone(), db.volume());
         engine.eq.set(&db.eq);
+        engine.send(Command::FastPlayback(db.fast_playback));
         // Prepare the runtime in the background. No track lookup until playback.
         if !cfg!(test) {
             engine.send(Command::Prime);

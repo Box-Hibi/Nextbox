@@ -1,4 +1,4 @@
-name: Nextbox Windows · instalador de prueba 0.21.1-rc.2
+name: Nextbox Windows · instalador de prueba 0.21.1-rc.3
 on:
   push:
     branches: [test/windows-setup-0.21.1-rc.1]
@@ -137,7 +137,7 @@ jobs:
       - name: Guardar solo el instalador probado
         uses: actions/upload-artifact@v4
         with:
-          name: Nextbox-Setup-0.21.1-rc.2
+          name: Nextbox-Setup-0.21.1-rc.3
           path: Nextbox-Setup.exe
           if-no-files-found: error
           compression-level: 0

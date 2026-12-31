@@ -474,7 +474,7 @@ impl Connect {
                 ctx.request_repaint_after(Duration::from_millis(300));
             } else {
                 if ui
-                    .checkbox(&mut self.legacy, "QR anterior · Android beta 33 (v1)")
+                    .checkbox(&mut self.legacy, "QR de compatibilidad · Android beta 35 y anteriores")
                     .changed()
                 {
                     self.qr = None;
@@ -483,7 +483,7 @@ impl Connect {
                 }
                 if let Some(w) = h.window.as_ref().filter(|w| w.live()) {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("Código de vinculación");
+                        ui.label(format!("Código de vinculación · {address}"));
                         ui.label(RichText::new(&w.code).size(32.).monospace().color(c));
                     });
                 }
@@ -507,7 +507,7 @@ impl Connect {
                             ui.vertical(|ui| {
                                 ui.add_space(6.);
                                 ui.heading("Vincular por QR");
-                                ui.label("Escanea desde Nextbox en tu teléfono.");
+                                ui.label(if self.legacy { "Escanea con la versión anterior de Nextbox." } else { "Escanea en Nextbox o escribe la IP y los seis dígitos en el móvil." });
                                 ui.strong(format!("Huella · {}", &hash(&h.config.cert)[..12]));
                                 ui.weak("Si no coincide, cancela y revisa la red.");
                                 ui.colored_label(
@@ -525,7 +525,7 @@ impl Connect {
                     });
                     ctx.request_repaint_after(Duration::from_millis(500));
                 } else if h.config.peers.len() < 12
-                    && action(ui, icons::QR_CODE, "Vincular teléfono · Mostrar QR", true)
+                    && action(ui, icons::QR_CODE, "Vincular teléfono · QR o código", true)
                 {
                     issue = true
                 }
@@ -690,6 +690,7 @@ impl Connect {
                     ui.vertical_centered(|ui| {
                         if let Some(w) = &h.window {
                             ui.heading(&w.code);
+                            ui.label(format!("IP local · {}",link.address));
                         }
                         ui.image(q);
                         ui.weak(format!("Escanea desde Android · {ttl} s"));

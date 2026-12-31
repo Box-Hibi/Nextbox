@@ -39,6 +39,7 @@ pub enum Input {
 }
 pub enum Command {
     Prime,
+    FastPlayback(bool),
     Tune(String, String),
     Start(Vec<(Id, Input)>, usize),
     Clear,
@@ -104,6 +105,7 @@ struct Player {
     pending: Option<crate::stream::Pending>,
     warm: Option<crate::stream::Warm>,
     warmed: Option<Id>,
+    fast_playback: bool,
     resume: Option<f32>,
     retried: bool,
     skip_overlap: bool,
@@ -361,17 +363,18 @@ impl Player {
         {
             return;
         }
-        if let Some((id, Input::Online(key, eco))) =
-            advance(self.index, self.queue.len(), self.repeat, true).and_then(|n| self.queue.get(n))
+        let Some(next) = advance(self.index, self.queue.len(), self.repeat, true) else { return };
+        if next == self.index || self.preparing.is_some() { return; }
+        if let Some((id, Input::Online(key, eco))) = self.queue.get(next)
         {
             self.warmed = Some(*id);
             if crate::audio_cache::existing(key).is_some()
                 || crate::downloads::existing(key).is_some()
-                || crate::stream::recent(key)
+                || (!self.fast_playback && crate::stream::recent(key))
             {
                 return;
             }
-            self.warm = Some(crate::stream::Warm::new(key.clone(), *eco));
+            self.warm = Some(crate::stream::Warm::new(key.clone(), *eco, self.fast_playback && !*eco));
         }
     }
     fn reconnect(&mut self) -> bool {
@@ -432,6 +435,13 @@ impl Player {
             self.cancel_fade();
         }
         match c {
+            FastPlayback(on) => {
+                if self.fast_playback != on {
+                    self.fast_playback = on;
+                    self.warm = None;
+                    self.warmed = None;
+                }
+            }
             Prime => crate::extractor_service::prime(),
             Tune(name, url) => {
                 self.cancel_fade();
@@ -519,7 +529,11 @@ impl Player {
                     s.set_volume(v);
                 }
             }
-            Repeat(r) => self.repeat = r,
+            Repeat(r) => {
+                self.repeat = r;
+                self.warm = None;
+                self.warmed = None;
+            },
         }
     }
     fn run(mut self, rx: Receiver<Command>, out: Arc<Mutex<Status>>, ctx: Context) {
@@ -578,6 +592,8 @@ impl Player {
             {
                 self.cancel_fade();
                 self.sleep = None;
+                self.warm = None;
+                self.warmed = None;
                 if self.status.live.is_some() {
                     self.stop_station();
                 }

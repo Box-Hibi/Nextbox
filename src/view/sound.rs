@@ -6,10 +6,23 @@ impl App {
         let width = ui.available_width();
         let previous = (self.db.eq.on, self.db.eq.bands, self.db.eq.fade);
         self.engine.eq.meters.store(true, Relaxed);
-        let eq = &mut self.db.eq;
+
         ui.spacing_mut().item_spacing.y = 10.;
         let head = ui.allocate_exact_size(vec2(width, 30.), Sense::hover()).0;
         title(ui, head.left(), head.center().y, "Sonido", 23., WHITE, 210.);
+        let quick = ui.allocate_exact_size(vec2(width, 56.), Sense::hover()).0;
+        if toggle_row(ui, quick, ic::WAVES, "Reproducción más rápida",
+            "Prepara el inicio de la siguiente canción", &mut self.db.fast_playback, self.db.reduce_motion) {
+            self.engine.send(Command::FastPlayback(self.db.fast_playback));
+            self.changed();
+            ctx.request_repaint();
+        }
+        ui.weak(if self.db.fast_playback {
+            "Rápida · Precarga hasta 64 KiB de la siguiente canción. Usa más RAM y datos si saltas pistas."
+        } else {
+            "Normal · Solo prepara el enlace. Al activar la precarga se usan más RAM y datos."
+        });
+        let eq = &mut self.db.eq;
         let row = ui.allocate_exact_size(vec2(width, 36.), Sense::hover()).0;
         toggle_row(
             ui,
