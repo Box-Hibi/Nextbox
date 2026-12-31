@@ -19,7 +19,7 @@ fn label(s: &str) -> String {
         .to_owned()
 }
 fn activity(db: &Library, s: &Status, now: u64) -> Value {
-    if !s.playing || s.loading || s.error.is_some() {
+    if db.discord_muted || !s.playing || s.loading || s.error.is_some() {
         return Value::Null;
     }
     let (title, artist, cover) = if let Some(name) = &s.live {
@@ -136,7 +136,93 @@ fn available(_: &std::fs::File) -> io::Result<usize> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-fn session(rx: &Receiver<Value>, a: &mut Value, notify: &impl Fn(String)) -> io::Result<bool> {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Account {
+    pub name: String,
+    pub username: String,
+    avatar_url: String,
+}
+fn account(u: &Value) -> Option<Account> {
+    let id = u["id"].as_str()?.parse::<u64>().ok()?;
+    let username = label(u["username"].as_str()?);
+    if id == 0 || username.is_empty() {
+        return None;
+    }
+    let name = u["global_name"]
+        .as_str()
+        .map(label)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| username.clone());
+    let avatar_url = if let Some(hash) = u["avatar"].as_str().filter(|h| {
+        let digits = h.strip_prefix("a_").unwrap_or(h);
+        digits.len() == 32 && digits.bytes().all(|c| c.is_ascii_hexdigit())
+    }) {
+        format!("https://cdn.discordapp.com/avatars/{id}/{hash}.png?size=128")
+    } else {
+        let index = match u["discriminator"].as_str().and_then(|s| s.parse::<u32>().ok()) {
+            Some(n) if n > 0 => n % 5,
+            _ => ((id >> 22) % 6) as u32,
+        };
+        format!("https://cdn.discordapp.com/embed/avatars/{index}.png")
+    };
+    Some(Account {
+        name,
+        username,
+        avatar_url,
+    })
+}
+fn avatar(url: &str) -> Option<egui::ColorImage> {
+    let tls = native_tls::TlsConnector::new().ok()?;
+    let agent = ureq::AgentBuilder::new()
+        .tls_connector(std::sync::Arc::new(tls))
+        .redirects(0)
+        .timeout(Duration::from_secs(8))
+        .build();
+    let response = agent.get(url).set("User-Agent", "Nextbox-Windows").call().ok()?;
+    if response.status() != 200 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    response.into_reader().take(524289).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 524288 {
+        return None;
+    }
+    crate::library::decode(&bytes, 128)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum State {
+    #[default]
+    Connecting,
+    Offline,
+    Sending,
+    Accepted,
+    Rejected,
+    Hidden,
+}
+enum Event {
+    Ready(Account),
+    Offline,
+    Reply(u64, State),
+}
+type Update = (u64, Value);
+
+fn reply(v: &Value, nonce: &str, clear: bool) -> Option<State> {
+    if v["nonce"].as_str() != Some(nonce) || v["cmd"] != "SET_ACTIVITY" {
+        return None;
+    }
+    if v["evt"] == "ERROR" {
+        Some(State::Rejected)
+    } else if !v["evt"].is_null() || v.get("data").is_none() {
+        None
+    } else if clear {
+        Some(State::Hidden)
+    } else {
+        Some(State::Accepted)
+    }
+}
+
+fn session(rx: &Receiver<Update>, a: &mut Update, notify: &impl Fn(Event)) -> io::Result<bool> {
     let mut f = connect()?;
     frame(
         &mut f,
@@ -144,12 +230,13 @@ fn session(rx: &Receiver<Value>, a: &mut Value, notify: &impl Fn(String)) -> io:
         json!({"v":1,"client_id":APP}).to_string().as_bytes(),
     )?;
     let mut buf = Vec::new();
-    let mut user = None;
+    let mut ready = false;
     let mut dirty = true;
     let mut last = None::<Instant>;
-    let mut pending = Some(Instant::now());
+    let mut pending = None::<(String, u64, bool)>;
+    let mut since = Instant::now();
     loop {
-        if pending.is_some_and(|at| at.elapsed() > Duration::from_secs(8)) {
+        if (!ready || pending.is_some()) && since.elapsed() > Duration::from_secs(8) {
             return Err(io::ErrorKind::TimedOut.into());
         }
         let n = available(&f)?.min(8192);
@@ -165,47 +252,68 @@ fn session(rx: &Receiver<Value>, a: &mut Value, notify: &impl Fn(String)) -> io:
                     frame(&mut f, 4, &body)?;
                     continue;
                 }
+                if op == 4 {
+                    continue;
+                }
                 if op != 1 {
                     return Ok(true);
                 }
                 let v: Value = serde_json::from_slice(&body)?;
                 if v["evt"] == "READY" {
-                    let u = &v["data"]["user"];
-                    let name = label(u["username"].as_str().unwrap_or("Discord"));
-                    notify(format!("Conectado · {name}"));
-                    user = Some(name);
+                    let profile = account(&v["data"]["user"]).ok_or(io::ErrorKind::InvalidData)?;
+                    notify(Event::Ready(profile));
+                    ready = true;
                     pending = None;
-                } else if v["cmd"] == "SET_ACTIVITY" {
-                    pending = None;
-                    if let Some(name) = &user {
-                        notify(if v["evt"] == "ERROR" {
-                            "Discord rechazó la actividad".into()
-                        } else if a.is_null() {
-                            format!("Conectado · {name}")
-                        } else {
-                            format!("Compartiendo con {name}")
-                        });
+                    dirty = true;
+                } else if let Some((nonce, revision, clear)) = pending.as_ref() {
+                    if let Some(state) = reply(&v, nonce, *clear) {
+                        notify(Event::Reply(*revision, state));
+                        pending = None;
                     }
                 }
             }
         }
-        if user.is_some()
-            && pending.is_none()
+        // Drain new settings before publishing, even if READY arrived during a pause.
+        let mut closed = false;
+        loop {
+            match rx.try_recv() {
+                Ok(next) => {
+                    *a = next;
+                    dirty = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    closed = true;
+                    break;
+                }
+            }
+        }
+        if closed {
+            if ready {
+                let _ = frame(&mut f, 1, set_activity(&Value::Null).to_string().as_bytes());
+            }
+            return Ok(false);
+        }
+        // Clearing bypasses the music throttle and supersedes a pending publication.
+        if ready
             && dirty
-            && (a.is_null() || last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3)))
+            && (a.1.is_null()
+                || (pending.is_none() && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3))))
         {
-            frame(&mut f, 1, set_activity(a).to_string().as_bytes())?;
-            pending = Some(Instant::now());
-            last = pending;
+            let command = set_activity(&a.1);
+            frame(&mut f, 1, command.to_string().as_bytes())?;
+            since = Instant::now();
+            last = Some(since);
+            pending = Some((command["nonce"].as_str().unwrap().to_owned(), a.0, a.1.is_null()));
             dirty = false;
         }
-        match rx.recv_timeout(Duration::from_millis(if n > 0 { 5 } else { 500 })) {
+        match rx.recv_timeout(Duration::from_millis(if n > 0 { 5 } else { 400 })) {
             Ok(v) => {
-                *a = rx.try_iter().last().unwrap_or(v);
+                *a = v;
                 dirty = true;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                if user.is_some() {
+                if ready {
                     let _ = frame(&mut f, 1, set_activity(&Value::Null).to_string().as_bytes());
                 }
                 return Ok(false);
@@ -216,11 +324,47 @@ fn session(rx: &Receiver<Value>, a: &mut Value, notify: &impl Fn(String)) -> io:
 }
 #[derive(Default)]
 pub struct Presence {
-    worker: Option<(Sender<Value>, Receiver<String>)>,
+    worker: Option<(Sender<Update>, Receiver<Event>)>,
     last: Option<(Option<usize>, u64, bool, u64, u64)>,
-    pub status: String,
+    revision: u64,
+    photo: Option<Receiver<egui::ColorImage>>,
+    pub profile: Option<Account>,
+    pub avatar: Option<egui::TextureHandle>,
+    pub state: State,
 }
 impl Presence {
+    fn receive(&mut self, event: Event, ctx: &egui::Context) {
+        match event {
+            Event::Ready(user) => {
+                self.state = State::Sending;
+                self.avatar = None;
+                self.photo = None;
+                if !cfg!(test) {
+                    let url = user.avatar_url.clone();
+                    let wake = ctx.clone();
+                    let (tx, rx) = mpsc::channel();
+                    self.photo = Some(rx);
+                    std::thread::spawn(move || {
+                        if let Some(img) = avatar(&url) {
+                            let _ = tx.send(img);
+                        }
+                        wake.request_repaint();
+                    });
+                }
+                self.profile = Some(user);
+            }
+            Event::Offline => {
+                self.state = State::Offline;
+                self.profile = None;
+                self.avatar = None;
+                self.photo = None;
+            }
+            Event::Reply(id, state) if id == self.revision && self.profile.is_some() => {
+                self.state = state;
+            }
+            _ => {}
+        }
+    }
     pub fn sync(&mut self, db: &Library, s: &Status, ctx: &egui::Context) {
         if !db.discord || cfg!(test) {
             *self = Self::default();
@@ -230,11 +374,10 @@ impl Presence {
             let (tx, rx) = mpsc::channel();
             let (send, recv) = mpsc::channel();
             let wake = ctx.clone();
-            self.status = "Conectando con Discord…".into();
             self.worker = Some((tx, recv));
             std::thread::spawn(move || {
-                let notify = |text: String| {
-                    let _ = send.send(text);
+                let notify = |event: Event| {
+                    let _ = send.send(event);
                     wake.request_repaint();
                 };
                 let Ok(mut a) = rx.recv() else { return };
@@ -242,7 +385,7 @@ impl Presence {
                     if let Ok(false) = session(&rx, &mut a, &notify) {
                         break;
                     }
-                    notify("Abre Discord en esta PC · reconexión automática".into());
+                    notify(Event::Offline);
                     let end = Instant::now() + Duration::from_secs(10);
                     loop {
                         match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
@@ -254,15 +397,24 @@ impl Presence {
                 }
             });
         }
-        let (tx, rx) = self.worker.as_ref().unwrap();
-        if let Some(status) = rx.try_iter().last() {
-            self.status = status
+        while let Ok(event) = self.worker.as_ref().unwrap().1.try_recv() {
+            self.receive(event, ctx);
+        }
+        if let Some(rx) = &self.photo {
+            match rx.try_recv() {
+                Ok(img) => {
+                    self.avatar = Some(ctx.load_texture("discord-avatar", img, Default::default()));
+                    self.photo = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.photo = None,
+                Err(_) => {}
+            }
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let active = s.playing && !s.loading && s.error.is_none();
+        let active = !db.discord_muted && s.playing && !s.loading && s.error.is_none();
         let key = (
             s.id,
             s.generation,
@@ -278,7 +430,12 @@ impl Presence {
             p.0 != key.0 || p.1 != key.1 || p.2 != key.2 || p.3.abs_diff(key.3) > 2 || p.4 != key.4
         }) {
             self.last = Some(key);
-            let _ = tx.send(activity(db, s, now));
+            self.revision = self.revision.wrapping_add(1);
+            if self.profile.is_some() {
+                self.state = State::Sending;
+            }
+            let tx = &self.worker.as_ref().unwrap().0;
+            let _ = tx.send((self.revision, activity(db, s, now)));
         }
     }
 }
@@ -312,4 +469,61 @@ fn ipc_and_privacy() {
     assert!(!a.to_string().contains("secret"));
     s.playing = false;
     assert!(set_activity(&activity(&db, &s, 1000))["args"]["activity"].is_null());
+}
+
+#[test]
+fn account_and_photo_use_the_desktop_identity() {
+    let u = json!({"id":"123","username":"luna","global_name":"Luna","avatar":"a_1234567890abcdef1234567890abcdef"});
+    let p = account(&u).unwrap();
+    assert_eq!(p.name, "Luna");
+    assert_eq!(p.username, "luna");
+    assert_eq!(
+        p.avatar_url,
+        "https://cdn.discordapp.com/avatars/123/a_1234567890abcdef1234567890abcdef.png?size=128"
+    );
+    let invalid = json!({"id":"42","username":"ana","avatar":"../invalid"});
+    let p = account(&invalid).unwrap();
+    assert_eq!(p.name, "ana");
+    assert_eq!(p.avatar_url, "https://cdn.discordapp.com/embed/avatars/0.png");
+    assert!(account(&json!({"username":"missing"})).is_none());
+}
+
+#[test]
+fn old_responses_cannot_confirm_a_new_track() {
+    let mut v = json!({"cmd":"SET_ACTIVITY","nonce":"1","data":{}});
+    assert_eq!(reply(&v, "2", false), None);
+    assert_eq!(reply(&v, "1", false), Some(State::Accepted));
+    assert_eq!(reply(&v, "1", true), Some(State::Hidden));
+    v["evt"] = "ERROR".into();
+    assert_eq!(reply(&v, "1", false), Some(State::Rejected));
+    let ctx = egui::Context::default();
+    let mut p = Presence::default();
+    let user = account(&json!({"id":"42","username":"ana"})).unwrap();
+    p.receive(Event::Ready(user), &ctx);
+    p.revision = 2;
+    p.receive(Event::Reply(1, State::Accepted), &ctx);
+    assert_eq!(p.state, State::Sending);
+    p.receive(Event::Reply(2, State::Accepted), &ctx);
+    assert_eq!(p.state, State::Accepted);
+    p.receive(Event::Offline, &ctx);
+    p.receive(Event::Reply(2, State::Accepted), &ctx);
+    assert!(p.profile.is_none() && p.avatar.is_none());
+    assert_eq!(p.state, State::Offline);
+}
+
+#[test]
+fn linked_account_can_keep_music_private() {
+    let mut db: Library = serde_json::from_str(r#"{"discord":true}"#).unwrap();
+    assert!(db.discord && !db.discord_muted);
+    let s = Status {
+        playing: true,
+        live: Some("My station".into()),
+        ..Default::default()
+    };
+    assert_eq!(activity(&db, &s, 5)["details"], "My station");
+    db.discord_muted = true;
+    assert!(activity(&db, &s, 5).is_null());
+    let saved = serde_json::to_string(&db).unwrap();
+    let loaded: Library = serde_json::from_str(&saved).unwrap();
+    assert!(loaded.discord && loaded.discord_muted);
 }

@@ -1,6 +1,6 @@
 # Nextbox para Windows
 
-Beta 0.19.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
+Beta 0.20.0 para Windows 10 y 11 de 64 bits. Reproductor escrito en Rust con egui y Rodio. La interfaz reúne la biblioteca, el catálogo y la cola en una ventana nativa.
 
 ## Instalación
 
@@ -12,7 +12,9 @@ Nextbox busca actualizaciones al inicio y cada cuatro horas, sin cuenta de GitHu
 
 Para una pista del catálogo, Video comprueba la asociación del proveedor y busca una coincidencia por artista y título en YouTube Music y YouTube. Solo se muestra un video, sin selector. Si no está disponible o no es compatible, la música sigue. Se mantiene la opción de usar videos propios junto a los archivos locales.
 
-En **Ajustes → Discord** puedes activar la actividad de escucha con la sesión de Discord de escritorio y desactivarla cuando quieras. Desactivada por defecto. Se comparten los metadatos de reproducción y la portada en las pistas compatibles. Pausar borra la actividad. Para [reportar errores](https://discord.gg/4eFGkYukW4) no hace falta activar la integración.
+En **Ajustes → Discord**, vincula la sesión de Discord de escritorio y comprueba el avatar, el nombre y el usuario. Puedes mantener la conexión sin compartir música. Al pausar o desactivar el interruptor se solicita retirar la actividad. El indicador «Discord aceptó la actividad» confirma la respuesta de Discord para la canción actual. La visibilidad para otras personas depende de tus ajustes de privacidad en Discord. La imagen de perfil se obtiene desde el CDN de Discord y solo se conserva en memoria. Para [reportar errores](https://discord.gg/4eFGkYukW4) no hace falta vincular la cuenta.
+
+El símbolo de Discord se distribuye como recurso local a partir de [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/discord.svg), que cita la [identidad visual de Discord](https://discord.com/branding). Discord y su logotipo pertenecen a Discord Inc.
 
 El reproductor inicia la misma pista con hasta tres intentos automáticos ante errores recuperables. Descarta los enlaces rechazados, conserva la información de formato y admite respuestas progresivas con tamaño exacto. Si una transmisión se interrumpe, intenta recuperar la posición una vez. Un rechazo persistente del proveedor puede impedir la reproducción. El mapa de Radio, el panel para compartir y la identificación del equipo en Connect se integran en la ventana de Nextbox.
 

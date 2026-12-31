@@ -1257,7 +1257,7 @@ impl App {
                     ("Sonido", ic::HEADPHONES),
                     ("Almacenamiento", ic::HARD_DRIVE),
                     ("Actualizaciones", ic::ARROWS_CLOCKWISE),
-                    ("Discord",ic::DISCORD_LOGO),
+                    ("Discord", ""),
                 ]
                 .iter()
                 .enumerate()
@@ -1290,19 +1290,23 @@ impl App {
                     }
                     let c = if active { accent() } else { WHITE };
                     let it = r.left_center() + vec2(24., 0.);
-                    block(
-                        &nav,
-                        Rect::from_center_size(it, Vec2::splat(32.)),
-                        10,
-                        if active { accent() } else { glass::white(17) },
-                    );
-                    center(
-                        &nav,
-                        it,
-                        icon,
-                        20.,
-                        if active { prefs::ink(accent()) } else { WHITE },
-                    );
+                    if i == 6 {
+                        community::mark(&nav, it, 23., WHITE);
+                    } else {
+                        block(
+                            &nav,
+                            Rect::from_center_size(it, Vec2::splat(32.)),
+                            10,
+                            if active { accent() } else { glass::white(17) },
+                        );
+                        center(
+                            &nav,
+                            it,
+                            icon,
+                            20.,
+                            if active { prefs::ink(accent()) } else { WHITE },
+                        );
+                    }
                     if active {
                         prefs::rim(&nav, r, 14, accent().gamma_multiply(0.28));
                     }
