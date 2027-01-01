@@ -1,10 +1,10 @@
-name: Nextbox Windows · instalador de prueba 0.21.1-rc.4
+name: Nextbox Windows · 0.21.1 oficial
 on:
   push:
-    branches: [test/windows-setup-0.21.1-rc.1]
+    branches: [distribution/windows-0.21.1]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
@@ -126,7 +126,7 @@ jobs:
           foreach ($file in 'Nextbox.exe','motor\node.exe','motor\jre\bin\java.exe','motor\pipe\Catalog.class','motor\python\python.exe','unins000.exe') {
             if (!(Test-Path (Join-Path $dir $file))) { throw "No instalado $file" }
           }
-          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nextbox Prueba.lnk'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nextbox.lnk'
           if (!(Test-Path $shortcut)) { throw 'Falta acceso directo' }
           $dest = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
           if ($dest -ne (Join-Path $dir 'Nextbox.exe')) { throw 'Destino incorrecto' }
@@ -134,10 +134,33 @@ jobs:
           $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           if ($p.ExitCode -or (Test-Path $shortcut)) { throw 'Error al desinstalar' }
           "Installer SHA256 $((Get-FileHash Nextbox-Setup.exe).Hash)"
-      - name: Guardar solo el instalador probado
-        uses: actions/upload-artifact@v4
-        with:
-          name: Nextbox-Setup-0.21.1-rc.4
-          path: Nextbox-Setup.exe
-          if-no-files-found: error
-          compression-level: 0
+      - name: Generar un único EXE con el motor incluido
+        shell: pwsh
+        run: |
+          python scripts/pack_portable.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --features portable runtime::embedded::portable_roundtrip_and_repair
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked --features portable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/nextbox.exe Nextbox-Portable.exe
+      - name: Verificar la actualización de 0.20 y el EXE portable
+        shell: pwsh
+        run: ./scripts/check-package.ps1
+      - name: Publicar versión oficial para Windows
+        if: github.repository == 'Box-Hibi/Nextbox' && github.event_name == 'push' && github.ref == 'refs/heads/distribution/windows-0.21.1'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'windows-0.21.1'
+          $files = @('Nextbox-Portable.exe','Nextbox-Setup.exe','Nextbox-Windows-x64.zip')
+          foreach($file in $files) { "$((Get-FileHash $file).Hash.ToLower())  $file" | Add-Content -Encoding ascii SHA256SUMS.txt }
+          Get-Content SHA256SUMS.txt
+          gh release create $tag @files SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title 'Nextbox para Windows · 0.21.1' --notes 'Versión oficial para Windows 10 y 11 x64. Abre Nextbox-Setup.exe para instalar o Nextbox-Portable.exe para usarlo sin instalación. Incluye búsqueda de videoclips en YouTube y YouTube Music, reintento a menor resolución ante fallos de apertura, selección por enlace y precarga opcional en Ajustes → Sonido. La disponibilidad de video depende del proveedor. El ZIP corresponde al actualizador de escritorio. Actualizaciones con manifiestos Ed25519, sin certificado Authenticode.'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in $files) {
+            curl.exe --fail --silent --show-error --location --retry 4 --retry-all-errors --output check.bin "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$file"
+            if ($LASTEXITCODE -or (Get-FileHash check.bin).Hash -ne (Get-FileHash $file).Hash) {throw "Error de verificación $file"}
+            "PUBLIC VERIFIED $file"
+          }

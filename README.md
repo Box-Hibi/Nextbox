@@ -2,17 +2,17 @@
 
 Ajustes → Sonido → Reproducción más rápida permite precargar hasta 64 KiB comprimidos de la próxima canción. El modo normal se conserva por defecto. Para Connect usa la beta Android 36 con QR o código de seis dígitos. Para la beta 35 y anteriores activa el QR de compatibilidad.
 
-Prueba 0.21.1-rc.4 para Windows 10 y 11 de 64 bits. Abre Nextbox-Setup.exe para instalar Nextbox Prueba en paralelo. Usa una copia independiente de la biblioteca.
+Nextbox 0.21.1 para Windows 10 y 11 de 64 bits. El instalador conserva la biblioteca de la versión normal. La edición de prueba mantiene sus datos por separado.
 
 ## Instalación
 
-Si tienes Nextbox 0.20.0, abre Ajustes → Actualizaciones → Buscar actualizaciones y pulsa Instalar. Conserva tu biblioteca y la identidad de Connect. En una PC nueva, abre Nextbox-Setup.exe y sigue el asistente. Cierra la otra versión antes de abrir la nueva.
+Si usas Nextbox 0.20.0 o 0.21.0, abre Ajustes → Actualizaciones → Buscar actualizaciones y pulsa Instalar. Conserva tu biblioteca y la identidad de Connect. En una PC nueva, abre Nextbox-Setup.exe y sigue el asistente. Cierra la otra versión antes de abrir la nueva.
 
 ## Cambios de esta versión
 
 **Controles de Windows**. Reproduce una canción y abre el panel multimedia con Win+A. Comprueba el título, el artista, la portada, la posición y la pausa con Nextbox minimizado. Los widgets deben admitir sesiones multimedia de Windows (SMTC).
 
-**Videoclips**. El reproductor busca el video asociado y comprueba el formato MP4 H.264. Al entrar en Video o cambiar de pista, la búsqueda es automática. Se respeta el área visible del fotograma. Para canciones locales se prioriza el MP4 asociado. Si falta y abres Video, se buscan coincidencias por título y artista en línea. Puedes arrastrar tu propio MP4 al reproductor ampliado. La disponibilidad de cada clip depende del proveedor.
+**Videoclips**. El reproductor busca el video asociado y comprueba el formato MP4 H.264. Al entrar en Video o cambiar de pista, la búsqueda es automática. Se respeta el área visible del fotograma. Para canciones locales se prioriza el MP4 asociado. Si falta y abres Video, se buscan coincidencias por título y artista en línea. Puedes arrastrar tu propio MP4 al reproductor ampliado. La disponibilidad de cada clip depende del proveedor. Si falla la carga, pulsa Reintentar o Buscar en YouTube. Esta última opción abre el navegador y pausa la música. Copia el enlace del video, pégalo en Nextbox, pulsa Usar y reanuda la canción. La elección dura hasta cambiar de pista.
 
 En **Ajustes → Discord**, vincula la sesión de Discord de escritorio y comprueba el avatar, el nombre y el usuario. Puedes mantener la conexión sin compartir música. Al pausar o desactivar el interruptor se solicita retirar la actividad. El indicador «Discord aceptó la actividad» confirma la respuesta de Discord para la canción actual. La visibilidad para otras personas depende de tus ajustes de privacidad en Discord. La foto se obtiene del CDN de Discord. Tras recibir la identidad desde la aplicación de escritorio, Nextbox conserva el último perfil y su imagen en este equipo con la protección de Windows (DPAPI). Si Discord se cierra, el perfil aparece sin conexión. Desvincular elimina esta copia. Si nunca se recibió una identidad, abre Discord de escritorio con tu sesión iniciada y pulsa Reintentar. Para [reportar errores](https://discord.gg/4eFGkYukW4) no hace falta vincular la cuenta.
 
@@ -119,16 +119,16 @@ Las portadas y fotos permanecen guardadas sin caducidad. **Ajustes → Almacenam
 El responsable puede [editar avisos.json](https://github.com/Box-Hibi/Nextbox/edit/signed-windows/avisos.json) sin compilar. Añade primero el mensaje más reciente. El archivo solo admite texto, hasta 64 KiB y 20 avisos. Conserva los anteriores que deban seguir en la bandeja. Guarda una lista vacía para retirar todos.
 
 ```json
-[{"asunto":"Novedades de la beta","mensaje":"Puedes reportar errores desde Ajustes → Discord."}]
+[{"asunto":"Novedades de Nextbox","mensaje":"Puedes reportar errores desde Ajustes → Discord."}]
 ```
 
 La aplicación comprueba los avisos al iniciar y cada diez minutos mientras se usa. Al abrir la campana puede actualizar antes. GitHub puede conservar unos minutos la versión anterior. Se guarda la última lista localmente. El asunto y el mensaje identifican cada aviso, también se admite un campo id opcional. Los avisos son públicos y no ejecutan código ni instalan actualizaciones.
 
 ## Desarrollo
 
-Para compilar el portable desde la raíz, prepara el motor con scripts/motor.ps1, ejecuta python scripts/pack_portable.py y después cargo build --release --locked --features portable. El canal firmado usa portable.sig para el ejecutable individual, windows.sig para las instalaciones existentes y setup.sig para el instalador.
+Para compilar el portable desde la raíz, prepara el motor con scripts/motor.ps1 y scripts/pipe.ps1, ejecuta python scripts/pack_portable.py y después cargo build --release --locked --features portable. El canal firmado usa portable.sig para el ejecutable individual, windows.sig para las instalaciones existentes y setup.sig para el instalador.
 
-Para preparar el instalador de prueba, usa PowerShell 7 y un JDK Temurin 21. Ejecuta scripts/motor.ps1 y después scripts/pipe.ps1. El flujo de Windows construye y comprueba Nextbox-Setup.exe con Inno Setup 6.
+Para preparar el instalador de Windows, usa PowerShell 7 y un JDK Temurin 21. Ejecuta scripts/motor.ps1 y después scripts/pipe.ps1. El flujo de Windows construye y comprueba Nextbox-Setup.exe con Inno Setup 6.
 
 Con Rust estable MSVC y las herramientas de compilación C++ de Visual Studio instaladas, ejecuta `cargo test --locked` y `cargo build --release --locked`. El ejecutable se crea en `target/release/nextbox.exe`. Con PowerShell 7 y curl.exe, ejecuta `./scripts/motor.ps1 -Destination target/release/motor` para empaquetar el adaptador. Las dependencias se comprueban con SHA-256 y el paso de verificación de arranque no accede a música remota. Las pruebas usan archivos temporales y un MP4 sintético con un segundo de color y silencio. Para comprobar los metadatos en vivo ejecuta `cargo test live_metadata -- --ignored --nocapture`. No necesitan altavoces.
 

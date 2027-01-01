@@ -19,6 +19,8 @@ pub struct Gallery {
     custom: styles::State,
     pub neighbors: Vec<Id>,
     pub video: video::Video,
+    manual_clip: Option<(Id,String)>,
+    clip_input: String,
     pub(crate) search: media::LyricSearch,
     pub past: Option<Id>,
     pub since: f64,
@@ -32,6 +34,8 @@ impl Gallery {
         self.video = Default::default();
     }
     pub fn transition(&mut self, queue: &[Id], old: Option<Id>, id: Id, now: f64) {
+        self.manual_clip = None;
+        self.clip_input.clear();
         self.past = old.filter(|&o| o != id);
         self.since = now;
         self.custom.quick = None;
@@ -1208,7 +1212,10 @@ impl App {
                 self.cache.items.get_mut(&id),
             );
         }
-        let clip = if mode == Mode::Video
+        let override_id = self.gallery.manual_clip.as_ref().filter(|(track,_)|*track==id && mode==Mode::Video);
+        let clip = if let Some((_,key)) = override_id {
+            Some(video::Source::YouTube(key.clone(), self.db.player.quality))
+        } else if mode == Mode::Video
             || desktop
                 && !self.db.player.still
                 && !self.db.reduce_motion
@@ -1323,6 +1330,9 @@ impl App {
                 self.strip(ui, &l, id, mode);
                 self.tools(ui, &l, id);
             });
+        if mode==Mode::Video && self.gallery.edit.is_none() {
+            self.video_recovery(ctx,id);
+        }
         self.editor(ctx);
         self.dialog(ctx);
         self.options(ctx);
@@ -1404,5 +1414,81 @@ fn video_editor_controls_and_small_screen() {
         assert_eq!(a.db.player.quality, 0);
         click(&mut a, 4);
         assert!(a.gallery.edit.is_none());
+    }
+}
+fn youtube_id(input: &str) -> Option<String> {
+    let url = url::Url::parse(input.trim()).ok()?;
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty()
+        || url.password().is_some() {return None}
+    let id = match url.host_str()? {
+        "youtu.be" => url.path().strip_prefix('/')?.to_owned(),
+        "www.youtube.com" | "youtube.com" | "music.youtube.com" | "m.youtube.com"
+            if url.path()=="/watch" => url.query_pairs().find(|(k,_)| k=="v")?.1.into_owned(),
+        _ => return None
+    };
+    catalog::valid_id(&id).then_some(id)
+}
+#[test]
+fn youtube_links_keep_only_the_clip_id() {
+    for url in ["https://youtu.be/12345678901?si=abc","https://www.youtube.com/watch?list=abc&v=12345678901"] {
+        assert_eq!(youtube_id(url).as_deref(), Some("12345678901"));
+    }
+    for url in ["https://youtu.be/short","https://www.youtube.com.evil.com/watch?v=12345678901","file:///tmp/movie.mp4","https://youtu.be/a/b"] {
+        assert!(youtube_id(url).is_none());
+    }
+}
+
+impl App {
+    fn video_recovery(&mut self,ctx:&Context,id:Id) {
+        let Some(reason)=self.gallery.video.error.clone() else {return};
+        let mut retry=false;
+        let mut search=false;
+        let mut use_link=None;
+        Area::new("video-recovery".into()).order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER,vec2(0.,-40.)).movable(false).show(ctx,|ui|{
+            Frame::NONE.fill(Color32::from_rgba_unmultiplied(17,18,22,245))
+                .inner_margin(15.).corner_radius(14.).show(ui,|ui|{
+                ui.set_width(310.);
+                ui.label(RichText::new(reason).strong().size(16.).color(WHITE));
+                ui.add_space(6.);
+                ui.horizontal(|ui|{
+                    retry=ui.button("Reintentar").clicked();
+                    search=ui.button("Buscar en YouTube ↗").clicked();
+                });
+                ui.add_space(4.);
+                ui.horizontal(|ui|{
+                    ui.add(TextEdit::singleline(&mut self.gallery.clip_input)
+                        .hint_text("Pega un enlace de YouTube").char_limit(1024).desired_width(224.));
+                    let parsed=youtube_id(&self.gallery.clip_input);
+                    if ui.add_enabled(parsed.is_some(),Button::new("Usar")).clicked() {use_link=parsed;}
+                });
+                if !self.gallery.clip_input.is_empty() && youtube_id(&self.gallery.clip_input).is_none(){
+                    ui.small("Usa un enlace de youtube.com/watch o youtu.be");
+                }
+            });
+        });
+        if search {
+            let t=&self.db.tracks[id];
+            let mut url=url::Url::parse("https://www.youtube.com/results").unwrap();
+            url.query_pairs_mut().append_pair("search_query",&format!("{} {} video oficial",t.artist,t.title));
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::UI::Shell::ShellExecuteW;
+                let wide:Vec<u16>=url.as_str().encode_utf16().chain([0]).collect();
+                let ptr=std::ptr::null();
+                if (unsafe {ShellExecuteW(std::ptr::null_mut(),ptr,wide.as_ptr(),ptr,ptr,1)} as isize)>32 {
+                    if self.now.playing {self.toggle();}
+                    return;
+                }
+            }
+            ctx.copy_text(url.to_string());
+            self.note("Nextbox · Enlace de búsqueda copiado.");
+        }
+        if retry || use_link.is_some() {
+            self.gallery.manual_clip=use_link.map(|v|(id,v));
+            self.gallery.clip_input.clear();
+            self.gallery.reset_clip();
+            ctx.request_repaint();
+        }
     }
 }

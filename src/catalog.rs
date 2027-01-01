@@ -425,16 +425,76 @@ fn clip_text(v: &str) -> String {
         .collect()
 }
 
+// Match the recording, allowing credits and presentation tags to differ.
+// Keep edition names (live/remix/cover etc.) significant.
+fn video_artist(s: &str) -> String {
+    let s = clip_text(s);
+    s.trim_end_matches("topic").trim_end_matches("vevo")
+        .trim_end_matches("oficial").trim_end_matches("official").to_owned()
+}
+fn primary_artist(s: &str) -> String {
+    let mut first = s.to_lowercase();
+    for sep in [" feat. ", " ft. ", " x ", " & ", ", ", " con "] {
+        if let Some((v,_)) = first.split_once(sep) { first = v.to_owned(); }
+    }
+    video_artist(&first)
+}
+fn video_title(s: &str) -> String {
+    let mut name = s.to_lowercase();
+    for tag in ["(feat. ", "[feat. ", "(ft. ", "[ft. ", "(feat ", "(ft "] {
+        if let Some(i) = name.find(tag) {
+            if let Some(end) = name[i..].find([')',']']) {
+                name.replace_range(i..=i+end, "");
+            }
+        }
+    }
+    let mut name = clip_text(&name);
+    for _ in 0..3 {
+        let Some(base) = ["1080p","4k","hd","officialmusicvideo","officialhdvideo",
+            "officialvideoclip","videomusicaloficial","videoclipofficial","officialvideo",
+            "videoclipoficial","videooficial","officialmv","musicvideo","videoclip",
+            "officialaudio","audiooficial","officiallyricvideo","lyricvideo","letra","mv"]
+            .iter().find_map(|suffix| name.strip_suffix(suffix).filter(|v| !v.is_empty()))
+            else {break};
+        name = base.to_owned();
+    }
+    name
+}
+fn same_video(song: &Song, title: &str, owner: &str, same_channel: bool) -> bool {
+    let artist = video_artist(&song.artist);
+    let first = primary_artist(&song.artist);
+    let author = video_artist(owner);
+    let raw = clip_text(title);
+    if clip_text(owner).ends_with("topic") || ["officialaudio","audiooficial","lyricvideo","visualizer"]
+        .iter().any(|x| raw.contains(x)) || raw.ends_with("letra") {return false}
+    if !same_channel && (author.is_empty() || author == "youtubemusic"
+        || author != artist && author != first) {return false}
+    let name = video_title(&song.name);
+    let target = video_title(title);
+    if name.is_empty() || target.is_empty() {return false}
+    name == target || [&artist,&first,&author].iter().any(|a| !a.is_empty() &&
+        (target == format!("{a}{name}") || target == format!("{name}{a}") ||
+         name == format!("{a}{target}")))
+}
+
+#[test]
+fn video_credits_and_versions() {
+    let song = Song {name:"Azul (feat. Mar)".into(), artist:"Cielo - Topic".into(),
+        channel:String::new(),id:"abcdefghijk".into(),art:String::new()};
+    assert!(same_video(&song,"Cielo - Azul (Vídeo Oficial) 4K","CieloVEVO", false));
+    assert!(same_video(&song,"Azul (ft. Mar) [Official Music Video]","Cielo", false));
+    assert!(!same_video(&song,"Azul (Remix)","Cielo",false));
+    assert!(!same_video(&song,"Azul (Audio Oficial)","Cielo",true));
+    assert!(!same_video(&song,"Azul","Otro",false));
+    let song = Song {artist:"Cielo & Mar".into(),..song};
+    assert!(same_video(&song,"Cielo & Mar - Azul","Cielo",false));
+}
+
 // Public YouTube search metadata, as a fallback for tracks without a paired video.
 // Never treat an arbitrary first search result as a match.
 fn youtube_match(v: &Value, song: &Song) -> Option<String> {
     if let Some(row) = v.get("videoRenderer") {
         let id = row["videoId"].as_str().filter(|s| valid_id(s))?;
-        let name = clip_text(&song.name);
-        let artist = clip_text(&song.artist);
-        if name.is_empty() || artist.is_empty() || artist == "youtubemusic" {
-            return None;
-        }
         let author = [
             &row["ownerText"],
             &row["longBylineText"],
@@ -442,61 +502,16 @@ fn youtube_match(v: &Value, song: &Song) -> Option<String> {
         ]
         .into_iter()
         .find_map(|v| v["runs"].get(0))?;
-        let owner = clip_text(author["text"].as_str().unwrap_or(""));
+        let owner = author["text"].as_str().unwrap_or("");
         let same = !song.channel.is_empty() && channel(author) == song.channel;
-        let plain = |s: &str| {
-            s.trim_end_matches("vevo")
-                .trim_end_matches("oficial")
-                .trim_end_matches("official")
-                .to_owned()
-        };
-        if !same && plain(&owner) != plain(&artist) {
-            return None;
-        }
-        let title = clip_text(label(&row["title"]));
-        if title.contains("officialaudio")
-            || title.contains("audiooficial")
-            || owner.ends_with("topic")
-        {
-            return None;
-        }
-        let title = title
-            .trim_end_matches("4k")
-            .trim_end_matches("1080p")
-            .trim_end_matches("hd");
-        let title = [
-            "officialmusicvideo",
-            "officialhdvideo",
-            "officialvideoclip",
-            "videomusicaloficial",
-            "videoclipofficial",
-            "officialvideo",
-            "videoclipoficial",
-            "videooficial",
-            "officialmv",
-            "musicvideo",
-            "videoclip",
-            "mv",
-        ]
-        .iter()
-        .find_map(|suffix| title.strip_suffix(suffix))
-        .unwrap_or(title);
-        let name = name
-            .trim_end_matches("officialaudio")
-            .trim_end_matches("audiooficial");
-        if name.is_empty() || !row["lengthText"].is_object() {
-            return None;
-        }
+        if !same_video(song, label(&row["title"]), owner, same) {return None}
         let secs = label(&row["lengthText"])
             .split(':')
             .try_fold(0u32, |n, x| n.checked_mul(60)?.checked_add(x.parse().ok()?))?;
         if !(30..=1800).contains(&secs) {
             return None;
         }
-        return (title == name
-            || title == format!("{artist}{name}")
-            || title == format!("{name}{artist}"))
-        .then(|| id.to_string());
+        return Some(id.to_string());
     }
     match v {
         Value::Array(list) => list.iter().find_map(|v| youtube_match(v, song)),
@@ -524,7 +539,7 @@ pub fn youtube_video(song: &Song) -> Option<String> {
         .or_else(|| raw.split_once("ytInitialData = "))
         .or_else(|| raw.split_once("ytInitialData="))
         .or_else(|| raw.split_once("window[\"ytInitialData\"] = "))?;
-    let rows = serde_json::Deserializer::from_str(data)
+    let rows = serde_json::Deserializer::from_str(data.trim_start())
         .into_iter::<Value>()
         .next()?
         .ok()?;
@@ -573,48 +588,9 @@ fn matching_clip(v: &Value, original: &Song) -> Option<String> {
         {
             return None;
         }
-        let normalize = clip_text;
-        let artist = normalize(&original.artist);
-        let author = normalize(&other.artist);
-        let same_channel = !original.channel.is_empty() && original.channel == other.channel;
-        let exact_artist = !artist.is_empty()
-            && author.trim_end_matches("vevo") == artist.trim_end_matches("vevo");
-        if !(same_channel || (kind == "MUSIC_VIDEO_TYPE_OMV" && exact_artist)) {
-            return None;
-        }
-        let base = |mut s: String| {
-            for tag in [
-                "officialmusicvideo",
-                "videoclipoficial",
-                "officialvideohd",
-                "officialvideo",
-                "videooficialhd",
-                "videooficial",
-                "videoclip",
-                "musicvideo",
-                "audiooficial",
-                "officialaudio",
-                "officiallyricvideo",
-                "lyricvideo",
-                "letra",
-            ] {
-                if let Some(rest) = s.strip_suffix(tag).filter(|v| !v.is_empty()) {
-                    s = rest.to_owned();
-                    break;
-                }
-            }
-            s
-        };
-        let name = base(normalize(&original.name));
-        let target = base(normalize(&other.name));
-        if !name.is_empty()
-            && (target == name
-                || target == format!("{artist}{name}")
-                || name == format!("{artist}{target}"))
-        {
-            return Some(other.id);
-        }
-        return None;
+        let same = !original.channel.is_empty() && original.channel == other.channel;
+        if kind == "MUSIC_VIDEO_TYPE_UGC" && !same { return None; }
+        return same_video(original,&other.name,&other.artist,same).then_some(other.id);
     }
     match v {
         Value::Object(map) => map.values().find_map(|x| matching_clip(x, original)),

@@ -5,6 +5,7 @@ type FrameResult = Result<ColorImage, String>;
 #[derive(Clone, PartialEq)]
 pub enum Source {
     File(PathBuf),
+    YouTube(String,u16),
     LocalFirst(PathBuf, Box<Source>),
     Missing(Id),
     Catalog(String, String, String, String, u16),
@@ -34,6 +35,9 @@ fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error
     Ok((reader, pic))
 }
 fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::error::Error>> {
+    if let Source::YouTube(id, quality) = file {
+        return open_clip(id, *quality, stop, at);
+    }
     if let Source::LocalFirst(path, fallback) = file {
         if let Ok((r, pic)) = open_at(path, at) {
             return Ok((r, pic, None));
@@ -73,18 +77,12 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
     });
     let cancelled = || stop.load(std::sync::atomic::Ordering::Acquire);
     let mut seen = Vec::new();
-    let mut failed = false;
-    let mut fast = if catalog::valid_id(key) { 2 } else { 1 };
-    let mut fallback = Some(tx);
+    let mut failure = "Sin coincidencia de video";
+    // Search YouTube in parallel. A slow first decoder must not delay discovery.
+    thread::spawn(move || {
+        let _ = tx.send(catalog::youtube_video(&song));
+    });
     while !cancelled() && begin.elapsed() < Duration::from_secs(55) {
-        if fast == 0 || begin.elapsed() >= Duration::from_secs(2) {
-            if let Some(sender) = fallback.take() {
-                let query = song.clone();
-                thread::spawn(move || {
-                    let _ = sender.send(catalog::youtube_video(&query));
-                });
-            }
-        }
         let candidate = match rx.recv_timeout(Duration::from_millis(150)) {
             Ok(v) => v,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -112,18 +110,17 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
             {
                 return Err(e)
             }
-            Err(_) => {
-                failed = true;
-                continue;
+            Err(e) => {
+                failure = match e.to_string().as_str() {
+                    stream::OFFLINE => stream::OFFLINE,
+                    stream::DENIED => stream::DENIED,
+                    stream::UNAVAILABLE | stream::FORMAT => "Sin MP4 compatible",
+                    _ => "No se pudo abrir el MP4",
+                };
             }
         }
     }
-    Err(if failed {
-        "No se pudo abrir el MP4"
-    } else {
-        "Sin coincidencia de video"
-    }
-    .into())
+    Err(failure.into())
 }
 static CLIPS: std::sync::LazyLock<std::sync::Mutex<stream::Hints>> =
     std::sync::LazyLock::new(Default::default);
@@ -144,6 +141,16 @@ fn open_clip(
     stop: &Stop,
     at: f32,
 ) -> Result<Session, Box<dyn std::error::Error>> {
+    let first = open_quality(clip, quality, stop, at);
+    if quality == 480 || stop.load(std::sync::atomic::Ordering::Relaxed) {return first;}
+    match first {
+        Err(e) if matches!(e.to_string().as_str(), "No se pudo abrir el MP4" | stream::FORMAT)
+            => open_quality(clip,480,stop,at),
+        result => result,
+    }
+}
+fn open_quality(clip:&str,quality:u16,stop:&Stop,at:f32)
+    -> Result<Session, Box<dyn std::error::Error>> {
     let mode = match quality {
         480 => "video480",
         720 => "video720",
@@ -175,7 +182,7 @@ fn open_clip(
     if stop.load(std::sync::atomic::Ordering::Acquire) { return Err("cancel".into()); }
     let links = stream::resolve(clip, mode, stop)?;
     let url = links.into_iter().next().ok_or("source")?;
-    let session = open_link(url.clone(), stop, at)?;
+    let session = open_link(url.clone(), stop, at).map_err(|_| "No se pudo abrir el MP4")?;
     if let Ok(mut h) = CLIPS.lock() { h.remember(&key, &url); }
     Ok(session)
 }
@@ -261,12 +268,13 @@ impl Video {
                     if let Err(e) = run() {
                         let message = match e.to_string().as_str() {
                             stream::MISSING => "Falta el motor de video",
-                            stream::LOGIN | stream::RESTRICTED => {
+                            stream::LOGIN | stream::RESTRICTED | stream::DENIED => {
                                 "El proveedor restringió el video"
                             }
                             stream::RATE => "El proveedor pide esperar",
                             stream::OFFLINE => "Se interrumpió la conexión",
                             "Sin coincidencia de video" => "Sin coincidencia de video",
+                            "Sin MP4 compatible" => "Sin MP4 compatible",
                             "No se pudo abrir el MP4" => "No se pudo abrir el MP4",
                             _ => "No se pudo leer el video",
                         };
@@ -285,6 +293,7 @@ impl Video {
                 .is_some_and(|t| t.elapsed() > Duration::from_secs(60))
         {
             self.fail();
+            self.error = Some("Tiempo de espera agotado".into());
         }
         if self.frame.is_none() && self.error.is_none() && self.worker.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));

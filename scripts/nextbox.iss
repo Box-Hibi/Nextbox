@@ -1,9 +1,9 @@
 [Setup]
-AppId=Box-Hibi.Nextbox.PlaybackTest
-AppName=Nextbox Prueba
-AppVersion=0.21.1-rc.4
+AppId=Box-Hibi.Nextbox.Desktop
+AppName=Nextbox
+AppVersion=0.21.1
 AppPublisher=Box-Hibi
-DefaultDirName={localappdata}\Programs\Nextbox Prueba
+DefaultDirName={localappdata}\Programs\Nextbox
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -26,8 +26,8 @@ Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 Source: "..\dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autodesktop}\Nextbox Prueba"; Filename: "{app}\Nextbox.exe"; WorkingDir: "{app}"
-Name: "{autoprograms}\Nextbox Prueba"; Filename: "{app}\Nextbox.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\Nextbox"; Filename: "{app}\Nextbox.exe"; WorkingDir: "{app}"
+Name: "{autoprograms}\Nextbox"; Filename: "{app}\Nextbox.exe"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{app}\Nextbox.exe"; Description: "Abrir Nextbox"; Flags: nowait postinstall skipifsilent
