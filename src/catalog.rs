@@ -287,11 +287,15 @@ pub fn artist_profile(root: &Value, channel: &str, name: &str) -> Profile {
     let header = &root["header"];
     let h = find(header, "musicImmersiveHeaderRenderer")
         .or_else(|| find(header, "musicVisualHeaderRenderer"))
+        .or_else(|| find(header, "musicResponsiveHeaderRenderer"))
+        .or_else(|| find(header, "musicDetailHeaderRenderer"))
+        .or_else(|| find(&root["contents"],"musicResponsiveHeaderRenderer"))
         .unwrap_or(header);
     let desc = find(&root["contents"], "musicDescriptionShelfRenderer")
         .map(|s| &s["description"])
         .unwrap_or(&h["description"]);
-    let photo = find(&h["thumbnail"], "thumbnails")
+    let photo = [&h["thumbnail"],&h["foregroundThumbnail"],&h["avatar"],&h["background"],&root["background"]]
+        .into_iter().find_map(|part|find(part,"thumbnails"))
         .and_then(Value::as_array)
         .and_then(|a| {
             a.iter()
@@ -301,10 +305,7 @@ pub fn artist_profile(root: &Value, channel: &str, name: &str) -> Profile {
         });
     let mut info = Profile {
         channel: channel.into(),
-        name: h["title"]["runs"][0]["text"]
-            .as_str()
-            .unwrap_or(name)
-            .into(),
+        name: if label(&h["title"]).is_empty(){name}else{label(&h["title"])}.into(),
         bio: biography(label(desc)),
         subs: find(header, "subscriberCountText")
             .map(label)
@@ -501,46 +502,23 @@ fn video_credits_and_versions() {
 
 // Public YouTube search metadata, as a fallback for tracks without a paired video.
 // Never treat an arbitrary first search result as a match.
+#[cfg(test)]
 fn youtube_match(v: &Value, song: &Song) -> Option<String> {
-    if let Some(row) = v.get("videoRenderer") {
-        let id = row["videoId"].as_str().filter(|s| valid_id(s))?;
-        let author = [
-            &row["ownerText"],
-            &row["longBylineText"],
-            &row["shortBylineText"],
-        ]
-        .into_iter()
-        .find_map(|v| v["runs"].get(0))?;
-        let owner = author["text"].as_str().unwrap_or("");
-        let same = !song.channel.is_empty() && channel(author) == song.channel;
-        let title = row["title"]["runs"].as_array()
-            .map(|runs| runs.iter().filter_map(|run|run["text"].as_str()).collect::<String>())
-            .unwrap_or_else(|| label(&row["title"]).to_owned());
-        if !same_video(song, &title, owner, same) {return None}
-        let secs = label(&row["lengthText"])
-            .split(':')
-            .try_fold(0u32, |n, x| n.checked_mul(60)?.checked_add(x.parse().ok()?))?;
-        if !(30..=1800).contains(&secs) {
-            return None;
-        }
-        return Some(id.to_string());
-    }
-    match v {
-        Value::Array(list) => list.iter().find_map(|v| youtube_match(v, song)),
-        Value::Object(obj) => obj.values().find_map(|v| youtube_match(v, song)),
-        _ => None,
-    }
+    clips::ranked(v,song,0).into_iter().next().map(|x|x.1)
 }
-pub fn youtube_video(song: &Song) -> Option<String> {
+mod clips;
+// rank, video ID, original title, publisher
+pub type Clip=(u8,String,String,String);
+pub fn youtube_videos(song: &Song,seconds:u32) -> Option<Vec<Clip>> {
     if song.name.is_empty() || song.artist.is_empty() {
         return None;
     }
-    let a = timed_agent(9).ok()?;
+    let a = timed_agent(6).ok()?;
     let r = a
         .get("https://www.youtube.com/results")
         .query(
             "search_query",
-            &format!("{} {} official music video", song.artist, song.name),
+            &format!("{} {} video", song.artist, song.name),
         )
         .query("hl", "es")
         .call()
@@ -555,7 +533,7 @@ pub fn youtube_video(song: &Song) -> Option<String> {
         .into_iter::<Value>()
         .next()?
         .ok()?;
-    youtube_match(&rows["contents"], song)
+    Some(clips::ranked(&rows["contents"],song,seconds))
 }
 #[test]
 fn youtube_rejects_mismatches_and_static_audio() {
@@ -581,36 +559,15 @@ fn youtube_rejects_mismatches_and_static_audio() {
     )
     .is_some());
     assert!(youtube_match(&row("Azul", "Cielo - Topic"), &s).is_none());
+    for t in ["Azul (live)", "Azul (Letra)"] {
+        assert!(youtube_match(&row(t,"Cielo"),&s).is_some());
+    }
     for t in [
         "Azul remix",
         "Azul (Official Audio)",
         "Azul Cover",
-        "Azul (live)",
-        "Azul (Letra)",
     ] {
         assert!(youtube_match(&row(t, "Cielo"), &s).is_none())
-    }
-}
-fn matching_clip(v: &Value, original: &Song) -> Option<String> {
-    if let Some(item) = v
-        .get("musicResponsiveListItemRenderer")
-        .or_else(|| v.get("musicTwoRowItemRenderer"))
-    {
-        let other = parse_song(item)?;
-        let kind = find(item, "musicVideoType")?.as_str()?;
-        if kind != "MUSIC_VIDEO_TYPE_OMV"
-            && (kind != "MUSIC_VIDEO_TYPE_UGC" || original.channel.is_empty())
-        {
-            return None;
-        }
-        let same = !original.channel.is_empty() && original.channel == other.channel;
-        if kind == "MUSIC_VIDEO_TYPE_UGC" && !same { return None; }
-        return same_video(original,&other.name,&other.artist,same).then_some(other.id);
-    }
-    match v {
-        Value::Object(map) => map.values().find_map(|x| matching_clip(x, original)),
-        Value::Array(list) => list.iter().find_map(|x| matching_clip(x, original)),
-        _ => None,
     }
 }
 fn video_row<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
@@ -652,12 +609,15 @@ pub fn video_id(id: &str) -> Option<String> {
     }
     None
 }
-pub fn find_video(song: &Song) -> Option<String> {
-    let a = timed_agent(6).ok()?;
-    let mut version = String::new();
-    version_for(&a, &mut version).ok()?;
+pub fn find_videos(song: &Song, seconds:u32, stop:&std::sync::atomic::AtomicBool) -> Vec<Clip> {
+    let mut picks=Vec::new();
+    let Ok(a)=timed_agent(6) else {return picks};
+    let mut version=String::new();
+    if version_for(&a,&mut version).is_err(){return picks}
     for params in ["EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D", ""] {
-        let mut query = json!({"query":format!("{} {} video oficial",song.artist,song.name),"context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
+        if stop.load(Ordering::Acquire){break}
+        let suffix=if params.is_empty(){""}else{" video oficial"};
+        let mut query = json!({"query":format!("{} {}{}",song.artist,song.name,suffix),"context":{"client":{"clientName":"WEB_REMIX","clientVersion":version,"hl":"es","gl":"EC"}}});
         if !params.is_empty() {
             query["params"] = params.into();
         }
@@ -674,13 +634,20 @@ pub fn find_video(song: &Song) -> Option<String> {
         else {
             continue;
         };
-        if let Some(id) = matching_clip(&rows, song) {
-            return Some(id);
-        }
+        picks.extend(clips::ranked(&rows, song,seconds));
+        if picks.iter().any(|v|v.0<=1){break}
     }
-    None
+    picks
 }
-fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData> {
+mod artists;
+fn load(a:&ureq::Agent,feed:&Feed,version:&mut String)->Fallible<PageData>{
+    if let Feed::Artist(id,name)=feed{
+        version_for(a,version)?;
+        return artists::resolve(a,id,name,version)
+    }
+    load_page(a,feed,version)
+}
+fn load_page(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData> {
     version_for(a, version)?;
     let (endpoint, mut body) = match feed {
         Feed::Home => ("browse", json!({"browseId":"FEmusic_home"})),
@@ -688,16 +655,6 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
             "browse",
             json!({"browseId":"FEmusic_charts","formData":{"selectedValues":[code]}}),
         ),
-        Feed::Artist(id, name) if id.is_empty() => {
-            let (rows, _) = load(a, &Feed::Search(name.clone()), version)?;
-            let Some(s) = rows
-                .iter()
-                .find(|s| !s.channel.is_empty() && s.artist.to_lowercase() == name.to_lowercase())
-            else {
-                return Err("No se encontró un perfil verificado para ese nombre".into());
-            };
-            return load(a, &Feed::Artist(s.channel.clone(), name.clone()), version);
-        }
         Feed::Artist(id, _) | Feed::Album(id, _) => ("browse", json!({"browseId":id})),
         Feed::Search(q) => ("search", json!({"query":q})),
         Feed::Radio(id, _) => (
@@ -746,7 +703,7 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
             collect(&root["contents"], &mut seen, &mut result);
         }
         for s in &mut result {
-            if s.channel.is_empty() {
+            if s.channel.is_empty() && (!is_credit(&s.artist) || video_artist(&s.artist)==video_artist(&info.name)) {
                 s.artist = info.name.clone();
                 s.channel = id.clone();
             }
@@ -782,7 +739,8 @@ pub(crate) fn connected_art(id:&str, value:&str)->String {
         .unwrap_or_else(||format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
 }
 fn video_tile(url:&str)->bool{
-    url.starts_with("https://i.ytimg.com/vi/") && url.ends_with("/hqdefault.jpg")
+    url.split('?').next().is_some_and(|s| s.contains(".ytimg.com/vi") &&
+        ["hqdefault.jpg","hqdefault.webp","default.jpg","sddefault.jpg"].iter().any(|name|s.ends_with(&format!("/{name}"))))
 }
 fn unframe(source:image::DynamicImage,url:&str)->image::DynamicImage{
     let (w,h)=(source.width(),source.height());
@@ -817,7 +775,7 @@ mod connected_art_tests{
 pub fn cached_cover(a: &ureq::Agent, url: &str, side: u32) -> Option<ColorImage> {
     let epoch = crate::storage::generation();
     // Old square cache files may contain the baked-in bars.
-    let path = if video_tile(url) {crate::storage::artwork(&format!("square-v2:{url}"))}
+    let path = if video_tile(url) || small_square(url).is_some() {crate::storage::artwork(&format!("square-v3:{url}"))}
         else {crate::storage::artwork(url)};
     if let Some(img) = path.as_deref().and_then(|p| crate::storage::read(p, side)) {
         return Some(img);
@@ -828,30 +786,39 @@ pub fn cached_cover(a: &ureq::Agent, url: &str, side: u32) -> Option<ColorImage>
     }
     Some(thumbnail(pic, side as usize))
 }
+pub fn song_art(a:&ureq::Agent,id:&str,url:&str,side:u32)->Option<ColorImage>{
+    cached_cover(a,url,side).or_else(||{
+        if !valid_id(id){return None}
+        let fallback=format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg");
+        if url==fallback{return None}
+        cached_cover(a,&fallback,side)
+    })
+}
+fn small_square(url:&str)->Option<&str>{
+    let (base,size)=url.rsplit_once("=w")?;
+    let (w,h)=size.split_once("-h")?;
+    (w.parse::<u32>().is_ok_and(|n|n>0&&n<512) && h.split('-').next()==Some(w)).then_some(base)
+}
 fn fetch_cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
-    // Album tiles may be supplied as tiny list thumbnails.
-    if let Some((base, size)) = url.rsplit_once("=w") {
-        if size.starts_with("120-h120-")
-            || size.starts_with("60-h60-")
-            || size.starts_with("226-h226-")
-        {
-            let hi = format!("{base}=w384-h384-l90-rj");
-            if let Some(pic) = read_cover(a, &hi) {
-                return Some(pic);
-            }
+    if let Some(base) = small_square(url) {
+        if let Some(pic) = read_cover(a, &format!("{base}=w512-h512-l90-rj")) {
+            return Some(pic);
         }
     }
     read_cover(a, url)
 }
 fn read_cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
+    let absolute;
+    let url=if url.starts_with("//"){absolute=format!("https:{url}");absolute.as_str()}else{url};
     let u = url::Url::parse(url).ok()?;
-    if u.scheme() != "https"
+    if !u.username().is_empty() || u.password().is_some() || u.port().is_some() || u.scheme() != "https"
         || !matches!(
             u.host_str()?,
             "lh3.googleusercontent.com"
                 | "yt3.googleusercontent.com"
                 | "i.ytimg.com"
                 | "i1.ytimg.com"
+                | "i2.ytimg.com" | "i3.ytimg.com" | "i4.ytimg.com"
                 | "i9.ytimg.com"
                 | "yt3.ggpht.com"
         )
@@ -896,15 +863,23 @@ fn thumbnail(pic: ColorImage, limit: usize) -> ColorImage {
     out
 }
 
-fn portrait(a: &ureq::Agent, id: &str, ver: &mut String) -> Option<ColorImage> {
+fn portrait(a: &ureq::Agent, id: &str, name:&str, ver: &mut String) -> Option<ColorImage> {
     let epoch = crate::storage::generation();
-    let path = crate::storage::portrait(id)?;
-    if let Some(pic) = crate::storage::read(&path, 160) {
+    let path = crate::storage::portrait(id).or_else(||crate::storage::artwork(&format!("artist-face:{id}")));
+    if let Some(pic) = path.as_deref().and_then(|p|crate::storage::read(p,160)) {
         return Some(pic);
     }
-    let (_, profile) = load(a, &Feed::Artist(id.into(), String::new()), ver).ok()?;
-    let photo = cached_cover(a, &profile?.image, 160)?;
-    let _ = crate::storage::save(&path, &photo, epoch);
+    let photo = if crate::storage::channel(id){
+        load(a,&Feed::Artist(id.into(),String::new()),ver).ok().and_then(|(_,p)|p)
+            .filter(|p|name.is_empty()||p.name.is_empty()||artists::compatible(name,&p.name))
+            .and_then(|p|cached_cover(a,&p.image,192))
+    }else{None}.or_else(||{
+        if name.is_empty(){return None}
+        version_for(a,ver).ok()?;
+        let card=artists::lookup_photo(a,name,ver)?;
+        cached_cover(a,&card,192)
+    })?;
+    if let Some(p)=path {let _ = crate::storage::save(&p, &photo, epoch);}
     Some(photo)
 }
 // A side panel request must never replace the current page or playback queue.
@@ -962,6 +937,17 @@ impl ArtistCard {
         self.pending.is_some()
     }
 }
+fn face_key(channel:&str,name:&str)->String{
+    if crate::storage::channel(channel){return channel.to_owned()}
+    let name=name.trim().trim_end_matches(" - Topic").to_lowercase();
+    if matches!(name.as_str(),""|"youtube music"|"artista desconocido"){String::new()}else{format!("name:{name}")}
+}
+#[test]
+fn distinct_portraits_without_channel(){
+    assert_ne!(face_key("","Cielo"),face_key("","Mar"));
+    assert_eq!(face_key("bad","Cielo - Topic"),face_key("","CIELO"));
+    assert_eq!(face_key("",""),"");
+}
 type Face = (String, Option<ColorImage>, bool);
 pub struct Online {
     pub feed: Feed,
@@ -970,7 +956,7 @@ pub struct Online {
     pub colors: HashMap<String, [Color32; 2]>,
     pub profile: Option<Profile>,
     pub portraits: HashMap<String, TextureHandle>,
-    faces: mpsc::SyncSender<(String, bool)>,
+    faces: mpsc::SyncSender<(String, String, bool)>,
     pub warm: std::collections::VecDeque<String>,
     background: usize,
     done: Receiver<Face>,
@@ -986,7 +972,7 @@ pub struct Online {
 }
 impl Online {
     pub fn new(ctx: &Context) -> Self {
-        let (faces, jobs) = mpsc::sync_channel::<(String, bool)>(24);
+        let (faces, jobs) = mpsc::sync_channel::<(String,String, bool)>(24);
         let jobs = Arc::new(std::sync::Mutex::new(jobs));
         let (result, done) = mpsc::sync_channel::<Face>(6);
         for _ in 0..3 {
@@ -996,11 +982,11 @@ impl Online {
                 let mut client = None;
                 loop {
                     let next = work.lock().unwrap().recv();
-                    let Ok((id, bg)) = next else { break };
+                    let Ok((id,name, bg)) = next else { break };
                     if client.is_none() {
                         client = agent().ok()
                     }
-                    let pic = client.as_ref().and_then(|a| portrait(a, &id, &mut version));
+                    let pic = client.as_ref().and_then(|a| portrait(a, &id,&name, &mut version));
                     if send.send((id, pic, bg)).is_err() {
                         return;
                     }
@@ -1034,9 +1020,10 @@ impl Online {
                     .iter()
                     .map(|s| (s.id.clone(), s.art.clone()))
                     .collect();
+                // A shared album image is decoded once and assigned to all matching rows.
                 if matches!(feed, Feed::Album(..)) {
                     let mut unique = HashSet::new();
-                    batch.retain(|(_, url)| unique.insert(url.clone()));
+                    batch.retain(|(_, url)| url.is_empty() || unique.insert(url.clone()));
                 }
                 let profile_id = profile
                     .as_ref()
@@ -1094,7 +1081,7 @@ impl Online {
                             if active.load(Ordering::Relaxed) != n {
                                 break;
                             }
-                            if let Some(pic) = cached_cover(&a, &song.art, 178) {
+                            if let Some(pic) = song_art(&a, &song.id, &song.art, 178) {
                                 if out
                                     .send((n, Answer::Photo(song.id, thumbnail(pic, 178))))
                                     .is_err()
@@ -1124,7 +1111,7 @@ impl Online {
                             }
                             let epoch = crate::storage::generation();
                             if let Some(pic) =
-                                cached_cover(&a, &art, if idx < 3 { 384 } else { 178 })
+                                song_art(&a, &id, &art, if idx < 3 { 384 } else { 178 })
                             {
                                 if let Some(p) = crate::storage::portrait(if id == "portrait" {
                                     &profile_id
@@ -1183,41 +1170,24 @@ impl Online {
         self.feed = feed;
         let _ = self.tx.send((n, self.feed.clone()));
     }
-    pub fn request_face(&mut self, id: &str) {
-        if self.portraits.contains_key(id) {
-            if self.recent.back().is_none_or(|k| k != id) {
-                self.recent.retain(|k| k != id);
-                self.recent.push_back(id.into());
+    pub fn request_face(&mut self, channel: &str,name:&str)->String {
+        let id=face_key(channel,name);
+        if self.portraits.contains_key(&id) {
+            if self.recent.back()!=Some(&id) {
+                self.recent.retain(|k| k != &id);
+                self.recent.push_back(id.clone());
             }
-            return;
+        } else if !id.is_empty() && self.attempts.get(&id).is_none_or(|t|t.elapsed()>=Duration::from_secs(30))
+            && self.faces.try_send((id.clone(),name.to_owned(),false)).is_ok(){
+                self.attempts.insert(id.clone(),Instant::now());
         }
-        if !id.starts_with("UC")
-            || id.len() != 24
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-        {
-            return;
-        }
-        if self
-            .attempts
-            .get(id)
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(90))
-        {
-            return;
-        }
-        if self.faces.try_send((id.to_owned(), false)).is_ok() {
-            self.attempts.insert(id.into(), Instant::now());
-        }
+        id
     }
     pub fn poll(&mut self, ctx: &Context) {
         for (key, img, bg) in self.done.try_iter() {
             if bg {
                 self.background = self.background.saturating_sub(1);
-                if img.is_some() {
-                    self.attempts.remove(&key);
-                }
-                continue;
+                if img.is_none(){continue;}
             }
             if let Some(pic) = img {
                 self.attempts.remove(&key);
@@ -1227,7 +1197,7 @@ impl Online {
                     .entry(key)
                     .or_insert_with(|| ctx.load_texture("Artista", pic, TextureOptions::LINEAR));
             } else {
-                ctx.request_repaint_after(Duration::from_secs(91));
+                ctx.request_repaint_after(Duration::from_secs(31));
             }
         }
         for (n, result) in self.rx.try_iter() {
@@ -1277,7 +1247,7 @@ impl Online {
                     }
                     if matches!(self.feed, Feed::Album(..)) {
                         if let Some(source) = self.songs.iter().find(|t| t.id == id) {
-                            for t in self.songs.iter().filter(|t| t.art == source.art) {
+                            for t in self.songs.iter().filter(|t| t.id==source.id || !source.art.is_empty() && t.art == source.art) {
                                 self.colors.insert(t.id.clone(), palette);
                                 self.pics.insert(t.id.clone(), tex.clone());
                             }
@@ -1299,7 +1269,7 @@ impl Online {
             {
                 continue;
             }
-            if self.faces.try_send((id.clone(), true)).is_err() {
+            if self.faces.try_send((id.clone(),String::new(), true)).is_err() {
                 self.warm.push_front(id);
                 break;
             }
@@ -1380,15 +1350,17 @@ mod tests {
             json!({"musicResponsiveListItemRenderer":{
             "videoId":"11223344556","title":{"runs":[{"text":name}]},"subtitle":{"runs":[{"text":artist}]},"musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}})
         };
-        assert!(matching_clip(&make("Cielo - Azul (Video Oficial)", "Cielo"), &source).is_some());
-        assert!(matching_clip(&make("Azul (remix)", "Cielo"), &source).is_none());
-        assert!(matching_clip(&make("Azul", "Otro"), &source).is_none());
+        assert!(youtube_match(&make("Cielo - Azul (Video Oficial)", "Cielo"), &source).is_some());
+        assert!(youtube_match(&make("Azul (remix)", "Cielo"), &source).is_none());
+        assert!(youtube_match(&make("Azul", "Otro"), &source).is_none());
         assert!(
-            matching_clip(&make("Azul (Official Music Video)", "CíeloVEVO"), &source).is_some()
+            youtube_match(&make("Azul (Official Music Video)", "CíeloVEVO"), &source).is_some()
         );
         let mut ugc = make("Azul", "Cielo");
         ugc["musicResponsiveListItemRenderer"]["musicVideoType"] = "MUSIC_VIDEO_TYPE_UGC".into();
-        assert!(matching_clip(&ugc, &source).is_none());
+        assert!(youtube_match(&ugc, &source).is_some());
+        ugc["musicResponsiveListItemRenderer"]["subtitle"]["runs"][0]["text"]="Otro".into();
+        assert!(youtube_match(&ugc, &source).is_none());
     }
     #[test]
     fn cleans_credit_and_finds_only_matching_video() {

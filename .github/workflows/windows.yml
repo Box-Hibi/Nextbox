@@ -1,7 +1,7 @@
-name: Nextbox Windows · 0.21.2 oficial
+name: Nextbox Windows · 0.21.3 oficial
 on:
   push:
-    branches: [distribution/windows-0.21.2]
+    branches: [distribution/windows-0.21.3]
   workflow_dispatch:
 permissions:
   contents: write
@@ -148,19 +148,22 @@ jobs:
         shell: pwsh
         run: ./scripts/check-package.ps1
       - name: Publicar versión oficial para Windows
-        if: github.repository == 'Box-Hibi/Nextbox' && github.event_name == 'push' && github.ref == 'refs/heads/distribution/windows-0.21.2'
+        if: github.repository == 'Box-Hibi/Nextbox' && github.event_name == 'push' && github.ref == 'refs/heads/distribution/windows-0.21.3'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'windows-0.21.2'
+          $tag = 'windows-0.21.3'
           $files = @('Nextbox-Portable.exe','Nextbox-Setup.exe','Nextbox-Windows-x64.zip')
           foreach($file in $files) { "$((Get-FileHash $file).Hash.ToLower())  $file" | Add-Content -Encoding ascii SHA256SUMS.txt }
           Get-Content SHA256SUMS.txt
-          gh release create $tag @files SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title 'Nextbox para Windows · 0.21.2' --notes 'Versión oficial para Windows 10 y 11 x64. Abre Nextbox-Setup.exe para instalar o Nextbox-Portable.exe para usarlo sin instalación. Corrige las portadas de canciones y playlists enviadas desde el teléfono con Nextbox Connect y recupera imágenes de la cola. El ZIP corresponde al actualizador de escritorio. Actualizaciones con manifiestos Ed25519, sin certificado Authenticode.'
+          gh release create $tag @files SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title 'Nextbox para Windows · 0.21.3' --notes 'Versión oficial para Windows 10 y 11 x64. Abre Nextbox-Setup.exe para instalar o Nextbox-Portable.exe para usarlo sin instalación. Incluye selección de videoclips, fotos y carga de perfiles, gestión de descargas, desglose del almacenamiento y avisos rediseñados. Nextbox Store está en preparación. El ZIP corresponde al actualizador de escritorio. Actualizaciones con manifiestos Ed25519, sin certificado Authenticode.'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($file in $files) {
             curl.exe --fail --silent --show-error --location --retry 4 --retry-all-errors --output check.bin "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$file"
             if ($LASTEXITCODE -or (Get-FileHash check.bin).Hash -ne (Get-FileHash $file).Hash) {throw "Error de verificación $file"}
             "PUBLIC VERIFIED $file"
           }
+
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | [.name,.id,.size,.digest] | @tsv'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

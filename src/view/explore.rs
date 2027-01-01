@@ -554,7 +554,7 @@ impl App {
                                     if !ui.is_rect_visible(tile.expand(25.)) {
                                         continue;
                                     }
-                                    self.online.request_face(key);
+                                    let face=self.online.request_face(key,name);
                                     let h = hit(ui, tile.expand2(vec2(0., 8.)), Sense::click());
                                     let grow = glass::spring(
                                         ui.ctx(),
@@ -562,14 +562,14 @@ impl App {
                                         if h.hovered() { 3. } else { 0. },
                                         self.db.reduce_motion,
                                     );
-                                    let img = self.online.portraits.get(key).or_else(|| {
+                                    let img = self.online.portraits.get(&face).or_else(|| {
                                         self.online
                                             .songs
                                             .iter()
                                             .find(|s| s.artist == *name)
                                             .and_then(|s| self.online.pics.get(&s.id))
                                     });
-                                    picture(ui, tile.expand(grow), img, 100);
+                                    face_tile(ui,tile.expand(grow),img,name);
                                     caption(
                                         ui,
                                         rect(
@@ -738,11 +738,11 @@ impl App {
                         continue;
                     }
                     let h = hit(ui, area.with_max_y(area.bottom() + 29.), Sense::click());
-                    self.online.request_face(key);
+                    let face=self.online.request_face(key,name);
                     let img = self
                         .online
                         .portraits
-                        .get(key)
+                        .get(&face)
                         .or_else(|| self.online.pics.get(key))
                         .or_else(|| {
                             self.online
@@ -765,7 +765,7 @@ impl App {
                         self.db.reduce_motion,
                     );
                     let art = area.expand(grow);
-                    picture(ui, art, img, 100);
+                    face_tile(ui,art,img,name);
                     ui.painter().circle_stroke(
                         art.center(),
                         art.width() / 2. + 3.,
@@ -819,7 +819,7 @@ impl App {
     }
 
     pub(super) fn artist_banner(
-        &self,
+        &mut self,
         ui: &Ui,
         r: Rect,
         top: f32,
@@ -832,16 +832,17 @@ impl App {
         let header = rect(r.left(), top, r.width(), d + 112.);
         glass::field(ui, header, palette, 2.3, true);
         let p = rect(x, top + 23., d, d);
-        let pic = self.online.pics.get("portrait").or_else(|| {
+        let face=if info.image.is_empty() || self.online.failed {self.online.request_face(&info.channel,&info.name)}else{info.channel.clone()};
+        let pic = self.online.pics.get("portrait").or_else(|| self.online.portraits.get(&face)).or_else(|| {
             self.online
                 .songs
                 .first()
-                .and_then(|s| self.online.pics.get(&s.id))
+                .and_then(|s| self.online.pics.get(&s.id).or_else(||self.db.remote.iter().find(|(_,t)|t.id==s.id).and_then(|(i,_)|self.texture(*i))))
         });
         if let Some(tex) = pic {
             let banner = header
                 .with_min_x(header.right() - (header.width() * 0.62).min(header.height() * 2.25));
-            let frac = banner.height() / banner.width() * 0.5;
+            let frac = (banner.height() / banner.width() * 0.5).min(0.5);
             let mid = 0.398f32.clamp(frac, 1. - frac);
             // Interpolate opacity in the texture itself so the portrait
             // blends continuously with the cover palette on the left.
@@ -868,7 +869,7 @@ impl App {
             }
             ui.painter().add(shade);
         }
-        picture(ui, p, pic, (d / 2.).ceil() as u8);
+        face_tile(ui,p,pic,&info.name);
         ui.painter().circle_stroke(
             p.center(),
             d / 2. + 3.,
@@ -1038,4 +1039,39 @@ fn loading_feed(ui: &mut Ui, x: f32, w: f32, mut top: f32, home: bool, grid: boo
             top += 56.;
         }
     }
+}
+
+fn face_tile(ui:&Ui,r:Rect,img:Option<&TextureHandle>,name:&str){
+    if img.is_some(){picture(ui,r,img,100);return}
+    let letters=name.split_whitespace().take(2).filter_map(|v|v.chars().next()).collect::<String>().to_uppercase();
+    ui.painter().circle_filled(r.center(),r.width()/2.,accent().gamma_multiply(0.23));
+    center(ui,r.center(),&letters,r.width()*0.29,WHITE);
+}
+pub(super) fn loading_artist(ui:&mut Ui,r:Rect){
+    block(ui,r,0,PANEL);
+    let pane=panel(ui,r);
+    let w=r.width()-54.;
+    let d=(w*0.235).clamp(128.,188.);
+    let x=r.left()+27.;
+    let y=r.top()+23.;
+    let tx=x+d+26.;
+    let span=(w-d-26.).max(64.);
+    let bar=|x,y,w,h,c|motion::skeleton(&pane,rect(x,y,w,h),c);
+    bar(x,y,d,d,100);
+    bar(tx,y+d*0.18,68.,11.,5);
+    bar(tx,y+d*0.34,span.min(388.)*0.88,d*0.23,10);
+    for i in 0..2 {bar(tx+i as f32*span.min(365.)*0.5,y+d*0.69,span.min(365.)*0.46,34.,10);}
+    let actions=y+d+23.;
+    bar(x,actions,44.,44.,22);
+    bar(x+59.,actions+4.,104.,36.,18);
+    bar(x+175.,actions+4.,112.,36.,18);
+    bar(x,actions+75.,125.,22.,7);
+    for i in 0..5{
+        let top=actions+114.+i as f32*56.;
+        bar(x+31.,top,44.,44.,6);
+        bar(x+90.,top+4.,(w*0.42).min(240.),14.,6);
+        bar(x+90.,top+26.,(w*0.24).min(125.),10.,5);
+    }
+    bar(x,actions+410.,176.,22.,6);
+    for i in 0..6{bar(x+i as f32*w/6.,actions+450.,w/6.-10.,w/6.-10.,10);}
 }

@@ -131,11 +131,28 @@ fn scan(root: &Path, clear: bool) -> (usize, u64, usize) {
     }
     (count, bytes, failed)
 }
+fn measure(dir:&Path, valid:impl Fn(&str)->bool)->(usize,u64){
+    if dir.is_symlink(){return (0,0)}
+    fs::read_dir(dir).into_iter().flatten().flatten()
+      .filter(|e|e.file_type().is_ok_and(|t|t.is_file()) && valid(&e.file_name().to_string_lossy()))
+      .filter_map(|e|e.metadata().ok()).fold((0,0),|(count,n),m|(count+1,n+m.len()))
+}
+fn download_name(name:&str)->bool{
+    name.strip_prefix("track-").and_then(|s|s.strip_suffix(".m4a")).is_some_and(catalog::valid_id)
+}
+#[derive(Default,Clone,Copy)]
+struct Usage {
+    pictures:(usize,u64,usize),
+    faces:(usize,u64),
+    songs:(usize,u64),
+    audio:u64,
+    library:u64,
+}
 #[derive(Default)]
 pub struct Storage {
     confirm: bool,
-    stats: Option<(usize, u64, usize, u64, u64)>,
-    rx: Option<Receiver<(usize, u64, usize, u64, u64)>>,
+    stats: Option<Usage>,
+    rx: Option<Receiver<Usage>>,
 }
 impl Storage {
     pub fn start(&mut self, ctx: &Context, clear: bool) {
@@ -151,21 +168,13 @@ impl Storage {
             let stats = library::location()
                 .and_then(|p| p.parent().map(|d| scan(d, clear)))
                 .unwrap_or((0, 0, 1));
-            let downloads = library::location()
-                .and_then(|p| fs::read_dir(p.with_file_name("downloads")).ok())
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter_map(|e| e.metadata().ok())
-                .map(|m| m.len())
-                .sum::<u64>();
-            let _ = tx.send((
-                stats.0,
-                stats.1,
-                stats.2,
-                audio_cache::usage(false),
-                downloads,
-            ));
+            let mut usage=Usage{pictures:stats,audio:audio_cache::usage(false),..Default::default()};
+            if let Some(p)=library::location(){
+                usage.library=p.symlink_metadata().ok().filter(|m|m.is_file()).map_or(0,|m|m.len());
+                usage.songs=measure(&p.with_file_name("downloads"),download_name);
+                usage.faces=measure(&p.with_file_name("portraits"),|s|s.strip_suffix(".jpg").is_some_and(channel));
+            }
+            let _=tx.send(usage);
             ctx.request_repaint();
         });
     }
@@ -176,8 +185,9 @@ impl Storage {
         }
         ui.spacing_mut().item_spacing.y = 14.;
         ui.heading("Almacenamiento");
-        if let Some((files, bytes, failed, audio, downloads)) = self.stats {
-            let total = bytes + audio + downloads;
+        if let Some(Usage{pictures:(files,bytes,failed),faces:(portraits,photos),audio,songs:(tracks,downloads),library}) = self.stats {
+            let total = bytes + audio + downloads + library;
+            ui.weak("Datos locales de Nextbox en este equipo");
             ui.label(
                 RichText::new(format!("{:.1} MiB", total as f64 / 1048576.))
                     .strong()
@@ -190,17 +200,23 @@ impl Storage {
             let mut left = bar.left();
             for (name, value, color) in [
                 (
-                    format!("Fotos y portadas  ·  {files}"),
-                    bytes,
+                    format!("Portadas e imágenes  ·  {}",files.saturating_sub(portraits)),
+                    bytes.saturating_sub(photos),
                     Color32::from_rgb(102, 226, 210),
                 ),
+                (
+                    format!("Fotos de perfil  ·  {portraits}"),
+                    photos.min(bytes),
+                    Color32::from_rgb(102,170,255),
+                ),
+                ("Biblioteca y preferencias".into(),library,Color32::from_rgb(249,134,174)),
                 (
                     "Caché de audio".into(),
                     audio,
                     Color32::from_rgb(169, 151, 255),
                 ),
                 (
-                    "Descargas".into(),
+                    format!("Descargas  ·  {tracks}"),
                     downloads,
                     Color32::from_rgb(253, 177, 99),
                 ),
@@ -223,6 +239,8 @@ impl Storage {
                     });
                 });
             }
+            ui.weak("Vaciar la caché conserva tus descargas, favoritas y playlists.");
+            if view::prefs::action(ui,egui_phosphor::regular::ARROWS_CLOCKWISE,"Actualizar análisis",false) { self.start(ctx,false); }
             if audio > 0
                 && view::prefs::action(
                     ui,
@@ -300,4 +318,11 @@ fn images_survive_and_clear_only_managed_files() {
     assert_eq!(artwork("test=w60-h60"), artwork("test=w384-h384"));
     assert!(portrait("../invalid").is_none());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn space_only_counts_managed_downloads(){
+    assert!(download_name("track-abcdEFG1_23.m4a"));
+    assert!(!download_name("track-abcdEFG1_23.m4a.part"));
+    assert!(!download_name("my-track-abcdEFG1_23.m4a"));
 }

@@ -201,7 +201,7 @@ impl App {
             .backdrop_color(Color32::TRANSPARENT)
             .frame(prefs::surface(ctx))
             .show(ctx, |ui| {
-                ui.set_width(352.);
+                ui.set_width(374.);
                 ui.spacing_mut().item_spacing.y = 13.;
                 let head = band(ui, 32.);
                 center(
@@ -229,7 +229,10 @@ impl App {
                     DIM,
                 );
                 if !self.updates.available() {
-                    ui.strong(self.updates.status_label());
+                    let state=band(ui,34.);
+                    block(ui,state,12,accent().gamma_multiply(0.14));
+                    center(ui,state.left_center()+vec2(19.,0.),if self.updates.failed(){ic::ARROWS_CLOCKWISE}else{ic::SEAL_CHECK},19.,accent());
+                    title(ui,state.left()+38.,state.center().y,&self.updates.status_label(),14.,WHITE,state.width()-47.);
                     if self.updates.failed()
                         && prefs::action(ui, ic::ARROWS_CLOCKWISE, "Volver a buscar", false)
                     {
@@ -280,21 +283,31 @@ impl App {
                     )
                     .show(ui, |ui| {
                         for item in &inbox.feed {
-                            Frame::new()
-                                .inner_margin(12)
-                                .corner_radius(13)
-                                .fill(glass::white(12))
-                                .show(ui, |ui| {
-                                    ui.set_width(312.);
-                                    ui.label(RichText::new(&item.title).strong().color(
-                                        if self.db.seen.contains(&item.id) {
-                                            WHITE
-                                        } else {
-                                            accent()
-                                        },
-                                    ));
+                            let fresh=!self.db.seen.contains(&item.id);
+                            let release=item.id.starts_with("nextbox-windows-");
+                            let tile=band(ui,76.);
+                            let hit=ui.interact(tile,ui.id().with(&item.id),Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+                            let open=hit.id.with("expanded");
+                            let mut expanded=ui.ctx().data(|d|d.get_temp::<bool>(open).unwrap_or(false));
+                            if hit.clicked(){expanded=!expanded;ui.ctx().data_mut(|d|d.insert_temp(open,expanded));}
+                            let hue=if release{accent()}else{Color32::from_rgb(109,222,197)};
+                            block(ui,tile,15,if fresh{hue.gamma_multiply(0.14)}else{glass::white(if hit.hovered(){22}else{11})});
+                            let icon=tile.left_center()+vec2(30.,0.);
+                            block(ui,Rect::from_center_size(icon,Vec2::splat(38.)),12,hue.gamma_multiply(0.19));
+                            center(ui,icon,if release{ic::DOWNLOAD_SIMPLE}else{ic::BELL_RINGING},21.,hue);
+                            if fresh{ui.painter().circle_filled(icon+vec2(15.,-15.),4.,hue);}
+                            let x=tile.left()+60.;
+                            let version=item.id.strip_prefix("nextbox-windows-").map(|v|format!("Nextbox {v}"));
+                            title(ui,x,tile.top()+23.,version.as_deref().unwrap_or(&item.title),16.,WHITE,tile.width()-98.);
+                            title(ui,x,tile.top()+49.,item.body.lines().next().unwrap_or(""),13.,DIM,tile.width()-93.);
+                            center(ui,tile.right_center()-vec2(17.,0.),if expanded{ic::CARET_UP}else{ic::CARET_DOWN},15.,DIM);
+                            if expanded{
+                                Frame::new().inner_margin(10).corner_radius(12).fill(glass::white(10)).show(ui,|ui|{
+                                    ui.set_width(320.);
+                                    ui.strong(&item.title);
                                     ui.label(&item.body);
                                 });
+                            }
                         }
                         if inbox.feed.is_empty()
                             && !inbox.failed

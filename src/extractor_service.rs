@@ -191,7 +191,7 @@ fn request_using(
         return Err(UNAVAILABLE);
     }
     let budget = Duration::from_secs(if mode.starts_with("video") {
-        20
+        8
     } else if mode == "offline" {
         45
     } else {

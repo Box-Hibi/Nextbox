@@ -1,6 +1,7 @@
 use super::*;
 mod community;
 mod controls;
+mod interfaces;
 mod explore;
 mod mini;
 mod notices;
@@ -503,6 +504,7 @@ fn track_menu(res: &Response, remote: bool, remove: bool, saved: bool) -> Option
 pub(super) struct Desktop {
     pub(crate) section: usize,
     remove: Option<usize>,
+    delete_copies: Option<Vec<Id>>,
     selected: Option<(Option<usize>, std::collections::HashSet<Id>)>,
     pub(super) radio: radio::Radio,
     back: Vec<Location>,
@@ -711,7 +713,7 @@ impl App {
                 };
                 self.desk.thumbs.clear();
                 self.header(ui, w);
-                self.sidebar(ui, rect(8., 64., left, y - 64.));
+                interfaces::rail(self,ui, rect(8., 64., left, y - 64.));
                 let mid = rect(16. + left, 64., w - left - right - 24., y - 64.);
                 let page_key =
                     ui.id()
@@ -719,18 +721,12 @@ impl App {
                 let alpha = motion::transition(ui, page_key);
                 let opacity = ui.opacity();
                 ui.multiply_opacity(0.54 + 0.46 * alpha);
-                if self.page == Page::Artists {
-                    self.artists(ui, mid)
-                } else if self.page == Page::Online {
-                    self.discover(ui, mid)
-                } else {
-                    self.collection(ui, mid)
-                }
+                interfaces::page(self,ui,mid);
                 ui.set_opacity(opacity);
                 if wide {
                     self.details(ui, rect(w - right, 64., right - 8., y - 64.))
                 }
-                self.transport(ui, w, y);
+                interfaces::controls(self,ui, w, y);
                 let notice = if self.path.is_none() {
                     Some(
                         "Biblioteca inaccesible. Los cambios de esta sesión no se guardarán."
@@ -1258,13 +1254,14 @@ impl App {
                     ("Almacenamiento", ic::HARD_DRIVE),
                     ("Actualizaciones", ic::ARROWS_CLOCKWISE),
                     ("Discord", ""),
+                    ("Nextbox Store", ic::STOREFRONT),
                 ]
                 .iter()
                 .enumerate()
                 {
                     let r = nav
                         .allocate_exact_size(
-                            vec2(col - 5., ((h-112.)/7.).clamp(38.,54.)),
+                            vec2(col - 5., ((h-112.)/8.).clamp(32.,54.)),
                             Sense::hover(),
                         )
                         .0;
@@ -1336,13 +1333,22 @@ impl App {
                         match self.desk.section {
                             2 => return self.connect.settings(ui,&self.db.lists),
                             3 => return self.sound_settings(ui, ctx),
-                            4 => return self.storage.show(ui, ctx),
+                            4 => {
+                                self.storage.show(ui, ctx);
+                                if prefs::action(ui,ic::DOWNLOAD_SIMPLE,"Gestionar descargas",true){
+                                    close=true;
+                                    self.go(Page::Downloads);
+                                }
+                                return
+                            },
                             5 => return self.updates.settings(ui, ctx),
                             6 => return self.discord_panel(ui,ctx),
+                            7 => return interfaces::store(ui),
                             _ => {}
                         }
                         if self.desk.section == 1 {
                             ui.heading("Apariencia");
+                            interfaces::picker(ui,&mut self.db,&mut changed);
                             let mut rgb = self.db.accent_rgb;
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong("Color de acento");
@@ -1929,6 +1935,7 @@ impl App {
                     (Page::Artists, "Artistas", ic::MICROPHONE_STAGE),
                     (Page::Likes, "Favoritas", ic::HEART),
                     (Page::Downloads, "Descargas", ic::DOWNLOAD),
+                    (Page::History, "Historial", ic::CLOCK_COUNTER_CLOCKWISE),
                 ] {
                     let pitch = if r.height() < 470. { 34. } else { 42. };
                     let row = rect(x, top, w, pitch - 2.);
@@ -1992,6 +1999,10 @@ impl App {
                 top += 40.;
                 block(ui, rect(x + 6., top + 3., w - 12., 1.), 0, glass::white(27));
                 top += if r.height() < 470. { 6. } else { 20. };
+                if small {
+                    if btn(ui,x+20.,top+18.,ic::LINK,"Importar música",DIM){self.desk.importer.open=true;self.desk.filter.clear();}
+                    top+=40.;
+                }
                 if !small {
                     title(ui, x + 10., top + 17., "Playlists", 17., WHITE, w - 84.);
                     if btn(ui, right - 56., top + 17., ic::LINK, "Importar música", DIM) {
@@ -2258,13 +2269,53 @@ impl App {
         if !self.online.started {
             self.feed(Feed::Home)
         }
+        if self.online.failed && self.online.profile.is_none() {
+            if let Feed::Artist(channel,name)=&self.online.feed {
+                // Retain known songs and cached artwork during a provider outage.
+                let channel=channel.clone();
+                let name=name.clone();
+                let key=name.to_lowercase();
+                let mut rows:Vec<_>=self.db.remote.iter().filter(|(_,s)|
+                    (!channel.is_empty() && s.channel==channel) || (!key.is_empty() && s.artist.to_lowercase()==key)
+                ).collect();
+                rows.sort_unstable_by_key(|(id,_)|std::cmp::Reverse(**id));
+                self.online.songs=rows.into_iter().take(60).map(|(_,s)|s.clone()).collect();
+                self.online.profile=Some(catalog::Profile{channel,name,..Default::default()});
+            }
+        }
         if let Some(info) = self.online.profile.clone() {
             self.profile(ui, r, info);
             return;
         }
+        if self.online.loading && matches!(self.online.feed,Feed::Artist(_, _)) {
+            explore::loading_artist(ui,r);
+            return
+        }
         self.explore(ui, r);
     }
     fn collection(&mut self, ui: &mut Ui, r: Rect) {
+        if let Some(ids)=self.desk.delete_copies.take().filter(|_|self.page==Page::Downloads) {
+            let mut yes=false;
+            let mut cancel=false;
+            let modal=Modal::new("remove-downloads".into()).frame(prefs::surface(ui.ctx())).show(ui.ctx(),|ui|{
+                ui.set_width(360.);
+                ui.heading(format!("¿Borrar {} copias locales?",ids.len()));
+                ui.label("Conservarás las canciones en tus playlists y favoritas. Para escucharlas sin conexión tendrás que descargarlas de nuevo.");
+                ui.add_space(8.);
+                ui.horizontal(|ui|{
+                    cancel=ui.button("Cancelar").clicked();
+                    yes=ui.button("Borrar del equipo").clicked();
+                });
+            });
+            if yes {
+                let removed=ids.iter().filter(|&&id|self.remove_saved(id)).count();
+                self.desk.selected=None;
+                self.filter();
+                self.note(format!("Copias eliminadas · {removed} de {}",ids.len()));
+            } else if !cancel && !modal.should_close() {
+                self.desk.delete_copies=Some(ids);
+            }
+        }
         let (name, color) = match self.page {
             Page::Likes => ("Favoritas", Color32::from_rgb(161, 48, 92)),
             Page::Library => ("Canciones", Color32::from_rgb(22, 90, 75)),
@@ -2448,7 +2499,8 @@ impl App {
                 self.changed();
             }
         }
-        if let Some(k) = collection {
+        let downloads = self.page==Page::Downloads;
+        if let Some(k) = collection.or_else(||downloads.then_some(None)) {
             if self.desk.selected.as_ref().is_some_and(|v| v.0 != k) {
                 self.desk.selected = None;
             }
@@ -2466,7 +2518,7 @@ impl App {
             } else {
                 btn(
                     ui,
-                    end - 54.,
+                    end - sort_width - 16.,
                     y,
                     ic::CHECKS,
                     "Seleccionar canciones",
@@ -2539,7 +2591,7 @@ impl App {
         let album = x + w * 0.52;
         let show_album = w >= 570.;
         if let Some((k, set)) = &mut self.desk.selected {
-            if !self.query.is_empty() {
+            if downloads || !self.query.is_empty() {
                 let shown: std::collections::HashSet<_> = self.visible.iter().copied().collect();
                 set.retain(|id| shown.contains(id));
             }
@@ -2591,6 +2643,11 @@ impl App {
                 self.note("Selección guardada");
                 return;
             }
+            if downloads {
+                if chip(ui,rect(x+102.,y+34.,132.,30.),"Borrar copias",false) && n>0 {
+                    self.desk.delete_copies=Some(set.iter().copied().collect());
+                }
+            } else {
             for (j, label) in ["Descargar", "Borrar copias", "Quitar de lista"]
                 .iter()
                 .enumerate()
@@ -2604,6 +2661,7 @@ impl App {
                 {
                     op = j + 1
                 }
+            }
             }
             if op > 0 {
                 let (k, ids) = (*k, set.clone());
@@ -3011,9 +3069,7 @@ impl App {
                     .filter(|k| !k.is_empty())
                     .cloned()
                     .unwrap_or(key);
-                if !key.is_empty() {
-                    self.online.request_face(&key);
-                }
+                let face=self.online.request_face(&key,&artist);
                 let mut body = panel(ui, area.shrink(9.));
                 let mut follow = false;
                 let mut open = None;
@@ -3026,7 +3082,7 @@ impl App {
                         picture(
                             ui,
                             rect(r.left(), r.top(), 54., 54.),
-                            self.online.portraits.get(&key).or_else(|| self.texture(id)),
+                            self.online.portraits.get(&face).or_else(|| self.texture(id)),
                             27,
                         );
                         title(
@@ -3634,21 +3690,18 @@ impl App {
                     .unwrap_or(glass::DEFAULT);
                 let mut y = self.artist_banner(ui, r, top, &info, palette);
                 let on = self.db.follows.iter().any(|(k, n)| {
-                    *k == info.channel
-                        || k.is_empty() && n.to_lowercase() == info.name.to_lowercase()
+                    if k.is_empty() || info.channel.is_empty() { n.to_lowercase()==info.name.to_lowercase() } else { *k==info.channel }
                 });
                 if !self.online.songs.is_empty()
                     && play_button(ui, pos2(x + 22., y), 44., true, WHITE)
                 {
                     action = Some((0, Action::Play))
                 }
-                if let Some(a) = dots(ui, pos2(x + 336., y), true, self.saved(0))
-                    .filter(|_| !self.online.songs.is_empty())
+                if let Some(a) = (!self.online.songs.is_empty()).then(||dots(ui, pos2(x + 336., y), true, self.saved(0))).flatten()
                 {
                     action = Some((0, a));
                 }
-                if btn(ui, x + 377., y, ic::SHUFFLE, "Mezclar populares", DIM)
-                    && !self.online.songs.is_empty()
+                if !self.online.songs.is_empty() && btn(ui, x + 377., y, ic::SHUFFLE, "Mezclar populares", DIM)
                 {
                     self.queue = self
                         .online
@@ -3679,8 +3732,15 @@ impl App {
                     }
                 }
                 y += 61.;
+                if self.online.failed || self.online.songs.is_empty() {
+                    title(ui,x,y,if self.online.loading {"Actualizando perfil…"}else{"El catálogo no devolvió canciones."},15.,DIM,w-130.);
+                    if !self.online.loading && chip(ui,rect(x+w-115.,y-16.,115.,32.),"Reintentar",false) {
+                        self.online.request(self.online.feed.clone());
+                    }
+                    y+=47.;
+                }
                 if !self.online.songs.is_empty() {
-                    title(ui, x, y, "Populares", 22., WHITE, w);
+                    title(ui, x, y, if self.online.failed || self.online.loading {"En tu biblioteca"} else {"Populares"}, 22., WHITE, w);
                     y += 28.;
                     for i in 0..self.online.songs.len() {
                         let row = rect(x, y, w, 54.);

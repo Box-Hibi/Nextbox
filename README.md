@@ -3,10 +3,17 @@
   <h1>Nextbox para Windows</h1>
   <p>Tu música, tus playlists y tus videoclips en un reproductor de escritorio escrito en Rust.</p>
   <p><strong><a href="https://box-hibi.github.io/Nextbox/">Visitar la página oficial</a> · <a href="https://github.com/Box-Hibi/Nextbox/releases/latest/download/Nextbox-Setup.exe">Descargar para Windows</a> · <a href="https://github.com/Box-Hibi/Nextbox/releases/latest/download/Nextbox-Portable.exe">Versión portable</a></strong></p>
-  <p>Windows 10 y 11 · x64 · <a href="https://github.com/Box-Hibi/Nextbox/releases/tag/windows-0.21.2">Versión oficial 0.21.2</a> · <a href="https://discord.gg/4eFGkYukW4">Comunidad en Discord</a></p>
+  <p>Windows 10 y 11 · x64 · <a href="https://github.com/Box-Hibi/Nextbox/releases/tag/windows-0.21.3">Versión oficial 0.21.3</a> · <a href="https://discord.gg/4eFGkYukW4">Comunidad en Discord</a></p>
 </div>
 
 [![Inicio de Nextbox con recomendaciones, controles y cola lateral](docs/imagenes/inicio.webp)](https://box-hibi.github.io/Nextbox/)
+
+## Novedades de la 0.21.3
+
+- En **Video → ••• Videos** elige otra versión o repite la búsqueda automática. Se mantiene el audio. La disponibilidad depende del proveedor y algunas versiones pueden tener una introducción diferente.
+- Usa **Descargas → Seleccionar** para borrar copias locales sin quitar canciones de tus playlists. En **Ajustes → Almacenamiento** revisa el espacio por categoría.
+- La barra lateral incluye Historial e Importar música. La campana muestra avisos resumidos que puedes desplegar.
+- **Nextbox Store** está en preparación. La única interfaz general instalada es Nextbox.
 
 ## Empieza a escuchar
 
@@ -14,7 +21,7 @@
 | --- | --- |
 | Instalar Nextbox en tu PC | Abre [Nextbox-Setup.exe](https://github.com/Box-Hibi/Nextbox/releases/latest/download/Nextbox-Setup.exe) y sigue el asistente. |
 | Abrir la aplicación sin instalar | Ejecuta [Nextbox-Portable.exe](https://github.com/Box-Hibi/Nextbox/releases/latest/download/Nextbox-Portable.exe). El motor se prepara durante el primer inicio. |
-| Actualizar desde la 0.20.0, 0.21.0 o 0.21.1 | Abre **Ajustes → Actualizaciones → Buscar actualizaciones** y pulsa **Instalar** en la campana. |
+| Actualizar desde la 0.20.0 hasta la 0.21.2 | Abre **Ajustes → Actualizaciones → Buscar actualizaciones** y pulsa **Instalar** en la campana. |
 | Pasar de Nextbox Prueba a la edición normal | Cierra la prueba y abre el instalador oficial. Ambas ediciones guardan la biblioteca por separado. |
 
 El instalador y el portable comparten la biblioteca de la edición normal. El archivo ZIP de la publicación sirve al actualizador. Los manifiestos de actualización se firman con Ed25519. Los ejecutables de esta versión carecen de certificado Authenticode de Windows.
@@ -31,11 +38,11 @@ El instalador y el portable comparten la biblioteca de la edición normal. El ar
 
 ![Cola de reproducción de Nextbox sobre el reproductor Cristal](docs/imagenes/cola.webp)
 
-## Videoclips en la versión 0.21.2
+## Videoclips en la versión 0.21.3
 
 En el reproductor ampliado, pulsa **Video**. Nextbox busca el clip asociado en YouTube Music y compara el artista y el título con resultados de YouTube. Reconoce variantes con artistas invitados y nombres de álbumes. Si el MP4 falla al abrirse, puede volver a intentarlo hasta 480p.
 
-Si no aparece el video, pulsa **Reintentar** o **Buscar en YouTube**. La búsqueda abre el navegador y pausa la canción. Copia la dirección del video, pégala en Nextbox, pulsa **Usar** y reanuda la reproducción. También puedes arrastrar un MP4 H.264 propio sobre el reproductor. La disponibilidad depende del proveedor y de los componentes multimedia de Windows.
+Si no aparece el video, abre **••• Videos** para ver las coincidencias y elegir otra o repetir la búsqueda. También puedes arrastrar un MP4 H.264 propio sobre el reproductor. La disponibilidad depende del proveedor y de los componentes multimedia de Windows.
 
 ## Atajos
 
@@ -58,4 +65,4 @@ Para reportar un problema, indica la versión, qué hiciste y qué mensaje apare
 
 **Nextbox para Windows · Proyecto original de [Box-Hibi](https://github.com/Box-Hibi).** El reproductor integra trabajo de HikibiBox, Rust, egui, Rodio y Symphonia. El motor emplea NewPipeExtractor y yt-dlp. La interfaz usa DM Sans y Phosphor Icons. La radio utiliza Radio Browser, Natural Earth y NASA GIBS.
 
-El programa se distribuye bajo **[GNU GPLv3](LICENSE)**. Conserva los créditos y distingue las versiones modificadas de la publicación oficial. Consulta las [condiciones de atribución y uso del nombre](NOTICE.md), los [avisos de terceros](bridge/NOTICE.txt) y el [código de la versión 0.21.2](https://github.com/Box-Hibi/Nextbox/tree/windows-0.21.2).
+El programa se distribuye bajo **[GNU GPLv3](LICENSE)**. Conserva los créditos y distingue las versiones modificadas de la publicación oficial. Consulta las [condiciones de atribución y uso del nombre](NOTICE.md), los [avisos de terceros](bridge/NOTICE.txt) y el [código de la versión 0.21.3](https://github.com/Box-Hibi/Nextbox/tree/windows-0.21.3).

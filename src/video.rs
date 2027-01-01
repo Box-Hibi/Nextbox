@@ -5,14 +5,53 @@ type FrameResult = Result<ColorImage, String>;
 #[derive(Clone, PartialEq)]
 pub enum Source {
     File(PathBuf),
-    YouTube(String,u16),
     LocalFirst(PathBuf, Box<Source>),
     Missing(Id),
-    Catalog(String, String, String, String, u16),
+    Catalog(String, String, String, String, u16, u32),
 }
+impl Source {
+    // The audio engine can report duration after video lookup has started.
+    // Updating that hint must not cancel a running search or decoder.
+    fn same_playback(&self, other:&Self)->bool {
+        match (self,other) {
+            (Self::Catalog(id,t,a,c,q,_),Self::Catalog(id2,t2,a2,c2,q2,_)) =>
+                id==id2 && t==t2 && a==a2 && c==c2 && q==q2,
+            (Self::LocalFirst(p,s),Self::LocalFirst(p2,s2)) => p==p2 && s.same_playback(s2),
+            _=>self==other,
+        }
+    }
+}
+
+#[test]
+fn duration_hint_keeps_video_but_quality_and_track_changes_restart_it() {
+    let source=|id:&str,quality,seconds|Source::Catalog(id.into(),"Azul".into(),"Cielo".into(),String::new(),quality,seconds);
+    let first=source("abcdefghijk",720,0);
+    assert!(first.same_playback(&source("abcdefghijk",720,210)));
+    assert!(!first.same_playback(&source("abcdefghijk",480,210)));
+    assert!(!first.same_playback(&source("12345678901",720,210)));
+}
+
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
+struct Clips{
+    items:Vec<catalog::Clip>,
+    selected:Option<String>,
+}
+impl Clips{
+    fn merge(&mut self,batch:&[catalog::Clip]){
+        self.items.extend_from_slice(batch);
+        self.items.sort_by_key(|c|c.0);
+        let mut ids=std::collections::HashSet::new();
+        self.items.retain(|c|ids.insert(c.1.clone()));
+        self.items.truncate(12);
+    }
+}
+type Choices=std::sync::Arc<std::sync::Mutex<Clips>>;
+#[derive(Default)]
 pub struct Video {
+    choices:Choices,
+    retry:Option<Option<String>>,
+    menu_open:bool,
     started: Option<Instant>,
     failed_at: Option<Instant>,
     path: Option<Source>,
@@ -34,20 +73,17 @@ fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error
     let pic = reader.frame(at)?.ok_or("Sin imagen en esta posición")?;
     Ok((reader, pic))
 }
-fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::error::Error>> {
-    if let Source::YouTube(id, quality) = file {
-        return open_clip(id, *quality, stop, at);
-    }
+fn reader(file: &Source, stop: &Stop, at: f32,choices:Choices,manual:Option<String>) -> Result<Session, Box<dyn std::error::Error>> {
     if let Source::LocalFirst(path, fallback) = file {
-        if let Ok((r, pic)) = open_at(path, at) {
+        if manual.is_none() { if let Ok((r, pic)) = open_at(path, at) {
             return Ok((r, pic, None));
-        }
+        }}
         if stop.load(std::sync::atomic::Ordering::Acquire) {
             return Err("cancel".into());
         }
-        return reader(fallback, stop, at);
+        return reader(fallback, stop, at,choices,manual);
     }
-    let Source::Catalog(key, title, artist, channel, quality) = file else {
+    let Source::Catalog(key, title, artist, channel, quality, duration) = file else {
         let Source::File(path) = file else {
             return Err("missing".into());
         };
@@ -55,6 +91,10 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
         return Ok((r, pic, None));
     };
     let begin = Instant::now();
+    if let Some(id)=manual{
+        choices.lock().unwrap().selected=Some(id.clone());
+        return open_clip(&id,*quality,stop,at)
+    }
     let song = catalog::Song {
         id: key.clone(),
         name: title.clone(),
@@ -62,37 +102,53 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
         channel: channel.clone(),
         art: String::new(),
     };
-    let (tx, rx) = mpsc::channel();
-    if catalog::valid_id(key) {
-    let direct = tx.clone();
-    let id = key.clone();
-    thread::spawn(move || {
-        let _ = direct.send(catalog::video_id(&id));
-    });
+    // Fetch metadata concurrently. Only the selected candidate opens a decoder.
+    let (tx, rx) = mpsc::channel::<Vec<catalog::Clip>>();
+    let seconds = *duration;
+    let publish={
+        let list=choices.clone();
+        move |batch:Vec<catalog::Clip>|{
+            if batch.is_empty(){return}
+            list.lock().unwrap().merge(&batch);
+            let _=tx.send(batch);
+        }
+    };
+    if catalog::valid_id(key){
+        let direct=publish.clone();
+        let id=key.clone();
+        let name=title.clone();
+        let by=artist.clone();
+        thread::spawn(move||{
+            if let Some(clip)=catalog::video_id(&id){direct(vec![(0,clip,name,by)]);}
+        });
     }
-    let search = song.clone();
-    let other = tx.clone();
-    thread::spawn(move || {
-        let _ = other.send(catalog::find_video(&search));
-    });
+    let search=song.clone();
+    let other=publish.clone();
+    let signal=stop.clone();
+    thread::spawn(move||other(catalog::find_videos(&search,seconds,&signal)));
+    thread::spawn(move||publish(catalog::youtube_videos(&song,seconds).unwrap_or_default()));
     let cancelled = || stop.load(std::sync::atomic::Ordering::Acquire);
     let mut seen = Vec::new();
+    let mut pending = Vec::new();
+    let mut complete = false;
     let mut failure = "Sin coincidencia de video";
-    // Search YouTube in parallel. A slow first decoder must not delay discovery.
-    thread::spawn(move || {
-        let _ = tx.send(catalog::youtube_video(&song));
-    });
-    while !cancelled() && begin.elapsed() < Duration::from_secs(55) {
-        let candidate = match rx.recv_timeout(Duration::from_millis(150)) {
-            Ok(v) => v,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(_) => break,
-        };
-        let Some(clip) = candidate else { continue };
-        if seen.contains(&clip) || cancelled() {
+    while !cancelled() && seen.len()<5 && begin.elapsed()<Duration::from_secs(26) {
+        for batch in rx.try_iter(){pending.extend(batch)}
+        pending.sort_by_key(|v| v.0);
+        // Briefly prefer the paired clip over an upload from a different channel.
+        if !complete && (pending.is_empty() || (pending[0].0>1 && begin.elapsed()<Duration::from_millis(420))) {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(batch)=>pending.extend(batch),
+                Err(mpsc::RecvTimeoutError::Timeout)=>{},
+                Err(_)=>complete=true,
+            }
             continue;
         }
+        if pending.is_empty() {break}
+        let (_,clip,_,_)=pending.remove(0);
+        if seen.contains(&clip) || cancelled(){continue}
         seen.push(clip.clone());
+        choices.lock().unwrap().selected=Some(clip.clone());
         match open_clip(&clip, *quality, stop, at) {
             Ok(session) => {
                 audio_cache::log("video_imagen", begin, "ok");
@@ -102,7 +158,6 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
                 if [
                     stream::LOGIN,
                     stream::RATE,
-                    stream::RESTRICTED,
                     stream::MISSING,
                 ]
                 .contains(&e.to_string().as_str()) =>
@@ -112,7 +167,7 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
             Err(e) => {
                 failure = match e.to_string().as_str() {
                     stream::OFFLINE => stream::OFFLINE,
-                    stream::DENIED => stream::DENIED,
+                    stream::DENIED | stream::RESTRICTED => stream::DENIED,
                     stream::UNAVAILABLE | stream::FORMAT => "Sin MP4 compatible",
                     _ => "No se pudo abrir el MP4",
                 };
@@ -197,6 +252,49 @@ fn open_link(url: stream::MediaLink, stop: &Stop, at: f32)
     Ok((r, pic, Some(relay)))
 }
 impl Video {
+    pub fn picker(&mut self,ctx:&Context,crystal:bool){
+        let Some(path)=&self.path else{return};
+        if !matches!(path,Source::Catalog(..)|Source::LocalFirst(..)){return}
+        let x=if crystal{-ctx.screen_rect().width()*0.084}else{0.};
+        Area::new("clip-switch".into()).anchor(Align2::CENTER_TOP,vec2(x,17.)).order(Order::Foreground).show(ctx,|ui|{
+            let btn=Button::new(RichText::new(" •••   Videos ").size(14.).color(Color32::WHITE))
+                .fill(Color32::from_black_alpha(167)).corner_radius(17).min_size(vec2(108.,33.));
+            if ui.add(btn).on_hover_text("Elegir otra versión de video").clicked(){self.menu_open=true;}
+        });
+        if !self.menu_open{return}
+        let (items,selected)={let list=self.choices.lock().unwrap();(list.items.clone(),list.selected.clone())};
+        let mut close=false;
+        let popup=Modal::new("clip-choices".into()).frame(view::prefs::surface(ctx)).show(ctx,|ui|{
+            ui.set_width(400.);
+            ui.spacing_mut().item_spacing.y=10.;
+            ui.horizontal(|ui|{
+                ui.heading("Videos de esta canción");
+                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{close=ui.button("Cerrar").clicked();});
+            });
+            ui.weak("El audio y la posición de reproducción se conservan.");
+            if items.is_empty(){
+                if self.frame.is_some(){ui.label("Se está usando el archivo local.");}
+                else if let Some(reason)=&self.error {ui.label(reason);}
+                else{ui.horizontal(|ui|{ui.spinner();ui.label("Buscando versiones…");});}
+            }
+            ScrollArea::vertical().max_height((ctx.screen_rect().height()*0.49).min(380.)).show(ui,|ui|{
+                for (rank,id,title,by) in items {
+                    let kind=match rank {0=>"Vinculado",1|2=>"Videoclip",4=>"Visualizador",5=>"Letra",6=>"En vivo",_=>"Relacionado"};
+                    let label=format!("{}\n{}  ·  {}",title.chars().take(68).collect::<String>(),kind,by.chars().take(48).collect::<String>());
+                    if ui.add_sized([ui.available_width()-8.,58.],SelectableLabel::new(selected.as_ref()==Some(&id),label)).clicked(){
+                        self.retry=Some(Some(id));
+                        close=true;
+                    }
+                }
+            });
+            if view::prefs::action(ui,egui_phosphor::regular::ARROWS_CLOCKWISE,"Buscar de nuevo en automático",false){
+                self.retry=Some(None);
+                close=true;
+            }
+        });
+        if close||popup.should_close(){self.menu_open=false;ctx.request_repaint();}
+        else if self.frame.is_some(){ctx.request_repaint_after(Duration::from_millis(600));}
+    }
     pub fn has_unbound_frame(&self) -> bool {
         self.frame.is_some() && self.path.is_none()
     }
@@ -222,8 +320,17 @@ impl Video {
         self.failed_at = Some(Instant::now());
     }
     pub fn update(&mut self, ctx: &Context, path: Option<&Source>, position: f32) {
-        if self.path.as_ref() != path {
+        let unchanged=match (self.path.as_ref(),path) {
+            (Some(a),Some(b))=>a.same_playback(b),
+            (None,None)=>true,
+            _=>false,
+        };
+        let request=if unchanged {self.retry.take()}else{None};
+        if !unchanged || request.is_some() {
+            let manual=request.flatten();
+            let choices=if manual.is_some(){self.choices.clone()}else{Choices::default()};
             *self = Self::default();
+            self.choices=choices.clone();
             if let Some(source) = path {
                 if matches!(source, Source::Missing(_)) {
                     self.path = Some(source.clone());
@@ -239,7 +346,7 @@ impl Video {
                 let wake = ctx.clone();
                 thread::spawn(move || {
                     let run = || -> Result<(), Box<dyn std::error::Error>> {
-                        let (mut reader, first, _relay) = reader(&file, &stop, position)?;
+                        let (mut reader, first, _relay) = reader(&file, &stop, position,choices,manual)?;
                         if results.send(Ok(first)).is_err() {
                             return Ok(());
                         }
@@ -289,7 +396,7 @@ impl Video {
             && self.error.is_none()
             && self
                 .started
-                .is_some_and(|t| t.elapsed() > Duration::from_secs(60))
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(30))
         {
             self.fail();
             self.error = Some("Tiempo de espera agotado".into());
@@ -678,7 +785,16 @@ fn local_video_and_missing_file_fallback_open_without_a_prompt() {
         Source::LocalFirst(path.clone(), Box::new(Source::Missing(0))),
         Source::LocalFirst(PathBuf::from("absent.mp4"), Box::new(Source::File(path))),
     ] {
-        let (_, pic, _) = reader(&source, &stop, 0.0).unwrap();
+        let (_, pic, _) = reader(&source, &stop, 0.0,Choices::default(),None).unwrap();
         assert_eq!(pic.size, [96,64]);
     }
+}
+
+#[test]
+fn picker_deduplicates_and_keeps_preferred_match(){
+    let mut c=Clips::default();
+    let clip=|rank,id:&str|(rank,id.to_owned(),"Luz".to_owned(),"Mar".to_owned());
+    c.merge(&[clip(6,"a"),clip(2,"b")]);
+    c.merge(&[clip(0,"a")]);
+    assert_eq!(c.items,vec![clip(0,"a"),clip(2,"b")]);
 }

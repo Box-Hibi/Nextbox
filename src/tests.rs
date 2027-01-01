@@ -821,3 +821,21 @@ fn likes_sort_and_removal() {
     a.like(0);
     assert_eq!(a.visible, [0, 2, 3]);
 }
+
+#[test]
+fn offline_artist_uses_only_known_matches() {
+    let dir=Temp::new();
+    let ctx=Context::default();
+    let mut app=sample(&ctx,&dir,0);
+    app.online.started=true;
+    app.online.failed=true;
+    app.online.feed=catalog::Feed::Artist(String::new(),"Azul".into());
+    app.page=Page::Online;
+    for (i,artist) in ["Otro","Azul"].into_iter().enumerate() {
+        app.db.register(&catalog::Song{id:format!("{i:011}"),name:"Norte".into(),artist:artist.into(),channel:String::new(),art:String::new()});
+    }
+    let _=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(850.,545.))),..Default::default()},|c|app.window(c));
+    assert_eq!(app.online.songs.len(),1);
+    assert_eq!(app.online.songs[0].artist,"Azul");
+    assert_eq!(app.online.profile.as_ref().unwrap().name,"Azul");
+}

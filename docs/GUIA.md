@@ -2,7 +2,7 @@
 
 Ajustes → Sonido → Reproducción más rápida permite precargar hasta 64 KiB comprimidos de la próxima canción. El modo normal se conserva por defecto. Para Connect usa la beta Android 36 con QR o código de seis dígitos. Para la beta 35 y anteriores activa el QR de compatibilidad.
 
-Nextbox 0.21.2 para Windows 10 y 11 de 64 bits. El instalador conserva la biblioteca de la versión normal. La edición de prueba mantiene sus datos por separado.
+Nextbox 0.21.3 para Windows 10 y 11 de 64 bits. El instalador conserva la biblioteca de la versión normal. La edición de prueba mantiene sus datos por separado.
 
 ## Instalación
 
@@ -12,7 +12,7 @@ Si usas Nextbox 0.20.0 o 0.21.0, abre Ajustes → Actualizaciones → Buscar act
 
 **Controles de Windows**. Reproduce una canción y abre el panel multimedia con Win+A. Comprueba el título, el artista, la portada, la posición y la pausa con Nextbox minimizado. Los widgets deben admitir sesiones multimedia de Windows (SMTC).
 
-**Videoclips**. El reproductor busca el video asociado y comprueba el formato MP4 H.264. Al entrar en Video o cambiar de pista, la búsqueda es automática. Se respeta el área visible del fotograma. Para canciones locales se prioriza el MP4 asociado. Si falta y abres Video, se buscan coincidencias por título y artista en línea. Puedes arrastrar tu propio MP4 al reproductor ampliado. La disponibilidad de cada clip depende del proveedor. Si falla la carga, pulsa Reintentar o Buscar en YouTube. Esta última opción abre el navegador y pausa la música. Copia el enlace del video, pégalo en Nextbox, pulsa Usar y reanuda la canción. La elección dura hasta cambiar de pista.
+**Videoclips**. El reproductor busca el video asociado y comprueba el formato MP4 H.264. Al entrar en Video o cambiar de pista, la búsqueda es automática. Se respeta el área visible del fotograma. Para canciones locales se prioriza el MP4 asociado. Si falta y abres Video, se buscan coincidencias por título y artista en línea. Puedes arrastrar tu propio MP4 al reproductor ampliado. La disponibilidad de cada clip depende del proveedor. En **••• Videos**, elige una coincidencia o vuelve a buscar sin salir de Nextbox.
 
 En **Ajustes → Discord**, vincula la sesión de Discord de escritorio y comprueba el avatar, el nombre y el usuario. Puedes mantener la conexión sin compartir música. Al pausar o desactivar el interruptor se solicita retirar la actividad. El indicador «Discord aceptó la actividad» confirma la respuesta de Discord para la canción actual. La visibilidad para otras personas depende de tus ajustes de privacidad en Discord. La foto se obtiene del CDN de Discord. Tras recibir la identidad desde la aplicación de escritorio, Nextbox conserva el último perfil y su imagen en este equipo con la protección de Windows (DPAPI). Si Discord se cierra, el perfil aparece sin conexión. Desvincular elimina esta copia. Si nunca se recibió una identidad, abre Discord de escritorio con tu sesión iniciada y pulsa Reintentar. Para [reportar errores](https://discord.gg/4eFGkYukW4) no hace falta vincular la cuenta.
 
