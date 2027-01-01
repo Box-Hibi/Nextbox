@@ -1,0 +1,27 @@
+name: Interfaz Rust · Windows
+on:
+  push:
+    branches: [interfaz-rust]
+permissions:
+  contents: read
+concurrency:
+  group: nextbox-interfaz-rust
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: interfaz-rust-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            interfaz-rust-${{ hashFiles('Cargo.lock') }}-
+            connect-v2-windows-
+      - run: cargo test --release --locked
