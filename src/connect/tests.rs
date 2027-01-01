@@ -203,6 +203,7 @@ fn two_way_playlists_large_atomic_and_private() {
         )
     };
     let mut p = json!({"name":"Móvil","tracks":(0..780).map(|i|json!({"source":"youtube","trackId":format!("{i:011}"),"title":format!("Fila {i}"),"artist":"Ejemplo","durationMs":5000})).collect::<Vec<_>>()});
+    p["tracks"][0]["cover"]=json!("https://lh3.googleusercontent.com/picture");
     let mut bad = p.clone();
     bad["tracks"][779]["trackId"] = json!("../bad");
     assert!(a.command_v2(&call("savePlaylist", bad)).is_err());
@@ -219,6 +220,7 @@ fn two_way_playlists_large_atomic_and_private() {
     assert_eq!(last["tracks"][79]["title"], "Fila 779");
     a.command_v2(&call("addToQueue", p.clone())).unwrap();
     assert_eq!(a.state_v2()["queueCount"], 780);
+    assert_eq!(a.state_v2()["queue"][0]["cover"],"https://lh3.googleusercontent.com/picture");
     assert_eq!(a.state_v2()["queue"].as_array().unwrap().len(), 100);
     a.command_v2(&call("removeFromQueue", json!({"index":5})))
         .unwrap();

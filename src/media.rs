@@ -241,7 +241,7 @@ impl Cache {
                             task = next;
                             continue 'update;
                         }
-                        let photo = if let Some(url) = remote {
+                        let photo = if let Some(ref url) = remote {
                             catalog::agent().ok().and_then(|a| {
                                 catalog::cached_cover(&a, &url, if thumbs { 88 } else { 384 })
                             })
@@ -252,7 +252,7 @@ impl Cache {
                             if results
                                 .send(ResultItem {
                                     #[cfg(windows)]
-                                    shell: None,
+                                    shell: if remote.is_none() {photo.as_ref().and_then(crate::smtc::image)} else {None},
                                     epoch,
                                     key,
                                     photo,

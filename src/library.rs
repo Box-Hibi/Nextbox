@@ -157,6 +157,11 @@ impl Library {
                 id
             });
         let mut record = song.clone();
+        if crate::catalog::album_picture(&record.art).is_none() {
+            if let Some(known)=self.remote.get(&id).filter(|old|crate::catalog::album_picture(&old.art).is_some()){
+                record.art.clone_from(&known.art);
+            }
+        }
         if crate::catalog::is_credit(&record.artist) {
             self.tracks[id].artist.clone_from(&record.artist);
         } else if crate::catalog::is_credit(&self.tracks[id].artist) {

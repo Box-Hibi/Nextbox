@@ -36,7 +36,7 @@ impl App {
             return Value::Null;
         };
         let s = self.db.remote.get(&i);
-        let cover = s.map(|s| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", s.id));
+        let cover = s.map(|s| catalog::connected_art(&s.id,&s.art));
         json!({"source":if s.is_some(){"youtube"}else{"local"},"trackId":s.map_or_else(||i.to_string(),|s|s.id.clone()),
             "title":t.title.chars().take(180).collect::<String>(),"artist":t.artist.chars().take(140).collect::<String>(),"cover":cover,"durationMs":t.seconds.saturating_mul(1000)})
     }
@@ -57,15 +57,30 @@ impl App {
         } else {
             track["durationMs"].as_u64().unwrap_or(0)
         };
+        // Keep the playing song in the snapshot even after a long playlist advances.
+        let start=n.id.map_or(0, |_|if n.index>=100 {n.index} else {0});
+        #[cfg(windows)]
+        let mut budget=96*1024usize;
         let q: Vec<_> = self
             .queue
             .iter()
+            .skip(start)
             .take(100)
-            .map(|&i| self.describe(i))
+            .map(|&i| {
+                let mut row=self.describe(i);
+                #[cfg(windows)]
+                if !self.db.remote.contains_key(&i) {
+                    if let Some(pic)=self.thumbnails.items.get(&i).and_then(|a|a.shell.as_ref()).filter(|c|c.jpeg.len()<=budget.min(8192)){
+                        budget-=pic.jpeg.len();
+                        row["cover"]=json!(format!("data:image/jpeg;base64,{}",base64::engine::general_purpose::STANDARD.encode(&pic.jpeg)));
+                    }
+                }
+                row
+            })
             .collect();
         json!({"track":track,"playing":n.playing,"loading":n.loading,"positionMs":(n.pos*1000.) as u64,"durationMs":duration,
             "volume":if self.muted{0}else{(self.db.volume()*100.).round() as u32},"shuffle":self.connect.ordered.is_some(),"repeat":match self.repeat{Repeat::Off=>"off",Repeat::One=>"one",Repeat::All=>"all"},
-            "queue":q,"queueCount":self.queue.len(),"index":n.id.map(|_|n.index),"playbackError":n.error.is_some()})
+            "queue":q,"queueCount":self.queue.len(),"queueOffset":start,"index":n.id.map(|_|n.index-start),"playbackError":n.error.is_some()})
     }
     fn parse_row(&self, v: &Value) -> R<Row> {
         let id = string(&v["trackId"], 32)?;
@@ -100,7 +115,7 @@ impl App {
                 name: title.into(),
                 artist: artist.into(),
                 channel: String::new(),
-                art: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+                art: catalog::connected_art(id,v["cover"].as_str().unwrap_or("")),
             },
             (ms as u64 + 500) / 1000,
         ))

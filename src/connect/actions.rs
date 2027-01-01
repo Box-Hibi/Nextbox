@@ -43,7 +43,7 @@ fn track(v: &Value) -> Option<(Song, u64)> {
     }
     Some((
         Song {
-            art: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+            art: catalog::connected_art(&id,v["cover"].as_str().unwrap_or("")),
             id,
             name,
             artist,
@@ -77,14 +77,15 @@ impl App {
             .id
             .and_then(|i| self.db.remote.get(&i))
             .filter(|s| catalog::valid_id(&s.id))
-            .map(|s| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", s.id));
+            .map(|s| catalog::connected_art(&s.id,&s.art));
         let queue: Vec<_> = self
             .queue
             .iter()
             .skip(if now.id.is_some() { now.index + 1 } else { 0 })
             .take(100)
-            .filter_map(|&i| self.db.tracks.get(i))
-            .map(|t| json!({"title":cut(&t.title),"artist":cut(&t.artist)}))
+            .filter_map(|&i| self.db.tracks.get(i).map(|t|(i,t)))
+            .map(|(i,t)| json!({"title":cut(&t.title),"artist":cut(&t.artist),
+                "trackId":self.db.remote.get(&i).map(|s|&s.id)}))
             .collect();
         json!({"type":"state","title":now.live.as_deref().or(t.map(|t|t.title.as_str())).map(cut).unwrap_or_default(),"artist":t.map(|t|cut(&t.artist)).unwrap_or_default(),"cover":cover.unwrap_or_default(),"playing":now.playing,"positionMs":(now.pos*1000.)as u64,"durationMs":(now.duration*1000.)as u64,"volume":if self.muted{0}else{(self.db.volume()*100.).round()as u32},"shuffle":self.connect.ordered.is_some(),"repeat":self.repeat!=Repeat::Off,"queue":queue}).to_string()
     }

@@ -768,9 +768,57 @@ fn load(a: &ureq::Agent, feed: &Feed, version: &mut String) -> Fallible<PageData
 pub fn cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
     cached_cover(a, url, 384)
 }
+// Connect sends the album picture, never a file path or an arbitrary network location.
+pub(crate) fn album_picture(value: &str) -> Option<&str> {
+    if value.len()>700 || value.chars().any(char::is_control) {return None}
+    let u=url::Url::parse(value).ok()?;
+    (u.scheme()=="https" && u.username().is_empty() && u.password().is_none()
+        && u.port().is_none() && u.query().is_none() && u.fragment().is_none()
+        && matches!(u.host_str()?, "lh3.googleusercontent.com"|"yt3.googleusercontent.com"|"yt3.ggpht.com")
+        && u.path().len()>1).then_some(value)
+}
+pub(crate) fn connected_art(id:&str, value:&str)->String {
+    album_picture(value).map(str::to_owned)
+        .unwrap_or_else(||format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
+}
+fn video_tile(url:&str)->bool{
+    url.starts_with("https://i.ytimg.com/vi/") && url.ends_with("/hqdefault.jpg")
+}
+fn unframe(source:image::DynamicImage,url:&str)->image::DynamicImage{
+    let (w,h)=(source.width(),source.height());
+    // The 4:3 thumbnail holds a 16:9 frame, often itself a pillarboxed square.
+    if !video_tile(url)||w<120||w*3!=h*4{return source}
+    let rgb=source.to_rgb8();
+    let dark=|y:u32|(1..20).filter(|&k| rgb.get_pixel(w*k/20,y).0.iter().all(|&v|v<30)).count()>=18;
+    if ![h/30,h/11,h-1-h/30,h-1-h/11].into_iter().all(dark){return source}
+    let size=(w*9/16).saturating_sub(2).max(1);
+    source.crop_imm((w-size)/2,(h-size)/2,size,size)
+}
+
+#[cfg(test)]
+mod connected_art_tests{
+    use super::*;
+    #[test]
+    fn crop_only_letterboxed_video_thumbnails(){
+        let url=connected_art("abcdefghijk","file:///private");
+        assert_eq!(url,"https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg");
+        assert_eq!(connected_art("abcdefghijk","https://lh3.googleusercontent.com/album"),"https://lh3.googleusercontent.com/album");
+        assert!(album_picture("https://lh3.googleusercontent.com.evil.invalid/cover").is_none());
+        let rgb=image::RgbImage::from_fn(480,360,|x,y|image::Rgb(if !(45..315).contains(&y){[0,0,0]}else if !(105..375).contains(&x){[90,60,10]}else{[200,150,50]}));
+        let img=image::DynamicImage::ImageRgb8(rgb);
+        assert_eq!(unframe(img.clone(),"https://lh3.googleusercontent.com/cover").width(),480);
+        let tile=unframe(img,&url);
+        assert_eq!(tile.width(),tile.height());
+        assert!(tile.to_rgb8().pixels().all(|p|p.0==[200,150,50]));
+        let plain=image::RgbImage::from_pixel(480,360,image::Rgb([120,100,20]));
+        assert_eq!(unframe(image::DynamicImage::ImageRgb8(plain),&url).width(),480);
+    }
+}
 pub fn cached_cover(a: &ureq::Agent, url: &str, side: u32) -> Option<ColorImage> {
     let epoch = crate::storage::generation();
-    let path = crate::storage::artwork(url);
+    // Old square cache files may contain the baked-in bars.
+    let path = if video_tile(url) {crate::storage::artwork(&format!("square-v2:{url}"))}
+        else {crate::storage::artwork(url)};
     if let Some(img) = path.as_deref().and_then(|p| crate::storage::read(p, side)) {
         return Some(img);
     }
@@ -819,7 +867,7 @@ fn read_cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
     limits.max_image_height = Some(2048);
     limits.max_alloc = Some(16 << 20);
     reader.limits(limits);
-    let source = reader.decode().ok()?;
+    let source = unframe(reader.decode().ok()?,url);
     let side = source.width().min(source.height()).clamp(1, 384);
     let img = source
         .resize_to_fill(side, side, image::imageops::FilterType::Triangle)
