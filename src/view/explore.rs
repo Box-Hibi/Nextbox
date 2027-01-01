@@ -68,7 +68,7 @@ pub(super) fn counter(s: &str) -> String {
     }
 }
 impl App {
-    fn prepare_player(&self, res: &Response) {
+    pub(super) fn prepare_player(&self, res: &Response) {
         // Load the runtime only. Hover must never start a stream or query a track.
         if !cfg!(test) && res.hovered() && !self.now.playing && !self.now.loading {
             let now = Instant::now();
@@ -491,6 +491,38 @@ impl App {
                     }
                 } else {
                     top += 12.;
+                }
+                if self.db.interface == "orbita" && w >= 495. {
+                    if let Feed::Search(query) = &self.online.feed {
+                        let candidate = self.online.songs.iter().find(|s| {
+                            !s.artist.is_empty() && s.artist.eq_ignore_ascii_case(query.trim())
+                        }).or_else(|| self.online.songs.iter().find(|s| !s.artist.trim().is_empty()));
+                        if let Some(song) = candidate {
+                            let (key, name, song_id) = (song.channel.clone(), song.artist.clone(), song.id.clone());
+                            let span = (w * 0.35).min(340.);
+                            let card = rect(x, top, span, 169.);
+                            if ui.is_rect_visible(card) {
+                                let link = hit(ui, card, Sense::click()).on_hover_text("Abrir ficha del artista");
+                                block(ui, card, 16, glass::white(if link.hovered() { 28 } else { 15 }));
+                                let face = self.online.request_face(&key, &name);
+                                let img = self.online.portraits.get(&face)
+                                    .or_else(|| self.online.pics.get(&song_id));
+                                face_tile(ui, Rect::from_center_size(card.center() - vec2(0., 22.), Vec2::splat(92.)), img, &name);
+                                caption(ui, rect(x + 9., top + 114., span - 18., 24.), &name, WHITE);
+                                center(ui, pos2(card.center().x, top + 149.), "Artista", 13., DIM);
+                                if link.clicked() { artist = Some(Some(Feed::Artist(key, name))); }
+                            }
+                            for (k, i) in order.drain(..count.min(3)).enumerate() {
+                                let row = rect(x + span + 14., top + k as f32 * 57., w - span - 14., 55.);
+                                if ui.is_rect_visible(row) { action = action.or(self.song_line(ui, row, i)); }
+                            }
+                            top += 196.;
+                            if !order.is_empty() {
+                                title(ui, x, top, "Más canciones", 20., WHITE, w);
+                                top += 27.;
+                            }
+                        }
+                    }
                 }
                 if home || self.desk.all || matches!(self.online.feed, Feed::Search(_)) {
                     let cols = ((w + 18.) / 166.).round().clamp(3., 11.) as usize;

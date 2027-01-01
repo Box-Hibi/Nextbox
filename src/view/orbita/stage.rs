@@ -101,6 +101,20 @@ impl App {
         let art=self.texture(id).or(self.art.as_ref()).cloned();
         let duration=if self.now.duration>0.{self.now.duration}else{self.db.tracks[id].seconds as f32};
         let pos=(self.now.pos/duration.max(1.)).clamp(0.,1.);
+        let artist=self.db.tracks[id].artist.clone();
+        let name=self.db.tracks[id].title.clone();
+        let (now, input) = ui.input(|i| (i.time, !i.events.is_empty() || i.pointer.any_down()));
+        let last = ui.ctx().data_mut(|data| {
+            let last = data.get_temp_mut_or_insert_with("orbita-controls".into(), || now);
+            if input || !cinema || !self.now.playing || self.scene.settings || self.desk.queue_open {
+                *last = now;
+            }
+            *last
+        });
+        if cinema && now - last > 3. {
+            self.orbit_cinema(ui,id,r,art.as_ref(),color,&name,&artist,true);
+            return;
+        }
         if btn(ui,36.,34.,ic::CARET_DOWN,"Volver · Esc",WHITE){self.gallery.open=false;}
         if btn(ui,79.,34.,ic::PICTURE_IN_PICTURE,"Minirreproductor",white(212)){self.desk.mini=true;}
         let x=w*0.5-163.;
@@ -121,10 +135,8 @@ impl App {
         if btn(ui,w-121.,34.,ic::FADERS_HORIZONTAL,"Ecualizador",WHITE){self.scene.settings=true;self.desk.section=3;}
         if btn(ui,w-79.,34.,ic::QUEUE,"Cola",WHITE){self.show_queue()}
         if btn(ui,w-36.,34.,ic::GEAR_SIX,"Apariencia",WHITE){self.scene.settings=true;self.desk.section=1;}
-        let artist=self.db.tracks[id].artist.clone();
-        let name=self.db.tracks[id].title.clone();
         if cinema {
-            self.orbit_cinema(ui,id,r,art.as_ref(),color,&name,&artist);
+            self.orbit_cinema(ui,id,r,art.as_ref(),color,&name,&artist,false);
             self.orbit_transport(ui,id,w*0.5,h-58.,(w*0.39).clamp(292.,510.),duration,pos,true,color);
             return;
         }
@@ -286,10 +298,10 @@ impl App {
         }
     }
 
-    fn orbit_cinema(&mut self,ui:&mut Ui,id:Id,r:Rect,img:Option<&TextureHandle>,color:Color32,name:&str,artist:&str){
+    fn orbit_cinema(&mut self,ui:&mut Ui,id:Id,r:Rect,img:Option<&TextureHandle>,color:Color32,name:&str,artist:&str,immersive:bool){
         let index=self.db.cinema_style as usize%SCENES.len();
         let w=r.width();
-        let body=r.shrink2(vec2(29.,0.)).with_min_y(74.).with_max_y(r.bottom()-89.);
+        let body=if immersive {r} else {r.shrink2(vec2(29.,0.)).with_min_y(74.).with_max_y(r.bottom()-89.)};
         let c=body.center();
         let d=body.height().min(w*0.54);
         let mut lines=body.shrink2(vec2(w*0.092,12.));
@@ -322,6 +334,7 @@ impl App {
             _=>{art(body,76,5);lines=body.shrink2(vec2(48.,12.)).with_min_y(c.y-0.10*d);}
         }
         self.orbit_lines(ui,id,lines,color,Some(index));
+        if immersive {return}
         let y=r.bottom()-45.;
         title(ui,27.,y-10.,name,15.,WHITE,w*0.25);
         title(ui,27.,y+11.,artist,13.,white(168),w*0.25);

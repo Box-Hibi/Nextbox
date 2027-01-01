@@ -3059,7 +3059,7 @@ impl App {
                     .clicked()
                 {
                     if self.db.interface=="orbita" {self.db.orbit_stage=0;}
-                self.custom_mode(gallery::Mode::Lyrics);
+                    self.custom_mode(gallery::Mode::Lyrics);
                     self.gallery.open = true;
                     self.changed();
                 }

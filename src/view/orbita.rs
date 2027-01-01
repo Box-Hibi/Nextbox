@@ -76,8 +76,13 @@ fn poster(ui:&Ui,r:Rect,index:usize,artist:&str,lift:f32) {
     let mut m=Mesh::default();
     let n=14u32;
     for j in 0..=n {
-        let v=j as f32/n as f32;
+        // Cluster the end rows around each corner to follow the rounded rim.
+        let edge = j.min(n-j);
         let radius=10.;
+        let v = if edge <= 3 {
+            let distance = radius * (1. - (edge as f32 * std::f32::consts::FRAC_PI_6).cos()) / r.height();
+            if j < n/2 {distance} else {1.-distance}
+        } else { (j - 2) as f32 / (n - 4) as f32 };
         let dy=(radius-v.min(1.-v)*r.height()).max(0.);
         let cut=radius-(radius*radius-dy*dy).sqrt();
         for i in 0..=n{
@@ -92,10 +97,23 @@ fn poster(ui:&Ui,r:Rect,index:usize,artist:&str,lift:f32) {
         }
     }
     ui.painter().add(m);
+    for line in 0..13 {
+        let t = line as f32 / 12.;
+        let points = (0..=32).map(|i| {
+            let u = i as f32 / 32.;
+            let phase = index as f32 * 1.7 + u * 5. + t * 1.35 + lift * 0.24;
+            let v = 0.30 + (t - 0.5) * 0.17 + phase.sin() * (0.07 + 0.035 * t);
+            r.min + r.size() * vec2(u, v)
+        }).collect::<Vec<_>>();
+        ui.painter().add(Shape::line(points, Stroke::new(0.85, white(30 + line * 2))));
+    }
     prefs::rim(ui,r,10,white(38));
     let x=r.left()+13.;
     let w=r.width()-26.;
-    glyph(ui,pos2(x+8.,r.top()+19.),ic::WAVEFORM,16.,WHITE);
+    for (i,h) in [3.,6.,4.,7.,2.].into_iter().enumerate(){
+        let p=pos2(x+2.+3.*i as f32,r.top()+19.);
+        ui.painter().line_segment([p-vec2(0.,h),p+vec2(0.,h)],Stroke::new(1.6,WHITE));
+    }
     title(ui,x+22.,r.top()+19.,"Nextbox",11.,white(228),w-19.);
     let size=(w*0.26).clamp(21.,43.);
     title(ui,x,r.center().y-2.,&format!("Mix {:02}",index+1),size,WHITE,w);
@@ -125,11 +143,11 @@ pub(super) fn page(app:&mut App,ui:&mut Ui,r:Rect) {
         let mut y=start+32.;
         let greeting=match chrono::Local::now().hour(){6..=11=>"Buenos días",12..=18=>"Buenas tardes",_=>"Buenas noches"};
         let label=if app.db.nickname.trim().is_empty(){greeting.to_owned()}else{format!("{}, {}",greeting,app.db.nickname.trim())};
-        title(ui,x,y,&label,if w>690.{30.}else{23.},WHITE,w-if w>625.{306.}else{171.});
-        if w>625.&&button(ui,rect(end-294.,y-16.,121.,32.),ic::LINK,"Importar",false){
+        title(ui,x,y,&label,if w>690.{30.}else{23.},WHITE,w-if w>625.{352.}else{217.});
+        if w>625.&&button(ui,rect(end-340.,y-16.,121.,32.),ic::LINK,"Importar",false){
             app.desk.importer.open=true;app.desk.filter.clear();
         }
-        if button(ui,rect(end-160.,y-16.,114.,32.),ic::CHART_LINE_UP,&format!("Top {}",catalog::region_name(&app.db.region)),false) {
+        if button(ui,rect(end-206.,y-16.,160.,32.),ic::CHART_LINE_UP,&format!("Top {}",if catalog::region_name(&app.db.region).chars().count()>11 {app.db.region.as_str()}else{catalog::region_name(&app.db.region)}),false) {
             go=Some(Feed::Charts(app.db.region.clone()))
         }
         if btn(ui,end-16.,y,ic::ARROW_CLOCKWISE,"Actualizar",DIM){app.online.request(Feed::Home)}
@@ -142,6 +160,7 @@ pub(super) fn page(app:&mut App,ui:&mut Ui,r:Rect) {
             let b=rect(x+pitch*(i%cols) as f32,y+60.*(i/cols) as f32,pitch-10.,52.);
             if !ui.is_rect_visible(b){continue}
             let resp=hit(ui,b,Sense::click());
+            app.prepare_player(&resp);
             block(ui,b,11,white(if resp.hovered(){36}else{16}));
             picture(ui,Rect::from_min_size(b.min,Vec2::splat(52.)),app.online.pics.get(&s.id),10);
             title(ui,b.left()+65.,b.center().y-9.,&s.name,15.,WHITE,b.width()-101.);
@@ -193,7 +212,11 @@ pub(super) fn page(app:&mut App,ui:&mut Ui,r:Rect) {
     if let Some((i,a))=action{app.song_action(i,a)}
     if let Some(f)=go{app.feed(f)}
     if all {
-        let previous=app.location();app.desk.back.push(previous);app.desk.forward.clear();app.desk.all=true;
+        let previous=app.location();
+        if app.desk.back.len()>=64 { app.desk.back.remove(0); }
+        app.desk.back.push(previous);
+        app.desk.forward.clear();
+        app.desk.all=true;
     }
 }
 

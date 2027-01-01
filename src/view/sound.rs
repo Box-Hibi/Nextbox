@@ -38,6 +38,10 @@ impl App {
             ("Graves", [6, 5, 4, 1, 0, -1, 0, 1, 1]),
             ("Voz", [-4, -3, -2, 1, 3, 4, 3, 1, 0]),
             ("Brillo", [0, 0, 0, -1, 0, 1, 3, 4, 5]),
+            ("Rock", [4, 3, 2, 0, -2, -1, 2, 3, 4]),
+            ("Pop", [-1, 1, 2, 3, 2, 1, 0, 1, 2]),
+            ("Jazz", [2, 2, 1, 0, -1, 1, 2, 3, 2]),
+            ("Dance", [5, 4, 2, 0, -2, 0, 2, 3, 3]),
         ]
         .into_iter()
         .enumerate()
@@ -45,8 +49,8 @@ impl App {
             if prefs::key(
                 ui,
                 rect(
-                    head.left() + k as f32 * (width + 8.) / 4.,
-                    row.bottom() + 10.,
+                    head.left() + (k % 4) as f32 * (width + 8.) / 4.,
+                    row.bottom() + 10. + (k / 4) as f32 * 34.,
                     (width - 24.) / 4.,
                     27.,
                 ),
@@ -58,7 +62,7 @@ impl App {
                 eq.on = true
             }
         }
-        ui.add_space(38.);
+        ui.add_space(72.);
         let r = ui.allocate_exact_size(vec2(width, 199.), Sense::hover()).0;
         block(ui, r, 14, Color32::from_rgb(23, 30, 39));
         let y = r.center().y;

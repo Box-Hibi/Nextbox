@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: nextbox-interfaz-rust
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   windows:
     runs-on: windows-latest
@@ -61,6 +61,29 @@ jobs:
           cargo build --release --locked --features portable
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item target/release/nextbox.exe Nextbox-Portable.exe
+      - name: Comprobar la apertura de la ventana desde el EXE portátil
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath "$PWD/Nextbox-Portable.exe" -PassThru
+          try {
+            for ($n = 0; $n -lt 60; $n++) {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw "Nextbox terminó con código $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne 0 -and $app.Responding) { break }
+            }
+            Start-Sleep -Seconds 3
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding -or $app.MainWindowHandle -eq 0) {
+              throw "No se encontró una ventana activa de Nextbox"
+            }
+            Write-Output "Ventana activa de Nextbox verificada."
+          } finally {
+            if (!$app.HasExited) {
+              $null = $app.CloseMainWindow()
+              if (!$app.WaitForExit(8000)) { $app.Kill() }
+            }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Nextbox-Orbita-Windows-x64

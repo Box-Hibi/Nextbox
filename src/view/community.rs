@@ -113,8 +113,14 @@ impl App {
             let header=band(ui,58.);
             Image::new(&self.logo).paint_at(ui,Rect::from_center_size(header.left_center()+vec2(23.,0.),Vec2::splat(46.)));
             title(ui,header.left()+60.,header.center().y-12.,"NEXTBOX PARA WINDOWS",12.,accent(),320.);
-            title(ui,header.left()+60.,header.center().y+12.,"Te damos la bienvenida",24.,WHITE,320.);
-            ui.label(RichText::new("Para recibir nuevas versiones, abre Ajustes → Actualizaciones. Puedes consultar las novedades en la campana.").size(16.));
+            if env!("CARGO_PKG_VERSION_PRE").starts_with("orbita") {
+                title(ui,header.left()+60.,header.center().y+12.,"Prueba de Órbita",24.,WHITE,320.);
+                ui.label(RichText::new("Reproduce una canción y pulsa F11 para elegir Portada, Vinilo o Cine. En Ajustes → Apariencia puedes volver a Nextbox.").size(16.));
+                ui.weak("Esta prueba guarda su propia biblioteca y no se actualiza automáticamente.");
+            } else {
+                title(ui,header.left()+60.,header.center().y+12.,"Te damos la bienvenida",24.,WHITE,320.);
+                ui.label(RichText::new("Para recibir nuevas versiones, abre Ajustes → Actualizaciones. Puedes consultar las novedades en la campana.").size(16.));
+            }
             ui.label(RichText::new("Si encuentras un error, cuéntanos qué pasó en nuestro servidor de Discord. También puedes abrirlo desde Ajustes.").color(DIM).size(15.));
             if report(ui){ self.open_invite(ctx); }
             let r=band(ui,42.);
