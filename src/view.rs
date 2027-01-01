@@ -591,6 +591,10 @@ impl App {
         self.restore(to);
     }
     fn restore(&mut self, Location(page, feed, all): Location) {
+        if self.page!=page {
+            self.desk.selected=None;
+            self.desk.delete_copies=None;
+        }
         self.desk.all = all;
         if page == Page::Online {
             self.online.input = if let Feed::Search(q) = &feed {
@@ -1920,7 +1924,8 @@ impl App {
             self.changed();
         }
         if !small {
-            title(ui, x + 46., y + 17., "Biblioteca", 17., WHITE, w - 55.);
+            title(ui, x + 46., y + 17., "Biblioteca", 17., WHITE, w - 84.);
+            if btn(ui,right-18.,y+17.,ic::CLOCK_COUNTER_CLOCKWISE,"Historial",DIM){self.go(Page::History);}
         }
         let mut scroll = panel(ui, r.with_min_y(y + 46.));
         ScrollArea::vertical()
@@ -1935,7 +1940,7 @@ impl App {
                     (Page::Artists, "Artistas", ic::MICROPHONE_STAGE),
                     (Page::Likes, "Favoritas", ic::HEART),
                     (Page::Downloads, "Descargas", ic::DOWNLOAD),
-                    (Page::History, "Historial", ic::CLOCK_COUNTER_CLOCKWISE),
+
                 ] {
                     let pitch = if r.height() < 470. { 34. } else { 42. };
                     let row = rect(x, top, w, pitch - 2.);
@@ -2000,6 +2005,8 @@ impl App {
                 block(ui, rect(x + 6., top + 3., w - 12., 1.), 0, glass::white(27));
                 top += if r.height() < 470. { 6. } else { 20. };
                 if small {
+                    if btn(ui,x+20.,top+18.,ic::CLOCK_COUNTER_CLOCKWISE,"Historial",if self.page==Page::History{accent()}else{DIM}){self.go(Page::History);}
+                    top+=40.;
                     if btn(ui,x+20.,top+18.,ic::LINK,"Importar música",DIM){self.desk.importer.open=true;self.desk.filter.clear();}
                     top+=40.;
                 }
@@ -4022,4 +4029,34 @@ fn artist_link_in_side_panel_preserves_current_track() {
     assert!(app.online.feed == Feed::Artist("UCtest".into(), "Marea".into()));
     assert_eq!(app.now.id, Some(id));
     assert_eq!(app.queue, [id]);
+}
+
+#[test]
+fn downloads_select_visible_only_and_confirm(){
+    let ctx=Context::default();
+    let mut app=App::new(&ctx,None,vec![]);
+    for n in 0..3{
+        let id=app.db.register(&catalog::Song{id:format!("{n:011}"),name:format!("Tema {n}"),artist:"Mar".into(),channel:String::new(),art:String::new()});
+        app.db.offline.insert(id);
+    }
+    app.go(Page::Downloads);
+    app.query="Tema 1".into();
+    app.filter();
+    let mut draw=|app:&mut App,events|{
+        let _=ctx.run(RawInput{screen_rect:Some(rect(0.,0.,850.,545.)),events,..Default::default()},|ctx|{
+            CentralPanel::default().show(ctx,|ui|app.collection(ui,rect(232.,64.,610.,397.)));
+        });
+    };
+    draw(&mut app,vec![]);
+    for pos in [pos2(806.,211.),pos2(292.,260.),pos2(410.,260.)]{
+        draw(&mut app,vec![Event::PointerMoved(pos)]);
+        for pressed in [true,false]{
+            draw(&mut app,vec![Event::PointerMoved(pos),Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE}]);
+        }
+    }
+    assert_eq!(app.desk.delete_copies.as_ref(),Some(&app.visible));
+    assert_eq!(app.visible.len(),1);
+    assert_eq!(app.db.offline.len(),3);
+    app.go(Page::Likes);
+    assert!(app.desk.selected.is_none() && app.desk.delete_copies.is_none());
 }
