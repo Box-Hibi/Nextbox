@@ -830,6 +830,8 @@ fn onda_optional_layouts() {
     assert!(!app.db.onda);
     app.db.onda=true;
     app.db.reduce_motion=true;
+    motion::reduced(&ctx,true);
+    app.db.player.select(gallery::Style::Desktop);
     app.db.tracks[0].title="Horizonte".into();
     app.db.tracks[0].artist="Costa Norte".into();
     app.online.started=true;
@@ -875,6 +877,7 @@ fn onda_optional_layouts() {
                     _=>app.window(c)
                 }
             });
+            if name=="letras" {assert!(app.gallery.video.badge(&ctx).is_none());}
             assert!(out.shapes.len()<600);
             renderer.paint(&mut buffer,w,&ctx,out);
         }
@@ -904,4 +907,32 @@ fn offline_artist_uses_only_known_matches() {
     assert_eq!(app.online.songs.len(),1);
     assert_eq!(app.online.songs[0].artist,"Azul");
     assert_eq!(app.online.profile.as_ref().unwrap().name,"Azul");
+}
+
+#[test]
+fn onda_heart_and_collapse_use_the_existing_player(){
+    let dir=Temp::new();
+    let ctx=Context::default();
+    let mut app=sample(&ctx,&dir,1);
+    app.db.onda=true;
+    app.now.id=Some(0);
+    app.queue=vec![0];
+    app.db.mode=gallery::Mode::Normal;
+    app.gallery.open=true;
+    let mut tap=|point:Pos2,mini:bool|{
+        for button in [None,None,Some(true),Some(false)] {
+            let mut events=vec![Event::PointerMoved(point)];
+            if let Some(pressed)=button {
+                events.push(Event::PointerButton{pos:point,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE});
+            }
+            let size=if mini{vec2(420.,64.)}else{vec2(1280.,720.)};
+            let _=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,size)),events,..Default::default()},|c|if mini{app.miniature(c)}else{app.player(c)});
+        }
+    };
+    tap(pos2(45.,43.),false);
+    tap(pos2(179.,29.),true);
+    assert!(!app.gallery.open);
+    assert!(app.db.likes.contains(&0));
+    assert_eq!(app.queue,[0]);
+    assert_eq!(app.now.id,Some(0));
 }

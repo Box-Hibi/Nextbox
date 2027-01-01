@@ -9,6 +9,28 @@ pub enum Source {
     Missing(Id),
     Catalog(String, String, String, String, u16, u32),
 }
+impl Source {
+    // The audio engine can report duration after video lookup has started.
+    // Updating that hint must not cancel a running search or decoder.
+    fn same_playback(&self, other:&Self)->bool {
+        match (self,other) {
+            (Self::Catalog(id,t,a,c,q,_),Self::Catalog(id2,t2,a2,c2,q2,_)) =>
+                id==id2 && t==t2 && a==a2 && c==c2 && q==q2,
+            (Self::LocalFirst(p,s),Self::LocalFirst(p2,s2)) => p==p2 && s.same_playback(s2),
+            _=>self==other,
+        }
+    }
+}
+
+#[test]
+fn duration_hint_keeps_video_but_quality_and_track_changes_restart_it() {
+    let source=|id:&str,quality,seconds|Source::Catalog(id.into(),"Azul".into(),"Cielo".into(),String::new(),quality,seconds);
+    let first=source("abcdefghijk",720,0);
+    assert!(first.same_playback(&source("abcdefghijk",720,210)));
+    assert!(!first.same_playback(&source("abcdefghijk",480,210)));
+    assert!(!first.same_playback(&source("12345678901",720,210)));
+}
+
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
 pub struct Video {
@@ -227,7 +249,12 @@ impl Video {
         self.failed_at = Some(Instant::now());
     }
     pub fn update(&mut self, ctx: &Context, path: Option<&Source>, position: f32) {
-        if self.path.as_ref() != path {
+        let unchanged=match (self.path.as_ref(),path) {
+            (Some(a),Some(b))=>a.same_playback(b),
+            (None,None)=>true,
+            _=>false,
+        };
+        if !unchanged {
             *self = Self::default();
             if let Some(source) = path {
                 if matches!(source, Source::Missing(_)) {

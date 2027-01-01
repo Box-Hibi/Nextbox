@@ -854,6 +854,15 @@ impl App {
             }
             self.gallery.scroll.min(lines.len() - 1)
         };
+        if self.db.onda && words.timed && self.now.playing {
+            let next = lines.partition_point(|line| line.at <= t);
+            if let Some(line) = lines.get(next) {
+                ui.ctx().request_repaint_after(Duration::from_secs_f32((line.at - t).clamp(0.016,0.5)));
+            }
+            if !self.db.reduce_motion && focus>0 && t-lines[focus].at < 0.42 {
+                ui.ctx().request_repaint_after(Duration::from_millis(35));
+            }
+        }
         let font = (if self.db.onda {32.}else{25.})
             * l.s
             * if self.db.mode == Mode::Video {

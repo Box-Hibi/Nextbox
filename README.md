@@ -31,7 +31,7 @@ El instalador y el portable comparten la biblioteca de la edición normal. El ar
 
 ![Cola de reproducción de Nextbox sobre el reproductor Cristal](docs/imagenes/cola.webp)
 
-## Videoclips en la versión 0.21.2
+## Videoclips en la prueba Onda basada en 0.21.2
 
 En el reproductor ampliado, pulsa **Video**. Nextbox busca el clip vinculado y compara título, artista y duración con otras publicaciones. Da prioridad al video oficial y también admite videos de sellos, visualizadores, letras y actuaciones del mismo tema. Si falla un MP4, prueba otras coincidencias y resoluciones compatibles sin abrir el navegador. La reproducción de audio continúa aunque no haya video disponible. También puedes arrastrar un MP4 H.264 propio al reproductor.
 

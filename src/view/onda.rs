@@ -30,11 +30,14 @@ impl App {
         let mut pane=panel(ui,r);
         let mut action=None;
         let mut radio=None;
+        let mut refresh=false;
         let mut more=false;
         let count=self.online.songs.len();
         let w=r.width()-58.;
         let x=r.left()+25.;
-        let cols=((w/163.).round() as usize).clamp(4,8);
+        let compact=r.height()<500.;
+        let target=if compact {139.}else{163.};
+        let cols=((w/target).round() as usize).clamp(4,9);
         let gap=16.;
         let pitch=(w+gap)/cols as f32;
         let side=pitch-gap;
@@ -45,7 +48,7 @@ impl App {
         }
         ScrollArea::vertical().auto_shrink([false,true]).id_salt("onda-home").drag_to_scroll(false).show(&mut pane,|ui|{
             let start=ui.cursor().top();
-            let h=(w*0.235).clamp(196.,310.);
+            let h=if compact {(r.height()*0.39).clamp(148.,194.)}else{(w*0.235).clamp(196.,310.)};
             let hero=rect(r.left(),start,r.width()-8.,h);
             if ui.is_rect_visible(hero) {
                 wave(ui,hero);
@@ -61,9 +64,17 @@ impl App {
                     action=Some((fastrand::usize(..count),Action::Play));
                 }
             }
-            let mut y=hero.bottom()+36.;
-            title(ui,x,y,"Tus mezclas",22.,WHITE,w);
-            y+=27.;
+            let mut y=hero.bottom()+if compact{26.}else{36.};
+            title(ui,x,y,"Tus mezclas",22.,WHITE,w-208.);
+            if button(ui,rect(x+w-198.,y-16.,152.,33.),ic::CHART_LINE_UP,&format!("Top {}",catalog::region_name(&self.db.region)),false) {
+                radio=Some(Feed::Charts(self.db.region.clone()));
+            }
+            if self.online.loading {
+                motion::skeleton(ui,rect(x+w-25.,y-7.,18.,14.),5);
+            }else{
+                refresh=btn(ui,x+w-16.,y,ic::ARROW_CLOCKWISE,"Actualizar recomendaciones",DIM);
+            }
+            y+=if compact{24.}else{27.};
             for (slot,&i) in seeds.iter().enumerate() {
                 let song=&self.online.songs[i];
                 let left=x+slot as f32*pitch;
@@ -108,6 +119,7 @@ impl App {
             ui.allocate_space(vec2(w,y-start+total.div_ceil(n) as f32*57.+20.));
         });
         if let Some(feed)=radio {self.feed(feed)}
+        else if refresh {self.online.request(Feed::Home);}
         else if more {let here=self.location(); self.desk.back.push(here); self.desk.forward.clear();self.desk.all=true;}
         else if let Some((i,a))=action {self.song_action(i,a)}
     }

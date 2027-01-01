@@ -1346,8 +1346,15 @@ impl App {
                             ui.heading("Apariencia");
                             ui.horizontal_wrapped(|ui|{
                                 ui.strong("Interfaz general");
-                                changed |= ui.selectable_value(&mut self.db.onda,false,"Nextbox").changed();
-                                changed |= ui.selectable_value(&mut self.db.onda,true,"Onda").changed();
+                                let before=self.db.onda;
+                                ui.selectable_value(&mut self.db.onda,false,"Nextbox");
+                                ui.selectable_value(&mut self.db.onda,true,"Onda");
+                                if before!=self.db.onda {
+                                    self.gallery.reset_style();
+                                    self.db.mode=gallery::Mode::Normal;
+                                    self.db.player.subtitles=false;
+                                    changed=true;
+                                }
                             });
                             ui.weak("Onda incluye inicio, letras y minirreproductor inspirados en Liner. Tu estilo de Nextbox se conserva.");
                             let mut rgb = self.db.accent_rgb;
@@ -1565,6 +1572,9 @@ impl App {
                                     self.online.request(Feed::Charts(code.into()));
                                 }
                             }
+                            if self.db.onda {
+                                ui.weak("Onda está activa. Para elegir otra vista del reproductor, selecciona Nextbox arriba.");
+                            } else {
                             let cols = if ui.available_width() < 634. { 2 } else { 4 };
                             let height = if cols == 2 { 296. } else { 143. };
                             let (layout, _) = ui.allocate_exact_size(
@@ -1621,16 +1631,18 @@ impl App {
                                 });
                                 ui.weak("0 % deja los paneles planos. La portada se mantiene de frente.");
                             }
+                            }
                             let reduce = self.db.reduce_motion;
                             let mut motion = !self.db.player.still;
                             ui.spacing_mut().item_spacing.y = 8.;
                             ui.add_space(12.);
                             let switches = ui
                                 .allocate_exact_size(
-                                    vec2(ui.available_width(), 244.),
+                                    vec2(ui.available_width(), if self.db.onda {120.}else{244.}),
                                     Sense::hover(),
                                 )
                                 .0;
+                            let onda=self.db.onda;
                             for (k, (icon, name, tip, on)) in [
                                 (
                                     ic::WAVES,
@@ -1662,6 +1674,9 @@ impl App {
                                 ),
                             ]
                             .into_iter()
+                            .enumerate()
+                            .filter(|(i,_)| !onda || *i==1 || *i==2)
+                            .map(|(_,row)|row)
                             .enumerate()
                             {
                                 let r = rect(

@@ -1276,6 +1276,9 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(
                 if self.gallery.video.frame.is_some() {
                     33
+                } else if onda && mode != Mode::Video {
+                    // A static background only needs a progress tick between lyric transitions.
+                    500
                 } else if words && !self.db.reduce_motion {
                     35
                 } else {

@@ -18,7 +18,7 @@ fn score(song:&Song, title:&str, owner:&str, same:bool, official:bool)->Option<u
             .iter().find_map(|s|key.strip_suffix(s).filter(|x|!x.is_empty() && key!=name)) else {break};
         key=short.to_owned();
     }
-    let credit=[&artist,&first].into_iter().any(|a|key==format!("{a}{name}") || key==format!("{name}{a}") || (name==key && key.starts_with(a.as_str()) && key.len()>a.len()));
+    let credit=[&artist,&first].into_iter().any(|a|key==format!("{a}{name}") || key==format!("{name}{a}") || (name==key && title.split_once(['-', '–', '—', '|']).is_some_and(|(part,_)|video_artist(part)==*a)));
     let artist_owned=same || owner==first || owner==artist;
     if !credit && !(artist_owned && key==name){return None}
     if ["remix","cover","slowed","spedup","nightcore"].iter().any(|v|raw.contains(v)&&!name.contains(v)){return None}
