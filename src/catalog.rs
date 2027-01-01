@@ -504,7 +504,10 @@ fn youtube_match(v: &Value, song: &Song) -> Option<String> {
         .find_map(|v| v["runs"].get(0))?;
         let owner = author["text"].as_str().unwrap_or("");
         let same = !song.channel.is_empty() && channel(author) == song.channel;
-        if !same_video(song, label(&row["title"]), owner, same) {return None}
+        let title = row["title"]["runs"].as_array()
+            .map(|runs| runs.iter().filter_map(|run|run["text"].as_str()).collect::<String>())
+            .unwrap_or_else(|| label(&row["title"]).to_owned());
+        if !same_video(song, &title, owner, same) {return None}
         let secs = label(&row["lengthText"])
             .split(':')
             .try_fold(0u32, |n, x| n.checked_mul(60)?.checked_add(x.parse().ok()?))?;
@@ -559,6 +562,9 @@ fn youtube_rejects_mismatches_and_static_audio() {
         youtube_match(&row("Cielo – Azul (Video Oficial)", "CíeloVEVO"), &s).as_deref(),
         Some("11122233344")
     );
+    let mut multi = row("Cielo – ", "Cielo");
+    multi["videoRenderer"]["title"]["runs"] = json!([{"text":"Cielo – "},{"text":"Azul"},{"text":" (Official Video)"}]);
+    assert!(youtube_match(&multi,&s).is_some());
     assert!(youtube_match(&row("Azul", "Otro"), &s).is_none());
     assert!(youtube_match(
         &row("Cielo - Azul (Video musical oficial)", "Cielo Oficial"),

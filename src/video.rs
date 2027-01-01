@@ -88,7 +88,6 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(_) => break,
         };
-        fast = usize::saturating_sub(fast, 1);
         let Some(clip) = candidate else { continue };
         if seen.contains(&clip) || cancelled() {
             continue;
