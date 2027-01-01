@@ -1,10 +1,10 @@
-name: Nextbox Windows · 0.21.2 oficial
+name: Nextbox Windows · Prueba Onda, artistas y videos
 on:
   push:
-    branches: [distribution/windows-0.21.2]
+    branches: [test/pc-onda-artistas-video]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
@@ -48,92 +48,6 @@ jobs:
         run: cargo test --release --locked
       - name: Verificar sesión multimedia en ventana real
         run: cargo test --release --locked smtc::shell_window_session -- --ignored --exact --nocapture
-      - name: Medir el proceso de prueba con 10000 registros sin ventana
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          $test = Get-ChildItem -Path target/release -Recurse -File -Filter 'nextbox-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (!$test) { throw 'No se encontró el ejecutable de pruebas de Rust' }
-          $p = Start-Process -FilePath $test.FullName -ArgumentList @('tests::small_window_controls_and_large_library','--exact') -NoNewWindow -PassThru
-          $peak = 0
-          while (!$p.HasExited) {
-            try { $p.Refresh(); $peak = [math]::Max([long]$peak,[long]$p.PeakWorkingSet64) } catch { break }
-            Start-Sleep -Milliseconds 2
-          }
-          $p.WaitForExit()
-          if ($p.ExitCode -ne 0) { throw 'Error en la prueba de biblioteca' }
-          if ($peak -gt 0) { "Pico observado sin ventana | {0:N1} MiB" -f ($peak / 1MB) }
-      - name: Compilar Nextbox x64
-        run: cargo build --release --locked
-      - name: Preparar archivos del instalador
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path dist -Force
-          Copy-Item target/release/nextbox.exe dist/Nextbox.exe
-          Copy-Item scripts/medir.ps1, README.md, assets/OFL.txt dist/
-          Get-FileHash dist/Nextbox.exe
-      - name: Comprobar arranque y memoria de la ventana
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath dist/Nextbox.exe -PassThru -RedirectStandardError "$env:RUNNER_TEMP/nextbox.log"
-          try {
-            Start-Sleep -Seconds 7
-            $p.Refresh()
-            if ($p.HasExited -or !$p.MainWindowHandle -or !$p.Responding -or $p.MainWindowTitle -ne 'Nextbox') {
-              Write-Warning "La sesión virtual no confirmó una ventana operativa. No hay medición de RAM de escritorio."
-              Get-Content "$env:RUNNER_TEMP/nextbox.log" -Tail 10 -ErrorAction SilentlyContinue
-            } else {
-              "Ventana activa | RAM inicial {0:N1} MiB | pico {1:N1} MiB" -f ($p.WorkingSet64/1MB),($p.PeakWorkingSet64/1MB)
-              $wall = [Diagnostics.Stopwatch]::StartNew()
-              $cpu = $p.TotalProcessorTime.TotalSeconds
-              ./dist/medir.ps1 -Segundos 10
-              $p.Refresh()
-              "CPU media en reposo | {0:N2} %" -f (100 * ($p.TotalProcessorTime.TotalSeconds - $cpu) / $wall.Elapsed.TotalSeconds / [Environment]::ProcessorCount)
-            }
-          } finally {
-            if (!$p.HasExited) {
-              $null = $p.CloseMainWindow()
-              if (!$p.WaitForExit(2000)) { $p.Kill() }
-            }
-          }
-      - name: Incluir documentación y diagnóstico
-        if: hashFiles('NEXTBOX_CONNECT_V2.md') != ''
-        shell: pwsh
-        run: |
-          Copy-Item NEXTBOX_CONNECT_V2.md dist/
-          Copy-Item scripts/Connect-Diagnostico.ps1 dist/
-          $tokens=$null
-          $issues=$null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'dist/Connect-Diagnostico.ps1').Path,[ref]$tokens,[ref]$issues)
-          if ($issues.Count -gt 0) {throw $issues[0].Message}
-          if (!(Test-Path dist/motor/python/python.exe)) {throw 'Falta el motor'}
-          if (!(Test-Path dist/motor/extractor_worker.py)) {throw 'Falta el servicio de video'}
-          if (!(Test-Path dist/Nextbox.exe)) { throw 'Falta el ejecutable' }
-      - name: Crear y probar el instalador de escritorio
-        shell: pwsh
-        run: |
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (!(Test-Path $iscc)) {
-            choco install innosetup --no-progress -y
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          & $iscc scripts\nextbox.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $dir = Join-Path $env:RUNNER_TEMP "Nextbox Installer Test"
-          $p = Start-Process .\Nextbox-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
-          if ($p.ExitCode) { throw "Instalación fallida $($p.ExitCode)" }
-          foreach ($file in 'Nextbox.exe','motor\node.exe','motor\jre\bin\java.exe','motor\pipe\Catalog.class','motor\python\python.exe','unins000.exe') {
-            if (!(Test-Path (Join-Path $dir $file))) { throw "No instalado $file" }
-          }
-          $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nextbox.lnk'
-          if (!(Test-Path $shortcut)) { throw 'Falta acceso directo' }
-          $dest = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
-          if ($dest -ne (Join-Path $dir 'Nextbox.exe')) { throw 'Destino incorrecto' }
-          if ((Get-FileHash $dest).Hash -ne (Get-FileHash dist/Nextbox.exe).Hash) { throw 'Exe incorrecto' }
-          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
-          if ($p.ExitCode -or (Test-Path $shortcut)) { throw 'Error al desinstalar' }
-          "Installer SHA256 $((Get-FileHash Nextbox-Setup.exe).Hash)"
       - name: Generar un único EXE con el motor incluido
         shell: pwsh
         run: |
@@ -144,23 +58,10 @@ jobs:
           cargo build --release --locked --features portable
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item target/release/nextbox.exe Nextbox-Portable.exe
-      - name: Verificar la actualización de 0.20 y el EXE portable
-        shell: pwsh
-        run: ./scripts/check-package.ps1
-      - name: Publicar versión oficial para Windows
-        if: github.repository == 'Box-Hibi/Nextbox' && github.event_name == 'push' && github.ref == 'refs/heads/distribution/windows-0.21.2'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = 'windows-0.21.2'
-          $files = @('Nextbox-Portable.exe','Nextbox-Setup.exe','Nextbox-Windows-x64.zip')
-          foreach($file in $files) { "$((Get-FileHash $file).Hash.ToLower())  $file" | Add-Content -Encoding ascii SHA256SUMS.txt }
-          Get-Content SHA256SUMS.txt
-          gh release create $tag @files SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title 'Nextbox para Windows · 0.21.2' --notes 'Versión oficial para Windows 10 y 11 x64. Abre Nextbox-Setup.exe para instalar o Nextbox-Portable.exe para usarlo sin instalación. Corrige las portadas de canciones y playlists enviadas desde el teléfono con Nextbox Connect y recupera imágenes de la cola. El ZIP corresponde al actualizador de escritorio. Actualizaciones con manifiestos Ed25519, sin certificado Authenticode.'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($file in $files) {
-            curl.exe --fail --silent --show-error --location --retry 4 --retry-all-errors --output check.bin "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$file"
-            if ($LASTEXITCODE -or (Get-FileHash check.bin).Hash -ne (Get-FileHash $file).Hash) {throw "Error de verificación $file"}
-            "PUBLIC VERIFIED $file"
-          }
+      - name: Guardar portable de prueba solo en Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nextbox-Windows-Onda
+          path: Nextbox-Portable.exe
+          retention-days: 14
+          if-no-files-found: error

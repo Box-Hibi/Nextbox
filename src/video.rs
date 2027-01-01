@@ -5,10 +5,9 @@ type FrameResult = Result<ColorImage, String>;
 #[derive(Clone, PartialEq)]
 pub enum Source {
     File(PathBuf),
-    YouTube(String,u16),
     LocalFirst(PathBuf, Box<Source>),
     Missing(Id),
-    Catalog(String, String, String, String, u16),
+    Catalog(String, String, String, String, u16, u32),
 }
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
@@ -35,9 +34,6 @@ fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error
     Ok((reader, pic))
 }
 fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::error::Error>> {
-    if let Source::YouTube(id, quality) = file {
-        return open_clip(id, *quality, stop, at);
-    }
     if let Source::LocalFirst(path, fallback) = file {
         if let Ok((r, pic)) = open_at(path, at) {
             return Ok((r, pic, None));
@@ -47,7 +43,7 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
         }
         return reader(fallback, stop, at);
     }
-    let Source::Catalog(key, title, artist, channel, quality) = file else {
+    let Source::Catalog(key, title, artist, channel, quality, duration) = file else {
         let Source::File(path) = file else {
             return Err("missing".into());
         };
@@ -62,36 +58,45 @@ fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::e
         channel: channel.clone(),
         art: String::new(),
     };
-    let (tx, rx) = mpsc::channel();
+    // Fetch metadata concurrently. Only the selected candidate opens a decoder.
+    let (tx, rx) = mpsc::channel::<Vec<(u8,String)>>();
+    let seconds = *duration;
     if catalog::valid_id(key) {
-    let direct = tx.clone();
-    let id = key.clone();
-    thread::spawn(move || {
-        let _ = direct.send(catalog::video_id(&id));
-    });
+        let direct = tx.clone();
+        let id = key.clone();
+        thread::spawn(move || {
+            let _ = direct.send(catalog::video_id(&id).into_iter().map(|id|(0,id)).collect());
+        });
     }
     let search = song.clone();
     let other = tx.clone();
+    let signal = stop.clone();
     thread::spawn(move || {
-        let _ = other.send(catalog::find_video(&search));
+        let _ = other.send(catalog::find_videos(&search,seconds,&signal));
+    });
+    thread::spawn(move || {
+        let _ = tx.send(catalog::youtube_videos(&song,seconds).unwrap_or_default());
     });
     let cancelled = || stop.load(std::sync::atomic::Ordering::Acquire);
     let mut seen = Vec::new();
+    let mut pending = Vec::new();
+    let mut complete = false;
     let mut failure = "Sin coincidencia de video";
-    // Search YouTube in parallel. A slow first decoder must not delay discovery.
-    thread::spawn(move || {
-        let _ = tx.send(catalog::youtube_video(&song));
-    });
-    while !cancelled() && begin.elapsed() < Duration::from_secs(55) {
-        let candidate = match rx.recv_timeout(Duration::from_millis(150)) {
-            Ok(v) => v,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(_) => break,
-        };
-        let Some(clip) = candidate else { continue };
-        if seen.contains(&clip) || cancelled() {
+    while !cancelled() && seen.len()<5 && begin.elapsed()<Duration::from_secs(55) {
+        for batch in rx.try_iter(){pending.extend(batch)}
+        pending.sort_by_key(|v| v.0);
+        // Briefly prefer the paired clip over an upload from a different channel.
+        if !complete && (pending.is_empty() || (pending[0].0>1 && begin.elapsed()<Duration::from_millis(1500))) {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(batch)=>pending.extend(batch),
+                Err(mpsc::RecvTimeoutError::Timeout)=>{},
+                Err(_)=>complete=true,
+            }
             continue;
         }
+        if pending.is_empty() {break}
+        let (_,clip)=pending.remove(0);
+        if seen.contains(&clip) || cancelled(){continue}
         seen.push(clip.clone());
         match open_clip(&clip, *quality, stop, at) {
             Ok(session) => {

@@ -209,7 +209,7 @@ struct ResultItem {
     words: Words,
     clip: Option<PathBuf>,
 }
-type Request = (u64, Vec<(Id, PathBuf, Extras, Option<String>)>);
+type Request = (u64, Vec<(Id, PathBuf, Extras, Option<(String,String)>)>);
 pub struct Cache {
     pub items: HashMap<Id, Art>,
     rx: Receiver<ResultItem>,
@@ -241,9 +241,9 @@ impl Cache {
                             task = next;
                             continue 'update;
                         }
-                        let photo = if let Some(ref url) = remote {
+                        let photo = if let Some((ref vid,ref url)) = remote {
                             catalog::agent().ok().and_then(|a| {
-                                catalog::cached_cover(&a, &url, if thumbs { 88 } else { 384 })
+                                catalog::song_art(&a, vid,url, if thumbs { 88 } else { 384 })
                             })
                         } else {
                             library::cover(&path, if thumbs { 88 } else { 512 })
@@ -319,7 +319,7 @@ impl Cache {
                     id,
                     db.tracks[id].path.clone(),
                     db.extras.get(&id).cloned().unwrap_or_default(),
-                    db.remote.get(&id).map(|s| s.art.clone()),
+                    db.remote.get(&id).map(|s| (s.id.clone(),s.art.clone())),
                 )
             })
             .collect();
