@@ -440,7 +440,14 @@ fn primary_artist(s: &str) -> String {
     video_artist(&first)
 }
 fn video_title(s: &str) -> String {
-    let mut name = s.to_lowercase();
+    // An album is often appended after the official video marker.
+    // Do not drop edition names from titles without that marker.
+    let head = s.split_once('|').map(|(left,_)|left).filter(|left| {
+        let key = clip_text(left);
+        ["videooficial","officialvideo","officialmusicvideo","videoclipoficial"]
+            .iter().any(|tag| key.ends_with(tag))
+    });
+    let mut name = head.unwrap_or(s).to_lowercase();
     for tag in ["(feat. ", "[feat. ", "(ft. ", "[ft. ", "(feat ", "(ft "] {
         if let Some(i) = name.find(tag) {
             if let Some(end) = name[i..].find([')',']']) {
@@ -481,6 +488,8 @@ fn same_video(song: &Song, title: &str, owner: &str, same_channel: bool) -> bool
 fn video_credits_and_versions() {
     let song = Song {name:"Azul (feat. Mar)".into(), artist:"Cielo - Topic".into(),
         channel:String::new(),id:"abcdefghijk".into(),art:String::new()};
+    assert!(same_video(&song,"Cielo - Azul (Vídeo Oficial) | Mar abierto","Cielo",false));
+    assert!(!same_video(&song,"Cielo - Azul | Remix","Cielo",false));
     assert!(same_video(&song,"Cielo - Azul (Vídeo Oficial) 4K","CieloVEVO", false));
     assert!(same_video(&song,"Azul (ft. Mar) [Official Music Video]","Cielo", false));
     assert!(!same_video(&song,"Azul (Remix)","Cielo",false));
