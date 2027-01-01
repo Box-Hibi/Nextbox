@@ -1495,3 +1495,44 @@ fn reuse_matching_warm_without_restarting() {
     assert_eq!(w.finish(&Cancel::default()).unwrap()[0].url, "fixture");
     worker.join().unwrap();
 }
+
+#[cfg(test)]
+mod probe {
+    use super::*;
+
+    // A virtual mono decoder stalls once at 60 ms. Constant nonzero test samples
+    // let us count output blanks without speakers, a network or real tracks.
+    struct Probe { at: usize, stall_ms: u64 }
+    impl Iterator for Probe {
+        type Item = f32;
+        fn next(&mut self) -> Option<f32> {
+            if self.at == 60 * 48 { thread::sleep(Duration::from_millis(self.stall_ms)); }
+            self.at += 1;
+            (self.at <= 48000).then_some(0.125)
+        }
+    }
+    impl Source for Probe {
+        fn sample_rate(&self) -> u32 { 48000 }
+        fn channels(&self) -> u16 { 1 }
+        fn current_span_len(&self) -> Option<usize> { None }
+        fn total_duration(&self) -> Option<Duration> { Some(Duration::from_secs(1)) }
+    }
+    #[test]
+    fn decoder_jitter() {
+        for stall_ms in [0, 85] {
+            let start = Instant::now();
+            let mut pcm = Playback::decode(Probe { at: 0, stall_ms }, Arc::default(), Arc::default()).unwrap();
+            let ready = start.elapsed().as_micros();
+            let clock = Instant::now();
+            let mut blanks = 0;
+            for step in 0..40 {
+                thread::sleep(Duration::from_millis(step * 10).saturating_sub(clock.elapsed()));
+                for _ in 0..480 {
+                    if pcm.next().unwrap() == 0. { blanks += 1; }
+                }
+            }
+            println!("PERF decoder stall_ms={stall_ms} ready_us={ready} silence_samples={blanks}");
+            assert!(blanks < 40 * 480);
+        }
+    }
+}

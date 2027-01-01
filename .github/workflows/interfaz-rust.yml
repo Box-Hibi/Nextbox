@@ -1,11 +1,11 @@
-name: Interfaz Rust · Windows
+name: Motor Rust · Windows
 on:
   push:
-    branches: [interfaz-rust]
+    branches: [motor-rust-2]
 permissions:
   contents: read
 concurrency:
-  group: nextbox-interfaz-rust
+  group: nextbox-motor-rust-2
   cancel-in-progress: false
 jobs:
   windows:
@@ -23,6 +23,7 @@ jobs:
           key: interfaz-rust-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
           restore-keys: |
             interfaz-rust-${{ hashFiles('Cargo.lock') }}-
+            interfaz-rust-
             connect-v2-windows-
       - uses: actions/setup-java@v4
         with:
@@ -35,15 +36,11 @@ jobs:
         run: ./scripts/pipe.ps1
       - name: Comprobar el extractor sin red
         run: ./dist/motor/python/python.exe -B scripts/test_audio.py
-      - name: Pruebas de Windows y capturas del renderizador
-        env:
-          NEXTBOX_SHOTS: capturas
-        run: cargo test --release --locked
-      - uses: actions/upload-artifact@v4
-        if: always() && hashFiles('capturas/*.png') != ''
-        with:
-          name: Orbita-capturas
-          path: capturas/*.png
+      - name: Pruebas de reproducción y medición sin red
+        run: |
+          cargo test --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked stream::probe:: -- --nocapture --test-threads=1
       - uses: actions/cache/save@v4
         if: always()
         with:
@@ -78,6 +75,11 @@ jobs:
               throw "No se encontró una ventana activa de Nextbox"
             }
             Write-Output "Ventana activa de Nextbox verificada."
+            Start-Sleep -Seconds 8
+            $app.Refresh()
+            $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id)")
+            $childBytes = ($children | Measure-Object -Property WorkingSetSize -Sum).Sum
+            Write-Output "PERF idle_ms=11000 app_ws=$($app.WorkingSet64) children=$($children.Count) child_ws=$([long]$childBytes)"
           } finally {
             if (!$app.HasExited) {
               $null = $app.CloseMainWindow()
@@ -86,6 +88,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Nextbox-Orbita-Windows-x64
+          name: Nextbox-Motor2-Windows-x64
           path: Nextbox-Portable.exe
           if-no-files-found: error
