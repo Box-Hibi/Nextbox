@@ -1497,3 +1497,23 @@ pub fn remote_search(q: &str) -> Vec<Song> {
         .map(|x| x.0.into_iter().take(40).collect())
         .unwrap_or_default()
 }
+
+// Catalog QA only. Never request media, start playback or log URLs.
+#[test]
+fn check_artist_and_video_metadata(){
+    let agent=timed_agent(6).unwrap();
+    let mut version=String::new();
+    for name in ["Creepy Nuts","Rels B","Danny Ocean","Feid"]{
+        let t=Instant::now();
+        let image=portrait(&agent,&face_key("",name),name,&mut version);
+        println!("PORTRAIT {} {} {}ms",name,image.is_some(),t.elapsed().as_millis());
+    }
+    for (name,artist,seconds) in [("Idilio","Willie Colón",311),("Pa’ Bravo Yo","Justo Betancourt",225)]{
+        let song=Song{id:String::new(),name:name.into(),artist:artist.into(),channel:String::new(),art:String::new()};
+        let start=Instant::now();
+        let a=youtube_videos(&song,seconds);
+        let b=find_videos(&song,seconds,&std::sync::atomic::AtomicBool::new(false));
+        let ids:HashSet<_>=a.iter().flatten().chain(b.iter()).map(|v|&v.1).collect();
+        println!("CATALOG {} web={:?} music={} unique={} {}ms",name,a.as_ref().map(Vec::len),b.len(),ids.len(),start.elapsed().as_millis());
+    }
+}
