@@ -1,7 +1,7 @@
-name: Verificar actualización pública desde Nextbox 0.20.0
+name: Verificar actualización pública desde Nextbox 0.20 y 0.21
 on:
   push:
-    branches: [quality/check-021]
+    branches: [quality/check-0211]
 permissions:
   contents: read
 jobs:
@@ -40,6 +40,62 @@ jobs:
           if ($after -eq $before -or $after -ne (Get-Content next.hash)) {throw 'Versión incorrecta'}
           $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
           if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio'}
-          Write-Host "PASS 0.20 -> 0.21 $($next.MainWindowTitle)"
+          Write-Host "PASS 0.20 -> 0.21.1 $($next.MainWindowTitle)"
+          $null=$next.CloseMainWindow()
+          if (!$next.WaitForExit(4000)) { $next.Kill(); $next.WaitForExit() }
+      - name: Actualizar el paquete público de la 0.21.0 en Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = (Resolve-Path 'test 021').Path
+          $env:NB_DIR = Join-Path $dir '.nextbox-test'
+          $env:NB_EXE = Join-Path $dir 'Nextbox.exe'
+          $env:NB_HASH = (Get-FileHash 'next2.zip').Hash
+          New-Item -ItemType Directory $env:NB_DIR | Out-Null
+          Move-Item next2.zip (Join-Path $env:NB_DIR 'Nextbox.zip')
+          $before = (Get-FileHash $env:NB_EXE).Hash
+          $p = Start-Process -FilePath $env:NB_EXE -WorkingDirectory $dir -PassThru
+          $env:NB_PID = $p.Id
+          Start-Sleep -Seconds 9
+          $p.Refresh()
+          if ($p.HasExited -or !$p.Responding -or !$p.MainWindowHandle) {throw 'Inicio 0.21.0'}
+          Write-Host "PASS 0.21.0 $($p.MainWindowTitle)"
+          $null = $p.CloseMainWindow()
+          if (!$p.WaitForExit(4000)) { $p.Kill(); $p.WaitForExit() }
+          $script = Get-Content -Raw scripts/install.ps1
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command $script
+          if ($LASTEXITCODE) { throw 'Actualización' }
+          $after=(Get-FileHash $env:NB_EXE).Hash
+          if ($after -eq $before -or $after -ne (Get-Content next.hash)) {throw 'Versión incorrecta'}
+          $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
+          if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio'}
+          Write-Host "PASS 0.21.0 -> 0.21.1 $($next.MainWindowTitle)"
+          $null=$next.CloseMainWindow()
+          if (!$next.WaitForExit(4000)) { $next.Kill(); $next.WaitForExit() }
+
+      - name: Verificar el salto de la edición portable 0.21.0
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = (Resolve-Path 'portable 021').Path
+          $env:NB_DIR = Join-Path $dir '.nextbox-test'
+          $env:NB_EXE = Join-Path $dir 'Mi Nextbox.exe'
+          $env:NB_HASH = (Get-FileHash 'new-portable.exe').Hash
+          New-Item -ItemType Directory $env:NB_DIR | Out-Null
+          Move-Item new-portable.exe (Join-Path $env:NB_DIR 'Nextbox.exe')
+          $p = Start-Process -FilePath $env:NB_EXE -WorkingDirectory $dir -PassThru
+          $env:NB_PID = $p.Id
+          Start-Sleep -Seconds 12
+          $p.Refresh()
+          if ($p.HasExited -or !$p.Responding -or !$p.MainWindowHandle) {throw 'Inicio portable'}
+          $null = $p.CloseMainWindow()
+          if (!$p.WaitForExit(4000)) { $p.Kill(); $p.WaitForExit() }
+          $script = Get-Content -Raw scripts/update-portable.ps1
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command $script
+          if ($LASTEXITCODE) { throw 'Actualización portable' }
+          if ((Get-FileHash $env:NB_EXE).Hash -ne $env:NB_HASH) {throw 'Versión portable incorrecta'}
+          $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
+          if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio portable'}
+          Write-Host "PASS portable 0.21.0 -> 0.21.1 $($next.MainWindowTitle)"
           $null=$next.CloseMainWindow()
           if (!$next.WaitForExit(4000)) { $next.Kill() }
