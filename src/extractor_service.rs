@@ -119,10 +119,10 @@ pub fn foreground() -> bool {
 fn service(slot: &'static Slot) -> &'static Mutex<Option<Worker>> {
     slot.get_or_init(|| {
         std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(45));
+            std::thread::sleep(Duration::from_secs(15));
             let Some(s) = slot.get() else { return };
-            // A normal song often outlasts the old 90-second idle timeout.
-            let idle = if std::ptr::eq(slot, &PIPE) { 300 } else { 90 };
+            // Retain a short burst of consecutive requests, release idle helpers.
+            let idle = if std::ptr::eq(slot, &PIPE) { 75 } else { 35 };
             if let Ok(mut guard) = s.try_lock() {
                 if guard
                     .as_ref()
@@ -194,10 +194,12 @@ fn request_using(
         8
     } else if mode == "offline" {
         45
+    } else if mode == "warm" {
+        7
     } else {
-        18
+        12
     });
-    let budget = if pipe { Duration::from_millis(3500) } else { budget };
+    let budget = if pipe { Duration::from_millis(2800) } else { budget };
     let budget = until.map_or(budget, |end| {
         budget.min(end.saturating_duration_since(Instant::now()))
     });
@@ -283,7 +285,7 @@ fn request_using(
             .as_ref()
             .unwrap()
             .output
-            .recv_timeout(Duration::from_millis(32))
+            .recv_timeout(Duration::from_millis(20))
         {
             Ok(Ok(v)) => {
                 if v["ok"] != true {

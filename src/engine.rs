@@ -108,7 +108,9 @@ struct Player {
     warmed: Option<Id>,
     fast_playback: bool,
     resume: Option<f32>,
-    retried: bool,
+    recovery: Recovery,
+    clock: Option<crate::stream::Clock>,
+    requested: Option<std::time::Instant>,
     skip_overlap: bool,
     failed: Option<Arc<std::sync::atomic::AtomicBool>>,
 
@@ -142,6 +144,25 @@ fn advance(at: usize, len: usize, repeat: Repeat, automatic: bool) -> Option<usi
         Some(0)
     } else {
         None
+    }
+}
+// Retries share one time budget. A successful run of 30 seconds resets it.
+#[derive(Default)]
+struct Recovery {
+    attempts: usize,
+    deadline: Option<std::time::Instant>,
+    stable_since: Option<std::time::Instant>,
+}
+impl Recovery {
+    fn next(&mut self, now: std::time::Instant) -> Option<(Duration, std::time::Instant)> {
+        if self.stable_since.take().is_some_and(|t| now.saturating_duration_since(t) >= Duration::from_secs(30)) {
+            *self = Self::default();
+        }
+        let deadline = *self.deadline.get_or_insert(now + Duration::from_secs(28));
+        let wait = [0, 350, 1200].get(self.attempts).copied().map(Duration::from_millis)?;
+        if now + wait >= deadline { return None; }
+        self.attempts += 1;
+        Some((wait, deadline))
     }
 }
 impl Player {
@@ -194,7 +215,9 @@ impl Player {
         self.index = index;
         self.warmed = None;
         self.resume = None;
-        self.retried = false;
+        self.recovery = Recovery::default();
+        self.clock = None;
+        self.requested = None;
         self.skip_overlap = false;
         self.status = Status {
             id: Some(id),
@@ -227,6 +250,7 @@ impl Player {
                         return;
                     }
                 }
+                self.requested = Some(std::time::Instant::now());
                 self.status.loading = true;
                 self.pending = Some(crate::stream::Pending::start(id, eco, self.warm.take()));
             }
@@ -238,18 +262,30 @@ impl Player {
         };
         self.pending.take();
         self.status.loading = false;
+        let transient = matches!(&result, Err(e) if *e == crate::stream::OFFLINE || *e == crate::stream::UNAVAILABLE);
+        if transient && self.recovery.attempts != 0 && self.reconnect() {
+            return true;
+        }
         let outcome = result.map_err(str::to_owned).and_then(|audio| {
+            self.clock = Some(audio.clock.clone());
             self.failed = Some(audio.failed.clone());
             let start = std::time::Instant::now();
             self.play(audio)?;
             crate::audio_cache::log("salida", start, "ok");
+            if let Some(at) = self.requested.take() { crate::motor::started(at); }
+            if self.recovery.attempts > 0 {
+                self.recovery.stable_since = Some(std::time::Instant::now());
+            }
             if let Some(pos) = self.resume.take() {
                 self.command(Command::Seek(pos));
             }
             Ok(())
         });
         if let Err(msg) = outcome {
+            crate::motor::failure();
+            self.requested = None;
             self.status.live = None;
+            self.status.playing = false;
             self.status.error = Some(msg);
             self.stream.take();
         }
@@ -321,8 +357,10 @@ impl Player {
                 self.skip_overlap = true;
             }
             if let Some(Ok(source)) = prepared {
+                let clock = source.clock.clone();
                 let failed = source.failed.clone();
                 if self.play(source).is_ok() {
+                    self.clock = Some(clock);
                     self.failed = Some(failed);
                     true
                 } else {
@@ -341,13 +379,14 @@ impl Player {
         }
         self.sink.as_ref().unwrap().set_volume(0.);
         if local {
+            self.clock = None;
             self.failed = None;
         }
         self.preparing = None;
         self.warmed = None;
         self.warm = None;
         self.index = i;
-        self.retried = false;
+        self.recovery = Recovery::default();
         self.skip_overlap = false;
         self.fading = Some((tail, left));
         self.status.id = Some(id);
@@ -379,18 +418,31 @@ impl Player {
         }
     }
     fn reconnect(&mut self) -> bool {
-        if self.retried {
-            return false;
-        }
-        let Some((_, Input::Online(key, _))) = self.queue.get(self.index) else {
+        let Some((_, Input::Online(key, eco))) = self.queue.get(self.index) else {
             return false;
         };
-        crate::stream::invalidate(key);
+        let Some((delay, deadline)) = self.recovery.next(std::time::Instant::now()) else {
+            return false;
+        };
+        let (key, eco) = (key.clone(), *eco);
+        crate::stream::invalidate(&key);
+        crate::motor::reconnect();
+        self.cancel_fade();
         self.warm = None;
-        let pos = self.status.pos;
-        self.start(self.index);
-        self.retried = true;
-        self.resume = (pos >= 0.2).then_some(pos);
+        self.warmed = None;
+        self.skip_overlap = false;
+        self.failed = None;
+        self.sink = None;
+        self.clock = None;
+        self.requested = None;
+        // Keep the generation, duration and index. No duplicate visit or artwork transition.
+        if self.resume.is_none() && self.status.pos >= 0.2 {
+            self.resume = Some(self.status.pos);
+        }
+        self.status.playing = false;
+        self.status.loading = true;
+        self.status.error = None;
+        self.pending = Some(crate::stream::Pending::scheduled(key, eco, None, delay, Some(deadline)));
         true
     }
     fn step(&mut self, auto: bool) {
@@ -402,7 +454,10 @@ impl Player {
                 self.index = i;
                 self.pending = Some(p);
                 self.warmed = None;
-                self.retried = false;
+                self.recovery = Recovery::default();
+                self.clock = None;
+                self.resume = None;
+                self.requested = None;
                 self.skip_overlap = false;
                 self.status = Status {
                     id: Some(self.queue[i].0),
@@ -422,6 +477,9 @@ impl Player {
     }
     fn stop_station(&mut self) {
         self.pending = None;
+        self.requested = None;
+        self.clock = None;
+        self.recovery = Recovery::default();
         self.sink = None;
         self.failed = None;
         self.stream = None;
@@ -438,6 +496,7 @@ impl Player {
         match c {
             FastPlayback(on) => {
                 if self.fast_playback != on {
+                    if on { crate::extractor_service::prime(); }
                     self.fast_playback = on;
                     self.warm = None;
                     self.warmed = None;
@@ -494,6 +553,8 @@ impl Player {
             Toggle => {
                 if self.pending.take().is_some() {
                     self.status.loading = false;
+                    self.requested = None;
+                    self.resume = None;
                     self.status.error = Some("Carga cancelada.".into());
                 } else if let Some(s) = &self.sink {
                     if s.is_paused() {
@@ -544,7 +605,7 @@ impl Player {
                 match rx.recv_timeout(Duration::from_millis(if self.pending.is_some() {
                     15
                 } else {
-                    24
+                    if self.fading.is_some() || self.preparing.is_some() { 24 } else { 50 }
                 })) {
                     Ok(c) => self.command(c),
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -561,6 +622,7 @@ impl Player {
                                 .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                             {
                                 if !self.reconnect() {
+                                    crate::motor::failure();
                                     self.status.error =
                                         Some("Se interrumpió la reproducción.".into());
                                     self.status.playing = false;
@@ -607,7 +669,8 @@ impl Player {
                 changed = true;
             }
             if let Some(s) = &self.sink {
-                self.status.pos = s.get_pos().as_secs_f32();
+                let raw = s.get_pos().as_secs_f32();
+                self.status.pos = self.clock.as_ref().map_or(raw, |c| c.elapsed(raw));
             }
             self.status.index = self.index;
             *out.lock().unwrap() = self.status.clone();
@@ -649,4 +712,39 @@ fn stop_radio_preserves_the_music_queue() {
     player.command(Command::Toggle);
     assert!(player.status.live.is_none() && !player.status.loading);
     assert_eq!(player.queue[0].0, 4);
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use std::time::Instant;
+    #[test]
+    fn bounded_retry_and_reset() {
+        let t = Instant::now();
+        let mut plan = Recovery::default();
+        for delay in [0,350,1200] {
+            let (wait,deadline) = plan.next(t).unwrap();
+            assert_eq!(wait, Duration::from_millis(delay));
+            assert_eq!(deadline,t+Duration::from_secs(28));
+        }
+        assert!(plan.next(t).is_none());
+        plan.stable_since = Some(t);
+        assert_eq!(plan.next(t+Duration::from_secs(31)).unwrap().0,Duration::ZERO);
+        assert!(plan.next(t+Duration::from_secs(70)).is_none());
+    }
+    #[test]
+    fn reconnect_keeps_queue_and_clock_and_can_be_cancelled() {
+        let mut player = Player::default();
+        player.queue.push((4,Input::Online(String::new(),false)));
+        player.status = Status { id:Some(4), pos:26.75, generation:7, playing:true, ..Default::default() };
+        player.recovery.attempts = 1;
+        assert!(player.reconnect());
+        assert_eq!(player.status.generation,7);
+        assert_eq!(player.status.id,Some(4));
+        assert_eq!(player.resume,Some(26.75));
+        assert!(player.status.loading && !player.status.playing);
+        player.command(Command::Toggle);
+        assert!(player.pending.is_none() && !player.status.loading && player.resume.is_none());
+        assert_eq!(player.queue.len(),1);
+    }
 }

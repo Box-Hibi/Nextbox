@@ -1,6 +1,7 @@
 // Resolve the selected ID with the adapted HikibiBox worker. Neither the UI nor the audio
 // callback performs HTTP, runs the resolver, or waits for a network read.
 use crate::catalog;
+mod direct;
 use rodio::{Decoder, Source};
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -57,18 +58,25 @@ impl Drop for Warm {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
+fn checked_hint(result: Result<Vec<MediaLink>>) -> Result<Option<Vec<MediaLink>>> {
+    match result {
+        Ok(links) => Ok(Some(links)),
+        Err(e @ (RATE | LOGIN | RESTRICTED)) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
 impl Warm {
-    fn finish(&self, stop: &Cancel) -> Option<Vec<MediaLink>> {
+    fn finish(&self, stop: &Cancel) -> Result<Option<Vec<MediaLink>>> {
         self.promote.store(true, Ordering::Release);
         let t = Instant::now();
-        while !stop.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(9) {
+        while !stop.load(Ordering::Relaxed) && t.elapsed() < Duration::from_millis(1400) {
             match self.rx.recv_timeout(Duration::from_millis(30)) {
-                Ok(r) => return r.ok(),
+                Ok(r) => return checked_hint(r),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 _ => {}
             }
         }
-        None
+        Ok(None)
     }
     pub fn matches(&self, id: &str, eco: bool) -> bool {
         self.key == id && self.eco == eco && self.since.elapsed() < Duration::from_secs(480)
@@ -84,7 +92,7 @@ impl Warm {
             let links = HINTS.lock().ok().and_then(|h| h.lookup(&id));
             let result = match links {
                 Some(v) => Ok(v),
-                None => resolve_inner(&id, "warm", &cancel, Some(&urgent)),
+                None => resolve_inner(&id, if eco { "warm_eco" } else { "warm" }, &cancel, Some(&urgent)),
             };
             let mut links = match result {
                 Ok(v) if fast && !urgent.load(Ordering::Acquire) => v,
@@ -124,31 +132,53 @@ impl Warm {
     }
 }
 pub struct Pending {
+    expires: Instant,
+    delivered: AtomicBool,
     stop: Cancel,
     rx: Receiver<Result<Playback>>,
 }
 impl Pending {
     pub fn start(id: String, eco: bool, warm: Option<Warm>) -> Self {
+        Self::scheduled(id, eco, warm, Duration::ZERO, None)
+    }
+    pub(crate) fn scheduled(id: String, eco: bool, warm: Option<Warm>, delay: Duration, deadline: Option<Instant>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let work = stop.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let result = prepare(&id, eco, work, warm);
+            let now = Instant::now();
+            while now.elapsed() < delay {
+                if work.load(Ordering::Acquire) { return; }
+                thread::sleep(delay.saturating_sub(now.elapsed()).min(Duration::from_millis(20)));
+            }
+            if work.load(Ordering::Acquire) { return; }
+            let result = prepare(&id, eco, work, warm, deadline);
             let _ = tx.send(result);
         });
-        Self { rx, stop }
+        Self { rx, stop, delivered: AtomicBool::new(false),
+            expires: deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(24)) }
     }
     pub fn poll(&self) -> Option<Result<Playback>> {
         match self.rx.try_recv() {
-            Ok(v) => Some(v),
+            Ok(v) => {
+                self.delivered.store(v.is_ok(), Ordering::Release);
+                Some(v)
+            }
             Err(mpsc::TryRecvError::Disconnected) => Some(Err(OFFLINE)),
+            Err(_) if Instant::now() >= self.expires => {
+                self.stop.store(true, Ordering::Release);
+                Some(Err(OFFLINE))
+            }
             Err(_) => None,
         }
     }
 }
 impl Drop for Pending {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        // After poll hands a source to the sink, Playback owns cancellation.
+        if !self.delivered.load(Ordering::Acquire) {
+            self.stop.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -279,6 +309,12 @@ fn resolve_until(
     if !catalog::valid_id(id) {
         return Err(UNAVAILABLE);
     }
+    if stop.load(Ordering::Acquire) { return Err(OFFLINE); }
+    if let Some(direct) = direct::resolve(id, mode, until) {
+        return direct.map(|url| vec![url]);
+    }
+    if stop.load(Ordering::Acquire) { return Err(OFFLINE); }
+    let mode = if mode == "warm_eco" { "warm" } else { mode };
     let base = crate::runtime::engine_dir().ok_or(MISSING)?;
     let t = Instant::now();
     let result = crate::extractor_service::request(&base, id, mode, stop, promoted, until);
@@ -289,6 +325,7 @@ fn resolve_until(
 
 const BLOCK: u64 = 256 * 1024;
 const FIRST: u64 = 32 * 1024;
+const EARLY: u64 = 128 * 1024;
 struct Network {
     writer: Option<crate::audio_cache::Writer>,
     agent: ureq::Agent,
@@ -307,6 +344,13 @@ pub(crate) fn range(s: &str) -> Option<(u64, u64, u64)> {
     let (lo, hi) = span.split_once('-')?;
     let (lo, hi, total) = (lo.parse().ok()?, hi.parse().ok()?, total.parse().ok()?);
     (lo <= hi && hi < total).then_some((lo, hi, total))
+}
+fn read_active(reader: &mut dyn Read, data: &mut [u8], stop: &AtomicBool) -> io::Result<()> {
+    for chunk in data.chunks_mut(8192) {
+        if stop.load(Ordering::Acquire) { return Err(io::Error::other(OFFLINE)); }
+        reader.read_exact(chunk)?;
+    }
+    Ok(())
 }
 impl Network {
     fn fill(&mut self) -> io::Result<()> {
@@ -362,12 +406,12 @@ impl Network {
                 }
             }
         }
-        let count = if self.pos == 0 { FIRST } else { BLOCK };
+        let count = if self.pos < EARLY { FIRST } else if self.pos < BLOCK { EARLY } else { BLOCK };
         let end = (self.pos + count - 1).min(self.len - 1);
         if let Some(mut reader) = self.tail.take() {
             if self.pos == self.base + self.data.len() as u64 {
                 self.data.resize((end - self.pos + 1) as usize, 0);
-                reader.read_exact(&mut self.data)?;
+                read_active(&mut reader, &mut self.data, &self.aborted)?;
                 self.base = self.pos;
                 self.tail = Some(reader);
                 return Ok(());
@@ -431,7 +475,7 @@ impl Network {
                 return Err(error());
             }
             self.data.resize((total - self.pos).min(count) as usize, 0);
-            reader.read_exact(&mut self.data)?;
+            read_active(&mut reader, &mut self.data, &self.aborted)?;
             self.base = self.pos;
             self.tail = Some(reader);
             return Ok(());
@@ -439,7 +483,7 @@ impl Network {
             return Err(error());
         };
         self.data.resize(len as usize, 0);
-        resp.into_reader().read_exact(&mut self.data)?;
+        read_active(&mut resp.into_reader(), &mut self.data, &self.aborted)?;
         self.base = self.pos;
         Ok(())
     }
@@ -480,7 +524,7 @@ impl Seek for Network {
         Ok(at)
     }
 }
-fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>) -> Result<Playback> {
+fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>, until: Option<Instant>) -> Result<Playback> {
     let started = Instant::now();
     if let Some(p) = crate::audio_cache::existing(id) {
         if let Ok(mut f) = std::fs::File::open(&p) {
@@ -510,17 +554,20 @@ fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>) -> Result<Play
     // A slow speculative request must never hold up local playback. Prefer
     // a completed lookup, then a cached hint, then promote to foreground.
     let warm = warm.filter(|w| w.matches(id, eco));
-    let links = warm
-        .as_ref()
-        .and_then(|w| w.rx.try_recv().ok()?.ok())
-        .or_else(|| HINTS.lock().ok()?.lookup(id))
-        .or_else(|| warm.as_ref()?.finish(&stop));
+    let mut links = match warm.as_ref().and_then(|w| w.rx.try_recv().ok()) {
+        Some(r) => checked_hint(r)?,
+        None => None,
+    }.or_else(|| HINTS.lock().ok()?.lookup(id));
+    if links.is_none() {
+        if let Some(w) = &warm { links = w.finish(&stop)?; }
+    }
     if stop.load(Ordering::Relaxed) {
         return Err(OFFLINE);
     }
     drop(warm);
-    let deadline = started + Duration::from_secs(24);
+    let deadline = until.unwrap_or(started + Duration::from_secs(24));
     let play = |v: Vec<MediaLink>, progressive| {
+        if Instant::now() >= deadline { return Err(OFFLINE); }
         let hint = v.first().cloned();
         let result = connect_using(v, stop.clone(), agent.clone(), id, progressive);
         crate::audio_cache::log(
@@ -648,7 +695,7 @@ fn connect_using(
             return Err(OFFLINE);
         }
         let failed = Arc::new(AtomicBool::new(false));
-        let aborted = Arc::new(AtomicBool::new(false));
+        let aborted = stop.clone();
         let mut network = Network {
             writer: crate::audio_cache::Writer::start(id),
             agent: agent.clone(),
@@ -717,16 +764,40 @@ fn connect_using(
     Err(reason)
 }
 
-// A bounded queue keeps about a second of decoded PCM. Generation numbers
-// discard old samples after a seek; dropping the receiver ends the worker.
+// Each packet holds 20 ms of decoded audio. The decoder owns allocation and
+// blocking work. The sink only polls, swaps buffers and returns consumed packets.
+const PACKETS: usize = 100;
+const BASE_PACKETS: usize = 30;
+const START_PACKETS: usize = 6;
+
+#[derive(Clone, Default)]
+pub(crate) struct Clock {
+    padding_ms: Arc<std::sync::atomic::AtomicUsize>,
+}
+impl Clock {
+    pub fn elapsed(&self, output: f32) -> f32 {
+        (output - self.padding_ms.load(Ordering::Relaxed) as f32 / 1000.).max(0.)
+    }
+    fn reset(&self) {
+        self.padding_ms.store(0, Ordering::Relaxed);
+    }
+}
+fn target_depth(gaps: usize, slow: bool) -> usize {
+    if gaps > 1 { PACKETS } else if slow || gaps > 0 { 65 } else { BASE_PACKETS }
+}
 pub struct Playback {
     rate: u32,
     channels: u16,
     duration: Option<Duration>,
     seek: Sender<(usize, Duration)>,
     chunks: Mutex<Receiver<(usize, Vec<f32>)>>,
+    recycle: mpsc::SyncSender<Vec<f32>>,
     epoch: usize,
-    chunk: std::vec::IntoIter<f32>,
+    chunk: Vec<f32>,
+    cursor: usize,
+    padding: usize,
+    starved: bool,
+    pub clock: Clock,
     aborted: Cancel,
     pub failed: Cancel,
 }
@@ -737,40 +808,75 @@ impl Playback {
         failed: Cancel,
     ) -> Result<Self> {
         let (rate, channels, duration) = (dec.sample_rate(), dec.channels(), dec.total_duration());
-        let size = (rate as usize / 10).max(1) * channels as usize;
-        let initial: Vec<_> = dec.by_ref().take(size / 2).collect();
-        if initial.is_empty() {
-            return Err(UNAVAILABLE);
+        if !(1..=384000).contains(&rate) || !(1..=32).contains(&channels) {
+            return Err(FORMAT);
         }
-        let (send, chunks) = mpsc::sync_channel(10);
+        let size = (rate as usize / 50).max(1) * channels as usize;
+        let initial: Vec<_> = dec.by_ref().take(size).collect();
+        if initial.is_empty() { return Err(UNAVAILABLE); }
+        let (send, chunks) = mpsc::sync_channel(PACKETS);
+        let (recycle, pool) = mpsc::sync_channel::<Vec<f32>>(PACKETS + 1);
         let (seek, commands) = mpsc::channel::<(usize, Duration)>();
+        let (ready, started) = mpsc::sync_channel(1);
         let error = failed.clone();
+        let cancelled = aborted.clone();
+        let clock = Clock::default();
+        let timing = clock.clone();
         thread::spawn(move || {
             let mut epoch = 0;
+            let mut allocated = 1;
+            let mut target = BASE_PACKETS;
+            let mut count = 1;
+            let mut ready = Some(ready);
+            let mut slow = false;
+            let mut last_pad = 0;
+            let mut gaps = 0;
             loop {
+                if cancelled.load(Ordering::Relaxed) { break; }
+                // The fixed memory ceiling includes both ready and recycled packets.
+                let mut packet = match pool.try_recv() {
+                    Ok(v) => v,
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                    Err(_) if allocated < target => {
+                        allocated += 1;
+                        Vec::with_capacity(size)
+                    }
+                    Err(_) => match pool.recv() {
+                        Ok(v) => v,
+                        Err(_) => break,
+                    }
+                };
                 if let Some((e, to)) = commands.try_iter().last() {
                     if dec.try_seek(to).is_err() {
                         error.store(true, Ordering::Relaxed);
                         break;
                     }
                     epoch = e;
+                    last_pad = 0;
                 }
-                let next: Vec<_> = dec.by_ref().take(size).collect();
-                if next.is_empty() || send.send((epoch, next)).is_err() {
-                    break;
+                packet.clear();
+                let begin = Instant::now();
+                packet.extend(dec.by_ref().take(size));
+                if packet.is_empty() { break; }
+                let pad = timing.padding_ms.load(Ordering::Relaxed);
+                if pad > last_pad { gaps += 1; }
+                last_pad = pad;
+                slow |= begin.elapsed() >= Duration::from_millis(100);
+                target = target_depth(gaps, slow).min((1_048_576 / size).max(START_PACKETS));
+                if send.send((epoch, packet)).is_err() { break; }
+                count += 1;
+                if count == START_PACKETS {
+                    if let Some(tx) = ready.take() { let _ = tx.send(()); }
                 }
             }
         });
+        // Wait only on the setup thread. A fast decoder can start immediately.
+        // If the next read stalls, cap additional startup latency at 60 ms.
+        let _ = started.recv_timeout(Duration::from_millis(60));
         Ok(Self {
-            rate,
-            channels,
-            duration,
-            seek,
-            chunks: Mutex::new(chunks),
-            epoch: 0,
-            chunk: initial.into_iter(),
-            aborted,
-            failed,
+            rate, channels, duration, seek, chunks: Mutex::new(chunks), recycle,
+            epoch: 0, chunk: initial, cursor: 0, padding: 0, starved: false,
+            clock, aborted, failed,
         })
     }
 }
@@ -781,21 +887,35 @@ impl Drop for Playback {
 }
 impl Iterator for Playback {
     type Item = f32;
+    #[inline]
     fn next(&mut self) -> Option<f32> {
-        if let Some(sample) = self.chunk.next() {
+        if self.cursor < self.chunk.len() {
+            let sample = self.chunk[self.cursor];
+            self.cursor += 1;
             return Some(sample);
+        }
+        if self.padding > 0 {
+            self.padding -= 1;
+            return Some(0.);
         }
         loop {
             match self.chunks.get_mut().ok()?.try_recv() {
                 Ok((epoch, block)) if epoch == self.epoch => {
-                    self.chunk = block.into_iter();
-                    return self.chunk.next();
+                    let old = std::mem::replace(&mut self.chunk, block);
+                    let _ = self.recycle.try_send(old);
+                    self.cursor = 1;
+                    self.starved = false;
+                    return self.chunk.first().copied();
                 }
-                Ok(_) => continue,
+                Ok((_, old)) => { let _ = self.recycle.try_send(old); }
                 Err(mpsc::TryRecvError::Empty) => {
-                    self.chunk =
-                        vec![0.; (self.rate as usize / 100) * self.channels as usize].into_iter();
-                    return self.chunk.next();
+                    if !self.starved {
+                        crate::motor::gap();
+                        self.starved = true;
+                    }
+                    self.clock.padding_ms.fetch_add(5, Ordering::Relaxed);
+                    self.padding = (self.rate as usize / 200).max(1) * self.channels as usize - 1;
+                    return Some(0.);
                 }
                 Err(_) => return None,
             }
@@ -822,7 +942,10 @@ impl Source for Playback {
             .map_err(|_| rodio::source::SeekError::NotSupported {
                 underlying_source: "Nextbox",
             })?;
-        self.chunk = Vec::new().into_iter();
+        self.cursor = self.chunk.len();
+        self.padding = 0;
+        self.starved = false;
+        self.clock.reset();
         Ok(())
     }
 }
@@ -1418,7 +1541,7 @@ fn station_reader(url: &str, stop: Cancel) -> Result<Playback> {
     {
         return Err(error);
     }
-    let active = Arc::new(AtomicBool::new(false));
+    let active = stop.clone();
     if stop.load(Ordering::Relaxed) {
         return Err(error);
     }
@@ -1438,7 +1561,8 @@ impl Pending {
         thread::spawn(move || {
             let _ = tx.send(station_reader(&url, cancel));
         });
-        Self { rx, stop }
+        Self { rx, stop, delivered: AtomicBool::new(false),
+            expires: Instant::now() + Duration::from_secs(24) }
     }
 }
 #[test]
@@ -1492,7 +1616,7 @@ fn reuse_matching_warm_without_restarting() {
         tx.send(Ok(vec!["fixture".into()])).unwrap();
     });
     assert!(!w.matches("different", false));
-    assert_eq!(w.finish(&Cancel::default()).unwrap()[0].url, "fixture");
+    assert_eq!(w.finish(&Cancel::default()).unwrap().unwrap()[0].url, "fixture");
     worker.join().unwrap();
 }
 
@@ -1534,5 +1658,70 @@ mod probe {
             println!("PERF decoder stall_ms={stall_ms} ready_us={ready} silence_samples={blanks}");
             assert!(blanks < 40 * 480);
         }
+    }
+}
+
+#[cfg(test)]
+mod buffering_tests {
+    use super::*;
+    #[test]
+    fn transfer_of_cancellation_and_expiry() {
+        let (tx,rx) = mpsc::channel();
+        let stop:Cancel=Arc::default();
+        let pending=Pending { rx, stop:stop.clone(), delivered:AtomicBool::new(false), expires:Instant::now() };
+        assert_eq!(pending.poll().unwrap().err(),Some(OFFLINE));
+        assert!(stop.load(Ordering::Acquire));
+        drop(tx);
+
+        let (tx,rx) = mpsc::channel();
+        let stop:Cancel=Arc::default();
+        let pending=Pending { rx, stop:stop.clone(), delivered:AtomicBool::new(false), expires:Instant::now()+Duration::from_secs(2) };
+        let source=rodio::buffer::SamplesBuffer::new(1,8000,vec![0.25;8000]);
+        let playback=Playback::decode(source,stop.clone(),Arc::default()).unwrap();
+        assert!(tx.send(Ok(playback)).is_ok());
+        let audio=pending.poll().unwrap().unwrap();
+        drop(pending);
+        assert!(!stop.load(Ordering::Acquire));
+        drop(audio);
+        assert!(stop.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn padding_is_not_played_time() {
+        let clock = Clock::default();
+        clock.padding_ms.store(375,Ordering::Relaxed);
+        assert_eq!(clock.elapsed(4.),3.625);
+        assert_eq!(clock.elapsed(0.1),0.);
+        clock.reset();
+        assert_eq!(clock.elapsed(4.),4.);
+    }
+    #[test]
+    fn queue_stays_bounded_even_after_many_gaps() {
+        assert_eq!(target_depth(0,false),30);
+        assert_eq!(target_depth(0,true),65);
+        assert_eq!(target_depth(1,false),65);
+        assert_eq!(target_depth(1000,false),PACKETS);
+    }
+    #[test]
+    fn terminal_warm_errors_do_not_start_a_second_request() {
+        for reason in [LOGIN,RESTRICTED,RATE] {
+            assert_eq!(checked_hint(Err(reason)).err(), Some(reason));
+        }
+        assert!(checked_hint(Err(OFFLINE)).unwrap().is_none());
+    }
+    #[test]
+    fn zero_output_during_a_late_read_is_accounted_without_allocating() {
+        let (_send,chunks) = mpsc::sync_channel(1);
+        let (recycle,_) = mpsc::sync_channel(1);
+        let (seek,_) = mpsc::channel();
+        let mut p = Playback {
+            rate:48000, channels:2, duration:None, seek, chunks:Mutex::new(chunks), recycle,
+            epoch:0, chunk:vec![0.25;6], cursor:6, padding:0, starved:false,
+            clock:Clock::default(), aborted:Arc::default(), failed:Arc::default()
+        };
+        let address = p.chunk.as_ptr();
+        assert!(p.by_ref().take(960).all(|v| v==0.));
+        assert_eq!(p.clock.padding_ms.load(Ordering::Relaxed),10);
+        assert_eq!(p.chunk.as_ptr(),address);
     }
 }

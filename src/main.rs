@@ -16,6 +16,7 @@ mod imports;
 mod library;
 mod media;
 mod motion;
+mod motor;
 mod opus;
 mod runtime;
 mod storage;
@@ -130,8 +131,8 @@ impl App {
         }
         let engine = Engine::new(ctx.clone(), db.volume(), db.fast_playback);
         engine.eq.set(&db.eq);
-        // Prepare the runtime in the background. No track lookup until playback.
-        if !cfg!(test) {
+        // Only the optional fast mode keeps the fallback JVM warm at startup.
+        if !cfg!(test) && db.fast_playback {
             engine.send(Command::Prime);
         }
         audio_cache::ENABLED.store(db.disk_audio, std::sync::atomic::Ordering::Release);

@@ -22,6 +22,14 @@ impl App {
         } else {
             "Normal · Solo prepara el enlace. Al activar la precarga se usan más RAM y datos."
         });
+        ui.collapsing("Motor 2 · Diagnóstico de esta sesión", |ui| {
+            let report = crate::motor::report();
+            ui.label(&report);
+            ui.weak("Cuenta las veces que faltaron muestras de audio. Los datos se reinician al cerrar la aplicación.");
+            if ui.button("Copiar diagnóstico").clicked() {
+                ctx.copy_text(report);
+            }
+        });
         let eq = &mut self.db.eq;
         let row = ui.allocate_exact_size(vec2(width, 36.), Sense::hover()).0;
         toggle_row(

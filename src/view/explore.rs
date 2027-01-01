@@ -70,7 +70,7 @@ pub(super) fn counter(s: &str) -> String {
 impl App {
     pub(super) fn prepare_player(&self, res: &Response) {
         // Load the runtime only. Hover must never start a stream or query a track.
-        if !cfg!(test) && res.hovered() && !self.now.playing && !self.now.loading {
+        if !cfg!(test) && self.db.fast_playback && res.hovered() && !self.now.playing && !self.now.loading {
             let now = Instant::now();
             let start = res.ctx.data_mut(|d| {
                 let t = d.get_temp_mut_or_insert_with("runtime-init".into(), || None::<Instant>);

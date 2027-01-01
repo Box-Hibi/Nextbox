@@ -170,14 +170,17 @@ pub fn agent() -> Fallible<ureq::Agent> {
 // A progressive response can stay open for the entire song. Limit socket
 // inactivity without imposing the catalog's total deadline on playback.
 pub fn media_agent() -> Fallible<ureq::Agent> {
+    static SHARED: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    if let Some(a) = SHARED.get() { return Ok(a.clone()); }
     let tls = native_tls::TlsConnector::new()?;
-    Ok(ureq::AgentBuilder::new()
+    let agent = ureq::AgentBuilder::new()
         .user_agent(UA)
         .tls_connector(Arc::new(tls))
         .timeout_connect(Duration::from_secs(5))
         .timeout_read(Duration::from_secs(8))
         .timeout_write(Duration::from_secs(5))
-        .build())
+        .build();
+    Ok(SHARED.get_or_init(|| agent).clone())
 }
 fn timed_agent(seconds: u64) -> Fallible<ureq::Agent> {
     let tls = native_tls::TlsConnector::new()?;
@@ -355,9 +358,9 @@ fn album_songs(root: &Value) -> Vec<Song> {
     tracks
 }
 
+static RECENT: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+    std::sync::Mutex::new(None);
 fn version_for(a: &ureq::Agent, version: &mut String) -> Fallible<()> {
-    static RECENT: std::sync::Mutex<Option<(std::time::Instant, String)>> =
-        std::sync::Mutex::new(None);
     if version.is_empty() {
         if let Some((_, text)) = RECENT
             .lock()
@@ -380,6 +383,26 @@ fn version_for(a: &ureq::Agent, version: &mut String) -> Fallible<()> {
         }
     }
     Ok(())
+}
+
+// Reuse the catalogue session. Never fetch the home page on the audio path.
+pub(crate) fn player_metadata(id: &str, timeout: Duration) -> Option<Value> {
+    let version = RECENT.lock().ok()?.clone()
+        .filter(|(t, _)| t.elapsed() < Duration::from_secs(900))?.1;
+    let a = media_agent().ok()?;
+    let request = json!({"videoId": id, "context":{"client":{
+        "clientName":"WEB_REMIX", "clientVersion":version, "hl":"es","gl":"EC"
+    }}});
+    let response = a.post(&format!("{BASE}/youtubei/v1/player?prettyPrint=false"))
+        .set("Origin", BASE).timeout(timeout).send_json(request);
+    let body = match response {
+        Ok(r) => read(r, 1_500_000).ok()?,
+        Err(ureq::Error::Status(429, _)) => return Some(json!({"playabilityStatus":{"status":"RATE_LIMIT"}})),
+        Err(ureq::Error::Status(401, _)) => return Some(json!({"playabilityStatus":{"status":"LOGIN_REQUIRED"}})),
+        Err(ureq::Error::Status(403, _)) => return Some(json!({"playabilityStatus":{"status":"RESTRICTED"}})),
+        _ => return None,
+    };
+    serde_json::from_slice(&body).ok()
 }
 
 fn paired(item: &Value, id: &str) -> Option<String> {
