@@ -11,8 +11,10 @@ struct Layout {
 }
 const INSTALLED:&[Layout]=&[Layout{
     key:"nextbox",name:"Nextbox",page:classic,rail:App::sidebar,controls:App::transport,
+},Layout{
+    key:"orbita",name:"Órbita",page:orbita::page,rail:App::sidebar,controls:App::transport,
 }];
-fn classic(app:&mut App,ui:&mut Ui,r:Rect){
+pub(super) fn classic(app:&mut App,ui:&mut Ui,r:Rect){
     match app.page{
         Page::Artists=>app.artists(ui,r),
         Page::Online=>app.discover(ui,r),
@@ -35,6 +37,18 @@ pub(super) fn picker(ui:&mut Ui,db:&mut Library,changed:&mut bool){
             }
         }
     });
+    if db.interface=="orbita" {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Vista al ampliar");
+            for (i,label) in ["Portada y letra","Vinilo","Cine","Estilos clásicos"].iter().enumerate(){
+                if ui.selectable_label(db.orbit_stage==i as u8,*label).clicked(){
+                    db.orbit_stage=i as u8;
+                    db.mode=gallery::Mode::Normal;
+                    *changed=true;
+                }
+            }
+        });
+    }
 }
 pub(super) fn store(ui:&mut Ui){
     let header=ui.allocate_exact_size(vec2(ui.available_width(),146.),Sense::hover()).0;

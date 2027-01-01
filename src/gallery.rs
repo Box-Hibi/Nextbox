@@ -23,7 +23,7 @@ pub struct Gallery {
     pub past: Option<Id>,
     pub since: f64,
     pub edit: Option<Edit>,
-    scroll: usize,
+    pub(crate) scroll: usize,
     pub(crate) moving: bool,
     pending_seek: Option<(f64, f32)>,
 }
@@ -1188,13 +1188,14 @@ impl App {
         let Some(id) = self.now.id else { return };
         let mode = self.db.mode;
         let style = self.db.player.selected();
-        let desktop = style == Style::Desktop && mode == Mode::Normal;
-        let crystal = style == Style::Crystal;
+        let orbit=self.db.interface=="orbita" && self.db.orbit_stage<3 && mode!=Mode::Video;
+        let desktop = !orbit && style == Style::Desktop && mode == Mode::Normal;
+        let crystal = !orbit && style == Style::Crystal;
         if crystal && mode == Mode::Video && self.gallery.custom.last_mode != Mode::Video {
             self.gallery.custom.up_next = true;
         }
         self.gallery.custom.last_mode = mode;
-        let words = if crystal {
+        let words = if orbit {true} else if crystal {
             !self.gallery.custom.up_next
         } else {
             mode == Mode::Lyrics || mode == Mode::Video && self.db.player.subtitles
@@ -1293,6 +1294,10 @@ impl App {
                     o: screen.center() - vec2(800., 450.) * s,
                     tilt: None,
                 };
+                if orbit {
+                    self.orbit_player(ui,id,palette,age);
+                    return;
+                }
                 if desktop || crystal {
                     self.custom_player(ui, id, style, palette, age);
                     return;

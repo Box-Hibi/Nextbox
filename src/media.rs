@@ -210,7 +210,28 @@ struct ResultItem {
     clip: Option<PathBuf>,
 }
 type Request = (u64, Vec<(Id, PathBuf, Extras, Option<(String,String)>)>);
+// Subsample the cover once on arrival, never re-decode a full image while drawing.
+pub type Haze=[[Color32;9];7];
+pub fn haze(pic:&ColorImage)->Haze {
+    let [w,h]=pic.size;
+    if w==0||h==0{return [[Color32::BLACK;9];7]}
+    std::array::from_fn(|j|std::array::from_fn(|i|{
+        let mut sum=[0u32;3];
+        for dy in -5..=5 {
+            for dx in -5..=5 {
+                let x=((i as f32/8.+dx as f32*0.041)*w as f32) as usize;
+                let y=((j as f32/6.+dy as f32*0.05)*h as f32) as usize;
+                let p=pic.pixels[y.min(h-1)*w+x.min(w-1)];
+                for k in 0..3{sum[k]+=p[k] as u32;}
+            }
+        }
+        let [r,g,b]=sum.map(|s|(s/121) as u8);
+        Color32::from_rgb(r,g,b)
+    }))
+}
 pub struct Cache {
+    pub haze:HashMap<Id,Haze>,
+    thumbs:bool,
     pub items: HashMap<Id, Art>,
     rx: Receiver<ResultItem>,
     tx: mpsc::Sender<Request>,
@@ -301,6 +322,7 @@ impl Cache {
         });
         Self {
             items: HashMap::new(),
+            haze: HashMap::new(), thumbs,
             tx,
             rx,
             epoch: 0,
@@ -310,6 +332,7 @@ impl Cache {
     pub fn plan(&mut self, db: &Library, ids: &[Id]) {
         self.planned = ids.to_vec();
         self.epoch += 1;
+        self.haze.retain(|id,_|ids.contains(id));
         self.items.retain(|id, _| ids.contains(id));
         let files = ids
             .iter()
@@ -332,6 +355,8 @@ impl Cache {
                 .as_ref()
                 .map(palette)
                 .unwrap_or(crate::glass::DEFAULT);
+            self.haze.remove(&r.key);
+            if !self.thumbs { if let Some(image)=&r.photo { self.haze.insert(r.key,haze(image)); } }
             let texture = r
                 .photo
                 .map(|img| ctx.load_texture("Portada", img, TextureOptions::LINEAR));

@@ -63,6 +63,9 @@ pub struct Library {
     pub fast_playback: bool,
     pub reduce_motion: bool,
     pub interface:String,
+    pub orbit_seen:bool,
+    pub orbit_stage:u8,
+    pub cinema_style:u8,
     pub compact: bool,
     pub infinite: bool,
     pub affinity: usize,
@@ -104,6 +107,9 @@ impl Default for Library {
             fast_playback: false,
             reduce_motion: false,
             interface:"nextbox".into(),
+            orbit_seen:false,
+            orbit_stage:0,
+            cinema_style:0,
             compact: false,
             infinite: false,
             affinity: 0,
@@ -128,7 +134,7 @@ pub fn location() -> Option<PathBuf> {
     if env!("CARGO_PKG_VERSION_PRE").is_empty() || cfg!(test) {
         return Some(root.join("library.json"));
     }
-    Some(root.join("Pruebas-Reproduccion").join("library.json"))
+    Some(root.join("Pruebas-Orbita").join("library.json"))
 }
 impl Library {
     pub fn register_in_feed(

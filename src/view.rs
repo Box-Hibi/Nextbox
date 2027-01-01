@@ -2,6 +2,7 @@ use super::*;
 mod community;
 mod controls;
 mod interfaces;
+mod orbita;
 mod explore;
 mod mini;
 mod notices;
@@ -520,6 +521,7 @@ pub(super) struct Desktop {
     dragging: Option<Id>,
     reveal: bool,
     rename: Option<usize>,
+    mix_offset: usize,
     featured: usize,
     slide_at: f64,
     pub(super) inbox: notices::Inbox,
@@ -716,6 +718,9 @@ impl App {
                     0.
                 };
                 self.desk.thumbs.clear();
+                if self.db.interface=="orbita" {
+                    orbita::backdrop(self,ui,r);
+                }
                 self.header(ui, w);
                 interfaces::rail(self,ui, rect(8., 64., left, y - 64.));
                 let mid = rect(16. + left, 64., w - left - right - 24., y - 64.);
@@ -1607,6 +1612,7 @@ impl App {
                                     palette,
                                 );
                                 if hitbox.clicked() && style != self.db.player.selected() {
+                                    if self.db.interface=="orbita" {self.db.orbit_stage=3;}
                                     self.db.player.select(style);
                                     self.gallery.reset_style();
                                     self.db.mode = gallery::Mode::Normal;
@@ -1906,7 +1912,10 @@ impl App {
         }
     }
     fn sidebar(&mut self, ui: &mut Ui, r: Rect) {
-        block(ui, r, 20, Color32::from_rgb(17, 19, 25));
+        if self.db.interface=="orbita" {
+            block(ui,r,19,glass::white(12));
+            prefs::rim(ui,r,19,glass::white(21));
+        } else {block(ui, r, 20, Color32::from_rgb(17, 19, 25));}
         let small = self.db.compact || r.width() < 160.;
         let x = r.left() + 8.;
         let w = r.width() - 16.;
@@ -3049,7 +3058,8 @@ impl App {
                     .on_hover_text("Ampliar letra")
                     .clicked()
                 {
-                    self.custom_mode(gallery::Mode::Lyrics);
+                    if self.db.interface=="orbita" {self.db.orbit_stage=0;}
+                self.custom_mode(gallery::Mode::Lyrics);
                     self.gallery.open = true;
                     self.changed();
                 }
@@ -3299,7 +3309,11 @@ impl App {
         }
     }
     fn transport(&mut self, ui: &mut Ui, w: f32, y: f32) {
-        block(ui, rect(0., y, w, 84.), 0, BG);
+        if self.db.interface=="orbita" {
+            let dock=rect(8.,y+5.,w-16.,74.);
+            block(ui,dock,18,glass::white(14));
+            prefs::rim(ui,dock,18,glass::white(24));
+        } else {block(ui, rect(0., y, w, 84.), 0, BG);}
         let mid = w / 2.;
         let cy = y + 42.;
         let span = (w - if w >= 1080. { 596. } else { 530. }).clamp(290., 635.);
@@ -3543,6 +3557,7 @@ impl App {
             DIM,
         ) {
             if self.now.id.is_some() {
+                if self.db.interface=="orbita" {self.db.orbit_stage=0;}
                 self.custom_mode(gallery::Mode::Lyrics);
                 self.changed();
                 self.gallery.open = true

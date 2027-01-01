@@ -127,7 +127,7 @@ impl App {
             .map(|a| (i, a))
             .or_else(|| self.menu(&res, i))
     }
-    fn tile(&self, ui: &mut Ui, r: Rect, i: usize) -> Choice {
+    pub(super) fn tile(&self, ui: &mut Ui, r: Rect, i: usize) -> Choice {
         let song = &self.online.songs[i];
         let d = r.width();
         let art = rect(r.left(), r.top(), d, d);
@@ -839,6 +839,9 @@ impl App {
                 .first()
                 .and_then(|s| self.online.pics.get(&s.id).or_else(||self.db.remote.iter().find(|(_,t)|t.id==s.id).and_then(|(i,_)|self.texture(*i))))
         });
+        if self.db.interface=="orbita" {
+            return orbita::artist(ui,header,info,pic)
+        }
         if let Some(tex) = pic {
             let banner = header
                 .with_min_x(header.right() - (header.width() * 0.62).min(header.height() * 2.25));

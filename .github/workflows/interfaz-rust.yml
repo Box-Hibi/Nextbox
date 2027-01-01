@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -24,4 +24,45 @@ jobs:
           restore-keys: |
             interfaz-rust-${{ hashFiles('Cargo.lock') }}-
             connect-v2-windows-
-      - run: cargo test --release --locked
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Empaquetar y probar el motor residente de HikibiBox
+        shell: pwsh
+        run: ./scripts/motor.ps1
+      - name: Incorporar NewPipe con Java mínimo y verificar el protocolo local
+        run: ./scripts/pipe.ps1
+      - name: Comprobar el extractor sin red
+        run: ./dist/motor/python/python.exe -B scripts/test_audio.py
+      - name: Pruebas de Windows y capturas del renderizador
+        env:
+          NEXTBOX_SHOTS: capturas
+        run: cargo test --release --locked
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('capturas/*.png') != ''
+        with:
+          name: Orbita-capturas
+          path: capturas/*.png
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: interfaz-rust-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+      - name: Generar un único EXE con el motor incluido
+        shell: pwsh
+        run: |
+          python scripts/pack_portable.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --features portable runtime::embedded::portable_roundtrip_and_repair
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked --features portable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/nextbox.exe Nextbox-Portable.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nextbox-Orbita-Windows-x64
+          path: Nextbox-Portable.exe
+          if-no-files-found: error
