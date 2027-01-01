@@ -255,8 +255,12 @@ impl Video {
     pub fn picker(&mut self,ctx:&Context,crystal:bool){
         let Some(path)=&self.path else{return};
         if !matches!(path,Source::Catalog(..)|Source::LocalFirst(..)){return}
-        let x=if crystal{-ctx.screen_rect().width()*0.084}else{0.};
-        Area::new("clip-switch".into()).anchor(Align2::CENTER_TOP,vec2(x,17.)).order(Order::Foreground).show(ctx,|ui|{
+        // Match Gallery::tools at every scale, leaving 14 px after the tabs.
+        let screen=ctx.screen_rect();
+        let scale=(screen.width()/1600.).min(screen.height()/900.);
+        let x=if crystal{-134.*scale}else{80.*scale.clamp(0.78,1.12)+68.};
+        let top=if crystal{17.}else{(41.*scale).max(26.)-16.5};
+        Area::new("clip-switch".into()).anchor(Align2::CENTER_TOP,vec2(x,top)).default_size(vec2(108.,33.)).order(Order::Foreground).show(ctx,|ui|{
             let btn=Button::new(RichText::new(" •••   Videos ").size(14.).color(Color32::WHITE))
                 .fill(Color32::from_black_alpha(167)).corner_radius(17).min_size(vec2(108.,33.));
             if ui.add(btn).on_hover_text("Elegir otra versión de video").clicked(){self.menu_open=true;}
