@@ -1,7 +1,7 @@
 name: Verificar actualización pública desde Nextbox 0.20 y 0.21
 on:
   push:
-    branches: [quality/check-0212]
+    branches: [quality/check-0213]
 permissions:
   contents: read
 jobs:
@@ -12,6 +12,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Verificar las tres firmas con OpenSSL antes de activar el canal
+        env:
+          VERIFY_PENDING: '1'
+        run: python -u scripts/check-public-021.py
       - name: Verificar avisos, firmas, API sin sesión y descarga directa
         run: python -u scripts/check-public-021.py
       - name: Actualizar el paquete público de la 0.20 en Windows
@@ -40,10 +44,10 @@ jobs:
           if ($after -eq $before -or $after -ne (Get-Content next.hash)) {throw 'Versión incorrecta'}
           $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
           if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio'}
-          Write-Host "PASS 0.20 -> 0.21.2 $($next.MainWindowTitle)"
+          Write-Host "PASS 0.20 -> 0.21.3 $($next.MainWindowTitle)"
           $null=$next.CloseMainWindow()
           if (!$next.WaitForExit(4000)) { $next.Kill(); $next.WaitForExit() }
-      - name: Actualizar el paquete público de la 0.21.1 en Windows
+      - name: Actualizar el paquete público de la 0.21.2 en Windows
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -58,8 +62,8 @@ jobs:
           $env:NB_PID = $p.Id
           Start-Sleep -Seconds 9
           $p.Refresh()
-          if ($p.HasExited -or !$p.Responding -or !$p.MainWindowHandle) {throw 'Inicio 0.21.1'}
-          Write-Host "PASS 0.21.1 $($p.MainWindowTitle)"
+          if ($p.HasExited -or !$p.Responding -or !$p.MainWindowHandle) {throw 'Inicio 0.21.2'}
+          Write-Host "PASS 0.21.2 $($p.MainWindowTitle)"
           $null = $p.CloseMainWindow()
           if (!$p.WaitForExit(4000)) { $p.Kill(); $p.WaitForExit() }
           $script = Get-Content -Raw scripts/install.ps1
@@ -69,11 +73,11 @@ jobs:
           if ($after -eq $before -or $after -ne (Get-Content next.hash)) {throw 'Versión incorrecta'}
           $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
           if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio'}
-          Write-Host "PASS 0.21.1 -> 0.21.2 $($next.MainWindowTitle)"
+          Write-Host "PASS 0.21.2 -> 0.21.3 $($next.MainWindowTitle)"
           $null=$next.CloseMainWindow()
           if (!$next.WaitForExit(4000)) { $next.Kill(); $next.WaitForExit() }
 
-      - name: Verificar el salto de la edición portable 0.21.1
+      - name: Verificar el salto de la edición portable 0.21.2
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -96,6 +100,6 @@ jobs:
           if ((Get-FileHash $env:NB_EXE).Hash -ne $env:NB_HASH) {throw 'Versión portable incorrecta'}
           $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
           if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio portable'}
-          Write-Host "PASS portable 0.21.1 -> 0.21.2 $($next.MainWindowTitle)"
+          Write-Host "PASS portable 0.21.2 -> 0.21.3 $($next.MainWindowTitle)"
           $null=$next.CloseMainWindow()
           if (!$next.WaitForExit(4000)) { $next.Kill() }
