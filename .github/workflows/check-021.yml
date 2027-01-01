@@ -1,7 +1,7 @@
 name: Verificar actualización pública desde Nextbox 0.20 y 0.21
 on:
   push:
-    branches: [quality/check-0211]
+    branches: [quality/check-0212]
 permissions:
   contents: read
 jobs:
@@ -40,10 +40,10 @@ jobs:
           if ($after -eq $before -or $after -ne (Get-Content next.hash)) {throw 'Versión incorrecta'}
           $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
           if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio'}
-          Write-Host "PASS 0.20 -> 0.21.1 $($next.MainWindowTitle)"
+          Write-Host "PASS 0.20 -> 0.21.2 $($next.MainWindowTitle)"
           $null=$next.CloseMainWindow()
           if (!$next.WaitForExit(4000)) { $next.Kill(); $next.WaitForExit() }
-      - name: Actualizar el paquete público de la 0.21.0 en Windows
+      - name: Actualizar el paquete público de la 0.21.1 en Windows
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -58,8 +58,8 @@ jobs:
           $env:NB_PID = $p.Id
           Start-Sleep -Seconds 9
           $p.Refresh()
-          if ($p.HasExited -or !$p.Responding -or !$p.MainWindowHandle) {throw 'Inicio 0.21.0'}
-          Write-Host "PASS 0.21.0 $($p.MainWindowTitle)"
+          if ($p.HasExited -or !$p.Responding -or !$p.MainWindowHandle) {throw 'Inicio 0.21.1'}
+          Write-Host "PASS 0.21.1 $($p.MainWindowTitle)"
           $null = $p.CloseMainWindow()
           if (!$p.WaitForExit(4000)) { $p.Kill(); $p.WaitForExit() }
           $script = Get-Content -Raw scripts/install.ps1
@@ -69,11 +69,11 @@ jobs:
           if ($after -eq $before -or $after -ne (Get-Content next.hash)) {throw 'Versión incorrecta'}
           $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
           if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio'}
-          Write-Host "PASS 0.21.0 -> 0.21.1 $($next.MainWindowTitle)"
+          Write-Host "PASS 0.21.1 -> 0.21.2 $($next.MainWindowTitle)"
           $null=$next.CloseMainWindow()
           if (!$next.WaitForExit(4000)) { $next.Kill(); $next.WaitForExit() }
 
-      - name: Verificar el salto de la edición portable 0.21.0
+      - name: Verificar el salto de la edición portable 0.21.1
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -96,6 +96,6 @@ jobs:
           if ((Get-FileHash $env:NB_EXE).Hash -ne $env:NB_HASH) {throw 'Versión portable incorrecta'}
           $next=Get-Process | Where-Object { $_.Path -eq $env:NB_EXE } | Select-Object -First 1
           if (!$next -or $next.HasExited -or !$next.Responding -or !$next.MainWindowHandle) {throw 'Reinicio portable'}
-          Write-Host "PASS portable 0.21.0 -> 0.21.1 $($next.MainWindowTitle)"
+          Write-Host "PASS portable 0.21.1 -> 0.21.2 $($next.MainWindowTitle)"
           $null=$next.CloseMainWindow()
           if (!$next.WaitForExit(4000)) { $next.Kill() }
