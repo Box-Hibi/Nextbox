@@ -1,5 +1,10 @@
 [
   {
+    "id": "nextbox-windows-0.21.2",
+    "title": "Nextbox 0.21.2 ya está disponible",
+    "body": "Mejoramos las portadas de las canciones y las playlists que envías desde Android con Nextbox Connect. Pulsa Instalar en la campana. Si todavía no aparece, ve a Ajustes → Actualizaciones → Buscar actualizaciones."
+  },
+  {
     "id": "nextbox-windows-0.21.1",
     "title": "Nextbox 0.21.1 ya está disponible",
     "body": "Mejoramos la búsqueda de videoclips. Si un video no carga, puedes reintentar o pegar su enlace de YouTube. Para actualizar, pulsa Instalar en la campana. Si el botón aún no aparece, ve a Ajustes → Actualizaciones → Buscar actualizaciones."
