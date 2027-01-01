@@ -33,9 +33,11 @@ El instalador y el portable comparten la biblioteca de la edición normal. El ar
 
 ## Videoclips en la versión 0.21.2
 
-En el reproductor ampliado, pulsa **Video**. Nextbox busca el clip asociado en YouTube Music y compara el artista y el título con resultados de YouTube. Reconoce variantes con artistas invitados y nombres de álbumes. Si el MP4 falla al abrirse, puede volver a intentarlo hasta 480p.
+En el reproductor ampliado, pulsa **Video**. Nextbox busca el clip vinculado y compara título, artista y duración con otras publicaciones. Da prioridad al video oficial y también admite videos de sellos, visualizadores, letras y actuaciones del mismo tema. Si falla un MP4, prueba otras coincidencias y resoluciones compatibles sin abrir el navegador. La reproducción de audio continúa aunque no haya video disponible. También puedes arrastrar un MP4 H.264 propio al reproductor.
 
-Si no aparece el video, pulsa **Reintentar** o **Buscar en YouTube**. La búsqueda abre el navegador y pausa la canción. Copia la dirección del video, pégala en Nextbox, pulsa **Usar** y reanuda la reproducción. También puedes arrastrar un MP4 H.264 propio sobre el reproductor. La disponibilidad depende del proveedor y de los componentes multimedia de Windows.
+### Interfaz opcional Onda
+
+Actívala en **Ajustes → Apariencia → Interfaz general → Onda**. El inicio incluye estaciones por artista y recomendaciones. Abre el reproductor para ver la letra sincronizada y pulsa una línea para saltar a ese momento. **Ctrl + Mayús + M** alterna el minirreproductor. El diseño toma como referencia [Liner](https://tryliner.tech/) y usa el motor nativo de Nextbox. Para volver a la interfaz habitual elige **Nextbox** en el mismo apartado.
 
 ## Atajos
 

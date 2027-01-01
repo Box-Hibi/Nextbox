@@ -45,7 +45,16 @@ jobs:
           cargo fmt --check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Probar biblioteca, motor e interfaz
+        env:
+          NEXTBOX_PREVIEWS: "1"
         run: cargo test --release --locked
+      - name: Guardar vistas con datos simulados
+        uses: actions/upload-artifact@v4
+        with:
+          name: Onda-Capturas
+          path: onda-*.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Verificar sesión multimedia en ventana real
         run: cargo test --release --locked smtc::shell_window_session -- --ignored --exact --nocapture
       - name: Generar un único EXE con el motor incluido

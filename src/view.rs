@@ -4,6 +4,7 @@ mod controls;
 mod explore;
 mod mini;
 mod notices;
+mod onda;
 pub(crate) mod playlists;
 pub(crate) mod prefs;
 mod radio;
@@ -673,8 +674,8 @@ impl App {
                 let r = ui.max_rect();
                 let w = r.width();
                 let y = r.height() - 84.;
-                let wide = w >= 1080. && !self.db.hide_panel;
-                let left = if self.db.compact {
+                let wide = !self.db.onda && w >= 1080. && !self.db.hide_panel;
+                let left = if self.db.onda || self.db.compact {
                     72.
                 } else {
                     let max = (w * 0.32).clamp(216., 380.);
@@ -697,13 +698,13 @@ impl App {
                     }
                     width
                 };
-                let left = glass::spring(
+                let left = if self.db.onda {56.} else {glass::spring(
                     ctx,
                     "library-width-motion".into(),
                     left,
                     self.db.reduce_motion,
                 )
-                .max(72.);
+                .max(72.)};
                 let right = if wide {
                     (w * 0.228).clamp(250., 356.) + 8.
                 } else {
@@ -1343,6 +1344,12 @@ impl App {
                         }
                         if self.desk.section == 1 {
                             ui.heading("Apariencia");
+                            ui.horizontal_wrapped(|ui|{
+                                ui.strong("Interfaz general");
+                                changed |= ui.selectable_value(&mut self.db.onda,false,"Nextbox").changed();
+                                changed |= ui.selectable_value(&mut self.db.onda,true,"Onda").changed();
+                            });
+                            ui.weak("Onda incluye inicio, letras y minirreproductor inspirados en Liner. Tu estilo de Nextbox se conserva.");
                             let mut rgb = self.db.accent_rgb;
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong("Color de acento");
@@ -1896,13 +1903,15 @@ impl App {
         }
     }
     fn sidebar(&mut self, ui: &mut Ui, r: Rect) {
-        block(ui, r, 20, Color32::from_rgb(17, 19, 25));
+        if !self.db.onda {block(ui, r, 20, Color32::from_rgb(17, 19, 25));}
         let small = self.db.compact || r.width() < 160.;
         let x = r.left() + 8.;
         let w = r.width() - 16.;
         let right = x + w;
         let y = r.top();
-        if btn(
+        if self.db.onda {
+            if btn(ui,x+20.,y+17.,ic::BOOKS,"Biblioteca",if self.page==Page::Library {onda::MINT}else{DIM}){self.go(Page::Library);}
+        } else if btn(
             ui,
             x + 20.,
             y + 17.,
@@ -1992,6 +2001,12 @@ impl App {
                 top += 40.;
                 block(ui, rect(x + 6., top + 3., w - 12., 1.), 0, glass::white(27));
                 top += if r.height() < 470. { 6. } else { 20. };
+                if self.db.onda {
+                    if btn(ui,x+20.,top+18.,ic::CLOCK_COUNTER_CLOCKWISE,"Historial",DIM){self.go(Page::History);}
+                    top+=40.;
+                    if btn(ui,x+20.,top+18.,ic::LINK,"Importar música",DIM){self.desk.importer.open=true;self.desk.filter.clear();}
+                    top+=40.;
+                }
                 if !small {
                     title(ui, x + 10., top + 17., "Playlists", 17., WHITE, w - 84.);
                     if btn(ui, right - 56., top + 17., ic::LINK, "Importar música", DIM) {
@@ -2258,11 +2273,27 @@ impl App {
         if !self.online.started {
             self.feed(Feed::Home)
         }
+        if self.online.failed && self.online.profile.is_none() {
+            if let Feed::Artist(channel,name)=&self.online.feed {
+                // Retain known songs and cached artwork during a provider outage.
+                let channel=channel.clone();
+                let name=name.clone();
+                let key=name.to_lowercase();
+                let mut rows:Vec<_>=self.db.remote.iter().filter(|(_,s)|
+                    (!channel.is_empty() && s.channel==channel) || (!key.is_empty() && s.artist.to_lowercase()==key)
+                ).collect();
+                rows.sort_unstable_by_key(|(id,_)|std::cmp::Reverse(**id));
+                self.online.songs=rows.into_iter().take(60).map(|(_,s)|s.clone()).collect();
+                self.online.profile=Some(catalog::Profile{channel,name,..Default::default()});
+            }
+        }
         if let Some(info) = self.online.profile.clone() {
             self.profile(ui, r, info);
             return;
         }
-        self.explore(ui, r);
+        if self.db.onda && self.online.feed==Feed::Home && !self.desk.all && !self.online.songs.is_empty(){
+            self.onda_home(ui,r);
+        } else {self.explore(ui, r);}
     }
     fn collection(&mut self, ui: &mut Ui, r: Rect) {
         let (name, color) = match self.page {
@@ -3634,21 +3665,18 @@ impl App {
                     .unwrap_or(glass::DEFAULT);
                 let mut y = self.artist_banner(ui, r, top, &info, palette);
                 let on = self.db.follows.iter().any(|(k, n)| {
-                    *k == info.channel
-                        || k.is_empty() && n.to_lowercase() == info.name.to_lowercase()
+                    if k.is_empty() || info.channel.is_empty() { n.to_lowercase()==info.name.to_lowercase() } else { *k==info.channel }
                 });
                 if !self.online.songs.is_empty()
                     && play_button(ui, pos2(x + 22., y), 44., true, WHITE)
                 {
                     action = Some((0, Action::Play))
                 }
-                if let Some(a) = dots(ui, pos2(x + 336., y), true, self.saved(0))
-                    .filter(|_| !self.online.songs.is_empty())
+                if let Some(a) = (!self.online.songs.is_empty()).then(||dots(ui, pos2(x + 336., y), true, self.saved(0))).flatten()
                 {
                     action = Some((0, a));
                 }
-                if btn(ui, x + 377., y, ic::SHUFFLE, "Mezclar populares", DIM)
-                    && !self.online.songs.is_empty()
+                if !self.online.songs.is_empty() && btn(ui, x + 377., y, ic::SHUFFLE, "Mezclar populares", DIM)
                 {
                     self.queue = self
                         .online
@@ -3679,8 +3707,15 @@ impl App {
                     }
                 }
                 y += 61.;
+                if self.online.failed || self.online.songs.is_empty() {
+                    title(ui,x,y,if self.online.loading {"Actualizando perfil…"}else{"El catálogo no devolvió canciones."},15.,DIM,w-130.);
+                    if !self.online.loading && chip(ui,rect(x+w-115.,y-16.,115.,32.),"Reintentar",false) {
+                        self.online.request(self.online.feed.clone());
+                    }
+                    y+=47.;
+                }
                 if !self.online.songs.is_empty() {
-                    title(ui, x, y, "Populares", 22., WHITE, w);
+                    title(ui, x, y, if self.online.failed || self.online.loading {"En tu biblioteca"} else {"Populares"}, 22., WHITE, w);
                     y += 28.;
                     for i in 0..self.online.songs.len() {
                         let row = rect(x, y, w, 54.);

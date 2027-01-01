@@ -832,16 +832,16 @@ impl App {
         let header = rect(r.left(), top, r.width(), d + 112.);
         glass::field(ui, header, palette, 2.3, true);
         let p = rect(x, top + 23., d, d);
-        let pic = self.online.pics.get("portrait").or_else(|| {
+        let pic = self.online.pics.get("portrait").or_else(|| self.online.portraits.get(&info.channel)).or_else(|| {
             self.online
                 .songs
                 .first()
-                .and_then(|s| self.online.pics.get(&s.id))
+                .and_then(|s| self.online.pics.get(&s.id).or_else(||self.db.remote.iter().find(|(_,t)|t.id==s.id).and_then(|(i,_)|self.texture(*i))))
         });
         if let Some(tex) = pic {
             let banner = header
                 .with_min_x(header.right() - (header.width() * 0.62).min(header.height() * 2.25));
-            let frac = banner.height() / banner.width() * 0.5;
+            let frac = (banner.height() / banner.width() * 0.5).min(0.5);
             let mid = 0.398f32.clamp(frac, 1. - frac);
             // Interpolate opacity in the texture itself so the portrait
             // blends continuously with the cover palette on the left.

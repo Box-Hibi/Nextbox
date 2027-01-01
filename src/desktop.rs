@@ -144,7 +144,7 @@ impl Desktop {
             let _ = window.drag_window();
         }
         let lyrics = self.app.desk.mini_lyrics;
-        let small = LogicalSize::new(482., if lyrics { 218. } else { 84. });
+        let small = if self.app.db.onda && !lyrics { LogicalSize::new(420.,64.) } else { LogicalSize::new(482., if lyrics { 218. } else { 84. }) };
         if self.app.desk.mini {
             if self.restore.is_none() {
                 self.restore = Some(Restore {
@@ -164,7 +164,7 @@ impl Desktop {
                     let offset = screen.position();
                     let dim = screen.size();
                     window.set_outer_position(winit::dpi::PhysicalPosition::new(
-                        offset.x + dim.width as i32 - (509. * scale) as i32,
+                        offset.x + if self.app.db.onda {(dim.width as i32 - (small.width * scale) as i32)/2} else {dim.width as i32 - (509. * scale) as i32},
                         offset.y + (42. * scale) as i32,
                     ));
                 }

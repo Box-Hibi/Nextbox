@@ -1188,13 +1188,14 @@ impl App {
         let Some(id) = self.now.id else { return };
         let mode = self.db.mode;
         let style = self.db.player.selected();
-        let desktop = style == Style::Desktop && mode == Mode::Normal;
-        let crystal = style == Style::Crystal;
+        let onda=self.db.onda;
+        let desktop = !onda && style == Style::Desktop && mode == Mode::Normal;
+        let crystal = !onda && style == Style::Crystal;
         if crystal && mode == Mode::Video && self.gallery.custom.last_mode != Mode::Video {
             self.gallery.custom.up_next = true;
         }
         self.gallery.custom.last_mode = mode;
-        let words = if crystal {
+        let words = if onda {mode!=Mode::Video || self.db.player.subtitles} else if crystal {
             !self.gallery.custom.up_next
         } else {
             mode == Mode::Lyrics || mode == Mode::Video && self.db.player.subtitles
@@ -1293,6 +1294,10 @@ impl App {
                     o: screen.center() - vec2(800., 450.) * s,
                     tilt: None,
                 };
+                if onda && mode!=Mode::Video {
+                    self.onda_player(ui,&l,id,palette);
+                    return;
+                }
                 if desktop || crystal {
                     self.custom_player(ui, id, style, palette, age);
                     return;

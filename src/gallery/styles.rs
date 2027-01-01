@@ -814,7 +814,7 @@ impl App {
         });
     }
     fn crystal_words(&mut self, ui: &mut Ui, l: &Layout, id: Id) {
-        let bounds = l.area(1172., 426., 418., 516.);
+        let bounds = if self.db.onda { l.area(1100.,450.,684.,690.) } else {l.area(1172., 426., 418., 516.)};
         let Some(words) = self
             .cache
             .items
@@ -854,7 +854,7 @@ impl App {
             }
             self.gallery.scroll.min(lines.len() - 1)
         };
-        let font = 25.
+        let font = (if self.db.onda {32.}else{25.})
             * l.s
             * if self.db.mode == Mode::Video {
                 self.db.player.caption_size
@@ -881,7 +881,7 @@ impl App {
         } else {
             0.
         };
-        let start = l.at(964., 372.).y + shift;
+        let start = l.at(964., if self.db.onda {411.}else{372.}).y + shift;
         for direction in [1isize, -1] {
             let mut y = start;
             for n in if direction > 0 { 0..10 } else { 1..10 } {
@@ -1717,5 +1717,28 @@ fn perspective_is_mirrored_and_invertible() {
         if depth > 0. {
             assert!(left.apply(pos2(-166., 122.)).y > left.apply(pos2(166., 122.)).y);
         }
+    }
+}
+
+impl App {
+    pub(super) fn onda_player(&mut self,ui:&mut Ui,l:&Layout,id:Id,palette:[Color32;2]) {
+        glass::field(ui,ui.max_rect(),[palette[1],palette[0]],2.7,false);
+        l.p.rect_filled(ui.max_rect(),0,Color32::from_black_alpha(90));
+        if l.icon(ui,56.,54.,ic::CARET_DOWN,"Volver · Esc",white(215)){self.gallery.open=false;}
+        if l.icon(ui,1334.,54.,ic::VIDEO_CAMERA,"Video",white(210)){self.custom_mode(Mode::Video);}
+        if l.icon(ui,1402.,54.,ic::QUEUE,"Cola de reproducción",white(210)){self.show_queue();}
+        if l.icon(ui,1470.,54.,ic::PICTURE_IN_PICTURE,"Minirreproductor",white(210)){self.desk.mini=true;}
+        if l.icon(ui,1538.,54.,ic::GEAR_SIX,"Apariencia",white(210)){self.open_prefs(1);}
+        let x=411.;
+        let art=l.area(x,307.,374.,374.);
+        if let Some(tex)=self.texture(id).or(self.art.as_ref()){
+            Image::new(tex).corner_radius((12.*l.s) as u8).paint_at(ui,art);
+        } else { self.cover(ui,art,id); }
+        self.track_caption(ui,l,id,224.,536.,313.,27.);
+        if l.button(ui,578.,552.,ic::PLUS_CIRCLE,"Añadir a playlist",34.,WHITE){self.adding=Some(id);}
+        self.timeline(ui,l,x,614.,374.,false);
+        self.skin_transport(ui,l,x,706.,true);
+        self.volume_control(ui,l,x+14.,787.,222.,true);
+        self.crystal_words(ui,l,id);
     }
 }

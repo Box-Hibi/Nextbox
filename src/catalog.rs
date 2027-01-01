@@ -504,34 +504,7 @@ fn video_credits_and_versions() {
 // Never treat an arbitrary first search result as a match.
 #[cfg(test)]
 fn youtube_match(v: &Value, song: &Song) -> Option<String> {
-    if let Some(row) = v.get("videoRenderer") {
-        let id = row["videoId"].as_str().filter(|s| valid_id(s))?;
-        let author = [
-            &row["ownerText"],
-            &row["longBylineText"],
-            &row["shortBylineText"],
-        ]
-        .into_iter()
-        .find_map(|v| v["runs"].get(0))?;
-        let owner = author["text"].as_str().unwrap_or("");
-        let same = !song.channel.is_empty() && channel(author) == song.channel;
-        let title = row["title"]["runs"].as_array()
-            .map(|runs| runs.iter().filter_map(|run|run["text"].as_str()).collect::<String>())
-            .unwrap_or_else(|| label(&row["title"]).to_owned());
-        if !same_video(song, &title, owner, same) {return None}
-        let secs = label(&row["lengthText"])
-            .split(':')
-            .try_fold(0u32, |n, x| n.checked_mul(60)?.checked_add(x.parse().ok()?))?;
-        if !(30..=1800).contains(&secs) {
-            return None;
-        }
-        return Some(id.to_string());
-    }
-    match v {
-        Value::Array(list) => list.iter().find_map(|v| youtube_match(v, song)),
-        Value::Object(obj) => obj.values().find_map(|v| youtube_match(v, song)),
-        _ => None,
-    }
+    clips::ranked(v,song,0).into_iter().next().map(|x|x.1)
 }
 mod clips;
 pub fn youtube_videos(song: &Song,seconds:u32) -> Option<Vec<(u8,String)>> {
@@ -584,37 +557,15 @@ fn youtube_rejects_mismatches_and_static_audio() {
     )
     .is_some());
     assert!(youtube_match(&row("Azul", "Cielo - Topic"), &s).is_none());
+    for t in ["Azul (live)", "Azul (Letra)"] {
+        assert!(youtube_match(&row(t,"Cielo"),&s).is_some());
+    }
     for t in [
         "Azul remix",
         "Azul (Official Audio)",
         "Azul Cover",
-        "Azul (live)",
-        "Azul (Letra)",
     ] {
         assert!(youtube_match(&row(t, "Cielo"), &s).is_none())
-    }
-}
-#[cfg(test)]
-fn matching_clip(v: &Value, original: &Song) -> Option<String> {
-    if let Some(item) = v
-        .get("musicResponsiveListItemRenderer")
-        .or_else(|| v.get("musicTwoRowItemRenderer"))
-    {
-        let other = parse_song(item)?;
-        let kind = find(item, "musicVideoType")?.as_str()?;
-        if kind != "MUSIC_VIDEO_TYPE_OMV"
-            && (kind != "MUSIC_VIDEO_TYPE_UGC" || original.channel.is_empty())
-        {
-            return None;
-        }
-        let same = !original.channel.is_empty() && original.channel == other.channel;
-        if kind == "MUSIC_VIDEO_TYPE_UGC" && !same { return None; }
-        return same_video(original,&other.name,&other.artist,same).then_some(other.id);
-    }
-    match v {
-        Value::Object(map) => map.values().find_map(|x| matching_clip(x, original)),
-        Value::Array(list) => list.iter().find_map(|x| matching_clip(x, original)),
-        _ => None,
     }
 }
 fn video_row<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
@@ -822,7 +773,7 @@ mod connected_art_tests{
 pub fn cached_cover(a: &ureq::Agent, url: &str, side: u32) -> Option<ColorImage> {
     let epoch = crate::storage::generation();
     // Old square cache files may contain the baked-in bars.
-    let path = if video_tile(url) {crate::storage::artwork(&format!("square-v3:{url}"))}
+    let path = if video_tile(url) || small_square(url).is_some() {crate::storage::artwork(&format!("square-v3:{url}"))}
         else {crate::storage::artwork(url)};
     if let Some(img) = path.as_deref().and_then(|p| crate::storage::read(p, side)) {
         return Some(img);
@@ -841,15 +792,15 @@ pub fn song_art(a:&ureq::Agent,id:&str,url:&str,side:u32)->Option<ColorImage>{
         cached_cover(a,&fallback,side)
     })
 }
+fn small_square(url:&str)->Option<&str>{
+    let (base,size)=url.rsplit_once("=w")?;
+    let (w,h)=size.split_once("-h")?;
+    (w.parse::<u32>().is_ok_and(|n|n>0&&n<512) && h.split('-').next()==Some(w)).then_some(base)
+}
 fn fetch_cover(a: &ureq::Agent, url: &str) -> Option<ColorImage> {
-    // Album tiles may be supplied as tiny list thumbnails.
-    if let Some((base, size)) = url.rsplit_once("=w") {
-        if size.split_once("-h").is_some_and(|(w,h)|w.parse::<u32>().is_ok_and(|n|n>0&&n<384)
-            && h.split('-').next()==Some(w)) {
-            let hi = format!("{base}=w384-h384-l90-rj");
-            if let Some(pic) = read_cover(a, &hi) {
-                return Some(pic);
-            }
+    if let Some(base) = small_square(url) {
+        if let Some(pic) = read_cover(a, &format!("{base}=w512-h512-l90-rj")) {
+            return Some(pic);
         }
     }
     read_cover(a, url)
@@ -1048,9 +999,10 @@ impl Online {
                     .iter()
                     .map(|s| (s.id.clone(), s.art.clone()))
                     .collect();
+                // A shared album image is decoded once and assigned to all matching rows.
                 if matches!(feed, Feed::Album(..)) {
                     let mut unique = HashSet::new();
-                    batch.retain(|(_, url)| unique.insert(url.clone()));
+                    batch.retain(|(_, url)| url.is_empty() || unique.insert(url.clone()));
                 }
                 let profile_id = profile
                     .as_ref()
@@ -1291,7 +1243,7 @@ impl Online {
                     }
                     if matches!(self.feed, Feed::Album(..)) {
                         if let Some(source) = self.songs.iter().find(|t| t.id == id) {
-                            for t in self.songs.iter().filter(|t| t.art == source.art) {
+                            for t in self.songs.iter().filter(|t| t.id==source.id || !source.art.is_empty() && t.art == source.art) {
                                 self.colors.insert(t.id.clone(), palette);
                                 self.pics.insert(t.id.clone(), tex.clone());
                             }
@@ -1394,15 +1346,17 @@ mod tests {
             json!({"musicResponsiveListItemRenderer":{
             "videoId":"11223344556","title":{"runs":[{"text":name}]},"subtitle":{"runs":[{"text":artist}]},"musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}})
         };
-        assert!(matching_clip(&make("Cielo - Azul (Video Oficial)", "Cielo"), &source).is_some());
-        assert!(matching_clip(&make("Azul (remix)", "Cielo"), &source).is_none());
-        assert!(matching_clip(&make("Azul", "Otro"), &source).is_none());
+        assert!(youtube_match(&make("Cielo - Azul (Video Oficial)", "Cielo"), &source).is_some());
+        assert!(youtube_match(&make("Azul (remix)", "Cielo"), &source).is_none());
+        assert!(youtube_match(&make("Azul", "Otro"), &source).is_none());
         assert!(
-            matching_clip(&make("Azul (Official Music Video)", "CíeloVEVO"), &source).is_some()
+            youtube_match(&make("Azul (Official Music Video)", "CíeloVEVO"), &source).is_some()
         );
         let mut ugc = make("Azul", "Cielo");
         ugc["musicResponsiveListItemRenderer"]["musicVideoType"] = "MUSIC_VIDEO_TYPE_UGC".into();
-        assert!(matching_clip(&ugc, &source).is_none());
+        assert!(youtube_match(&ugc, &source).is_some());
+        ugc["musicResponsiveListItemRenderer"]["subtitle"]["runs"][0]["text"]="Otro".into();
+        assert!(youtube_match(&ugc, &source).is_none());
     }
     #[test]
     fn cleans_credit_and_finds_only_matching_video() {

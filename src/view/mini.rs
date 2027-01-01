@@ -104,13 +104,14 @@ impl App {
             .show(ctx, |ui| {
                 let r = ui.max_rect();
                 let w = r.width();
-                let y = r.bottom() - 42.;
+                let compact=self.db.onda && !self.desk.mini_lyrics;
+                let y = if compact {r.center().y-3.} else {r.bottom() - 42.};
                 if self.desk.mini_lyrics && y > 70. {
                     self.preview_lines(ui, r.with_max_y(y - 40.), id, true);
                 }
                 let grip = ui
                     .interact(
-                        r.with_max_x(w - 220.),
+                        r.with_max_x(w - if compact {260.} else {220.}),
                         ui.id().with("drag-mini"),
                         Sense::click_and_drag(),
                     )
@@ -121,25 +122,27 @@ impl App {
                 if grip.double_clicked() {
                     self.desk.mini = false;
                 }
-                let a = rect(12., y - 26., 52., 52.);
+                let a = if compact {rect(10.,y-21.,42.,42.)}else{rect(12., y - 26., 52., 52.)};
+                let (x,width)=if compact {(62.,w-326.)}else{(76.,w-309.)};
+                if compact {self.save_button(ui,pos2(w-241.,y),id);}
                 self.cover(ui, a, id);
                 title(
                     ui,
-                    76.,
+                    x,
                     y - 10.,
                     &self.db.tracks[id].title,
                     15.,
                     WHITE,
-                    w - 309.,
+                    width,
                 );
                 title(
                     ui,
-                    76.,
+                    x,
                     y + 10.,
                     &self.db.tracks[id].artist,
                     13.,
                     DIM,
-                    w - 309.,
+                    width,
                 );
                 if btn(ui, w - 203., y, ic::SKIP_BACK, "Anterior", DIM) {
                     self.skip(-1);
@@ -174,7 +177,7 @@ impl App {
                 let dur = self.now.duration;
                 if let Some(f) = slider(
                     ui,
-                    rect(14., r.bottom() - 16., w - 28., 16.),
+                    if compact {rect(10.,r.bottom()-10.,w-20.,10.)}else{rect(14., r.bottom() - 16., w - 28., 16.)},
                     self.now.pos / dur.max(1.),
                 ) {
                     if dur > 0. {

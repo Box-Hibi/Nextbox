@@ -6,7 +6,7 @@ fn score(song:&Song, title:&str, owner:&str, same:bool, official:bool)->Option<u
     let raw=clip_text(title);
     if clip_text(owner).ends_with("topic") || ["officialaudio","audiooficial","karaoke","reaction","tutorial","fullalbum","1hour"]
         .iter().any(|v|raw.contains(v)) || raw.ends_with("audio"){return None}
-    if same_video(song,title,owner,same){return Some(if official||same{1}else{2})}
+    if same_video(song,title,owner,same){return Some(if official||same||raw.contains("officialvideo")||raw.contains("videooficial")||raw.contains("officialmusicvideo"){1}else{2})}
     let artist=video_artist(&song.artist);
     let first=primary_artist(&song.artist);
     let owner=video_artist(owner);
@@ -14,7 +14,7 @@ fn score(song:&Song, title:&str, owner:&str, same:bool, official:bool)->Option<u
     if artist.is_empty() || first.is_empty() || first=="youtubemusic" || name.is_empty(){return None}
     let mut key=video_title(title);
     for _ in 0..3 {
-        let Some(short)=["officialvisualizer","visualizeroficial","visualizer","visualiser","lyricsvideo","officiallyrics","lyrics","conletra","letras","subespanol","fanmade","unofficialvideo","officialvideos","en vivo","liveperformance","live","envivo","video","official","oficial","4k","hd"]
+        let Some(short)=["officialvisualizer","visualizeroficial","visualizer","visualiser","lyricsvideo","officiallyrics","lyrics","conletra","letras","subespanol","fanmade","unofficialvideo","officialvideos","liveperformance","live","envivo","video","official","oficial","4k","hd"]
             .iter().find_map(|s|key.strip_suffix(s).filter(|x|!x.is_empty() && key!=name)) else {break};
         key=short.to_owned();
     }
@@ -80,5 +80,5 @@ fn ranks_related_clips_without_switching_recordings(){
          row("12345678905","Cielo - Azul Remix","Fans","3:40"), row("12345678906","Azul","Cielo","12:23"),
          row("12345678907","Azul (Official Video)","CieloVEVO","3:55"),row("12345678907","Azul","Cielo","3:55")]);
     let ids=ranked(&list,&song,224);
-    assert_eq!(ids.iter().map(|v|v.1.as_str()).collect::<Vec<_>>(),["12345678903","12345678907","12345678902","12345678901"]);
+    assert_eq!(ids.iter().map(|v|v.1.as_str()).collect::<Vec<_>>(),["12345678907","12345678903","12345678902","12345678901"]);
 }

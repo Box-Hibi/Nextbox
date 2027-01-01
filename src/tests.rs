@@ -821,3 +821,87 @@ fn likes_sort_and_removal() {
     a.like(0);
     assert_eq!(a.visible, [0, 2, 3]);
 }
+
+#[test]
+fn onda_optional_layouts() {
+    let dir=Temp::new();
+    let ctx=Context::default();
+    let mut app=sample(&ctx,&dir,1);
+    assert!(!app.db.onda);
+    app.db.onda=true;
+    app.db.reduce_motion=true;
+    app.db.tracks[0].title="Horizonte".into();
+    app.db.tracks[0].artist="Costa Norte".into();
+    app.online.started=true;
+    app.online.feed=catalog::Feed::Home;
+    app.page=Page::Online;
+    let artists=["Costa Norte","Mar Abierto","Selva","Astral","Eclipse","El Faro","Iris","Sur"];
+    let titles=["Horizonte","La orilla","Verde","Sin gravedad","Media luz","La bahía","Colores","Entre montañas"];
+    let palette=[Color32::from_rgb(112,167,240),Color32::from_rgb(39,89,188)];
+    for i in 0..artists.len(){
+        let id=format!("{i:011}");
+        let mut pixels=ColorImage::new([288,288],Color32::BLACK);
+        for (j,p) in pixels.pixels.iter_mut().enumerate(){
+            let x=(j%288) as f32/288.;
+            let y=(j/288) as f32/288.;
+            let t=i as f32;
+            let wave=0.6+0.08*(x*7.+t).sin()+0.035*(x*12.+t).cos();
+            let phase=(x+0.3*t)*4.2;
+            let glow=(1.-(x-0.54).hypot(y-0.43)*1.65).max(0.);
+            let light=if (x-0.54).hypot(y-0.43)<0.19 {1.}else if y>wave {0.12+0.37*glow+0.07*(y*52.+phase).sin()}else{0.24+glow*0.78};
+            *p=Color32::from_rgb(((153.+99.*(phase+0.6).sin())*light) as u8,((171.+64.*(phase+2.).cos())*light) as u8,((180.+75.*(phase-2.).cos())*light) as u8);
+        }
+        app.online.pics.insert(id.clone(),ctx.load_texture(&id,pixels,TextureOptions::LINEAR));
+        app.online.songs.push(catalog::Song{id,name:titles[i].into(),artist:artists[i].into(),channel:String::new(),art:String::new()});
+    }
+    app.cache.items.insert(0,media::Art{
+        #[cfg(windows)] shell:None,
+        texture:app.online.pics.get("00000000000").cloned(),
+        palette,clip:None,
+        words:media::lyrics("[00:00]Prueba de lectura\n[00:07]Tamaño adaptable\n[00:13]Desplazamiento vertical\n[00:18]Texto sincronizado\n[00:24]Línea activa\n[00:30]Selecciona una línea para saltar\n[00:34]Ajuste automático del ancho\n[00:41]Siguiente línea\n[00:46]Fin de la prueba"),
+    });
+    app.now.id=Some(0);
+    app.now.pos=26.;
+    app.now.duration=183.;
+    app.db.mode=gallery::Mode::Normal;
+    let mut renderer=raster::Raster::default();
+    for (name,w,h) in [("compacta",850,545),("inicio",1280,800),("letras",1280,720),("mini",420,64)]{
+        let mut buffer=vec![0u32;w*h];
+        for _ in 0..3 {
+            let out=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(w as f32,h as f32))),..Default::default()},|c|{
+                match name{
+                    "letras"=>app.player(c),
+                    "mini"=>app.miniature(c),
+                    _=>app.window(c)
+                }
+            });
+            assert!(out.shapes.len()<600);
+            renderer.paint(&mut buffer,w,&ctx,out);
+        }
+        assert!(buffer.iter().any(|p|*p>0xe0e0e0));
+        if std::env::var_os("NEXTBOX_PREVIEWS").is_some(){
+            let rgb=buffer.iter().flat_map(|p|[(p>>16) as u8,(p>>8) as u8,*p as u8]).collect::<Vec<_>>();
+            image::save_buffer(format!("onda-{name}.png"),&rgb,w as u32,h as u32,image::ColorType::Rgb8).unwrap();
+        }
+    }
+    app.db.write(&dir.0.join("onda.json")).unwrap();
+    assert!(Library::read(&dir.0.join("onda.json")).unwrap().onda);
+}
+
+#[test]
+fn offline_artist_uses_only_known_matches() {
+    let dir=Temp::new();
+    let ctx=Context::default();
+    let mut app=sample(&ctx,&dir,0);
+    app.online.started=true;
+    app.online.failed=true;
+    app.online.feed=catalog::Feed::Artist(String::new(),"Azul".into());
+    app.page=Page::Online;
+    for (i,artist) in ["Otro","Azul"].into_iter().enumerate() {
+        app.db.register(&catalog::Song{id:format!("{i:011}"),name:"Norte".into(),artist:artist.into(),channel:String::new(),art:String::new()});
+    }
+    let _=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(850.,545.))),..Default::default()},|c|app.window(c));
+    assert_eq!(app.online.songs.len(),1);
+    assert_eq!(app.online.songs[0].artist,"Azul");
+    assert_eq!(app.online.profile.as_ref().unwrap().name,"Azul");
+}
