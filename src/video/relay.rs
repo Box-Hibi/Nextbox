@@ -182,6 +182,14 @@ fn serve(
     if cancel() {
         return Ok(());
     }
+    // MF probes size with HEAD before opening or seeking. Use exact metadata
+    // when available. HEAD range headers must not truncate the resource size.
+    if method=="HEAD" {
+        if let Some(size)=link.exact_bytes {
+            return write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+        }
+        range=None;
+    }
     let t = Instant::now();
     // Automatic redirects are off. Validate every destination before sending
     // the same range and the permitted public headers to the next CDN host.
@@ -434,4 +442,15 @@ fn chunked_or_ignored_range_still_seeks() {
         assert_eq!(response.into_string().unwrap(), "cdef");
         server.join().unwrap();
     }
+}
+
+#[test]
+fn head_uses_known_length_without_opening_origin() {
+    let link=stream::MediaLink::from("http://127.0.0.1:1/absent".to_owned()).with_size(Some(32768));
+    let relay=Relay::start(link,Stop::default()).unwrap();
+    let agent=ureq::AgentBuilder::new().try_proxy_from_env(false).timeout(Duration::from_secs(3)).build();
+    let r=agent.head(&relay.url).set("Range","bytes=1234-").call().unwrap();
+    assert_eq!(r.status(),200);
+    assert_eq!(r.header("Content-Length"),Some("32768"));
+    assert_eq!(r.header("Accept-Ranges"),Some("bytes"));
 }

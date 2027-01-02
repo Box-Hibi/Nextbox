@@ -523,6 +523,7 @@ pub(super) struct Desktop {
     dragging: Option<Id>,
     reveal: bool,
     rename: Option<usize>,
+    search_due:Option<Instant>,
     mix_offset: usize,
     featured: usize,
     slide_at: f64,
@@ -1881,6 +1882,31 @@ impl App {
             );
             if shortcut {
                 input.request_focus();
+            }
+            if input.changed(){
+                self.desk.search_due=Some(Instant::now()+Duration::from_millis(400));
+            }
+            if !input.has_focus() || self.scene.settings{
+                self.desk.search_due=None;
+            }
+            if let Some(when)=self.desk.search_due {
+                let wait=when.saturating_duration_since(Instant::now());
+                if wait.is_zero(){
+                    self.desk.search_due=None;
+                    let q=self.online.input.trim().to_owned();
+                    if q.chars().count()>=3{
+                        let f=Feed::Search(q);
+                        if self.page==Page::Online && matches!(self.online.feed,Feed::Search(_)){
+                            if self.online.feed!=f{
+                                self.scene.focus=0;
+                                self.desk.all=false;
+                                self.online.request(f);
+                            }
+                        }else{self.feed(f)}
+                    }else if q.is_empty() && matches!(self.online.feed,Feed::Search(_)){
+                        self.feed(Feed::Home);
+                    }
+                }else{ui.ctx().request_repaint_after(wait);}
             }
             if btn(
                 ui,

@@ -763,7 +763,7 @@ fn direct_mp4(v:&serde_json::Value, id:&str, quality:u16)
                     .iter().any(|k|f.get(*k).is_some()) {return None}
             let size=f["contentLength"].as_str().and_then(|s|s.parse::<u64>().ok());
             if size.is_some_and(|n| !(1..=8_000_000_000).contains(&n)){return None}
-            let link=stream::MediaLink::from(url.to_owned()).with_size(size);
+            let link=stream::MediaLink::new(url.to_owned(),&serde_json::Value::Null).with_size(size);
             Some(((h,size.is_some()),link))
         }).max_by_key(|(score,_)|*score);
     Ok(best.map(|(_,link)|link))

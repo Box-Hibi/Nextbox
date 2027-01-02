@@ -909,6 +909,8 @@ impl App {
         } else {
             590.
         };
+        let adjusted=self.db.look.rail(Rect::from_center_size(pos2(x,y),vec2(w,32.)));
+        let (x,y,w)=(adjusted.center().x,adjusted.center().y,adjusted.width());
         let bar = l.area(x, y, w, 32.);
         let res = ui
             .interact(bar, ui.make_persistent_id("seek"), Sense::click_and_drag())

@@ -41,7 +41,7 @@ pub fn oled()->bool{THEME.get()==2}
 pub fn liquid()->bool{THEME.get()==1}
 pub fn surface(base:Color32)->Color32{
     match THEME.get(){
-        1=>Color32::from_rgba_unmultiplied(14,27,44,229),
+        1=>Color32::from_rgba_unmultiplied(11,21,36,241),
         2=>Color32::BLACK,
         _=>base
     }
@@ -57,7 +57,7 @@ pub fn apply(ctx:&Context,p:Appearance){
             let v=&mut s.visuals;
             v.window_fill=surface(SIDE);
             v.panel_fill=surface(PANEL);
-            v.window_stroke=Stroke::new(1.,glass::white(if liquid(){68}else{34}));
+            v.window_stroke=Stroke::new(1_f32,glass::white(if liquid(){68}else{34}));
             v.extreme_bg_color=if oled(){Color32::BLACK}else{Color32::from_black_alpha(56)};
             let tile=if oled(){Color32::from_gray(18)}else if liquid(){glass::white(24)}else{TILE};
             v.widgets.inactive.bg_fill=tile;
@@ -71,15 +71,34 @@ pub fn coat(p:&Painter,r:Rect,radius:u8,base:Color32){
     let neutral=base.r().max(base.g()).max(base.b())<=54 && base.a()>180;
     let mist=base.a()>=9 && base.a()<=27 && base.r()==base.a() && base.g()==base.a() && base.b()==base.a();
     if large && (neutral||mist) && (liquid()||oled()) {
-        let c=if oled(){Color32::BLACK}else if neutral{
-            Color32::from_rgba_unmultiplied(14,30,53,153)
-        }else{Color32::from_rgba_unmultiplied(192,227,255,base.a()+5)};
+        let c=if oled(){Color32::BLACK}else if neutral || r.height()>100.{
+            Color32::from_rgba_unmultiplied(10,22,44,128)
+        }else{Color32::from_rgba_unmultiplied(84,138,196,base.a()+16)};
         p.rect_filled(r,radius,c);
         if radius>0 {
-            p.rect_stroke(r,radius,Stroke::new(1.,glass::white(if oled(){33}else{54})),StrokeKind::Inside);
+            p.rect_stroke(r,radius,Stroke::new(1_f32,glass::white(if oled(){33}else{54})),StrokeKind::Inside);
             if liquid() && r.width()>radius as f32*2.+10. {
-                p.hline(r.x_range().shrink(radius as f32),r.top()+1.,Stroke::new(1.,glass::white(70)));
-                p.hline(r.x_range().shrink(radius as f32),r.bottom()-1.,Stroke::new(1.,Color32::from_black_alpha(44)));
+                let rad=(radius as f32).min(r.height()/2.);
+                let mut light=Mesh::default();
+                // A curved highlight clipped to the glass rim, including rounded ends.
+                for j in 0..=8 {
+                    let t=j as f32/8.;
+                    let dy=t*(r.height()*0.42).min(58.);
+                    let d=(rad-dy).max(0.);
+                    let inset=rad-(rad*rad-d*d).max(0.).sqrt()+1.;
+                    for (x,a) in [(r.left()+inset,27.),(r.center().x,10.),(r.right()-inset,19.)]{
+                        light.colored_vertex(pos2(x,r.top()+1.+dy),glass::white((a*(1.-t).powi(2)) as u8));
+                    }
+                    if j>0{
+                        for k in [j*3,j*3+1]{
+                            light.add_triangle(k-3,k-2,k);
+                            light.add_triangle(k-2,k+1,k);
+                        }
+                    }
+                }
+                p.add(light);
+                p.hline(r.x_range().shrink(radius as f32),r.top()+1.,Stroke::new(1_f32,glass::white(78)));
+                p.hline(r.x_range().shrink(radius as f32),r.bottom()-1.,Stroke::new(1_f32,Color32::from_black_alpha(44)));
             }
         }
     }else{p.rect_filled(r,radius,base);}
@@ -92,7 +111,7 @@ pub fn settings(ui:&mut Ui,p:&mut Appearance,changed:&mut bool){
         ("Densidad",&mut p.density,["Compactado","Predeterminado","Espaciado"])
     ]{
         ui.horizontal_wrapped(|ui|{
-            ui.strong(name);
+            ui.add_sized([98.,36.],Label::new(RichText::new(name).strong()));
             for (k,label) in options.into_iter().enumerate(){
                 ui.selectable_value(index,k as u8,label);
             }
@@ -120,7 +139,7 @@ pub fn settings(ui:&mut Ui,p:&mut Appearance,changed:&mut bool){
         ui.weak("Amplía la ventana para aplicar todo el zoom.");
     }
     ui.collapsing(format!("{}  Editar reproductor y panel lateral",ic::PENCIL_SIMPLE),|ui|{
-        ui.label("Barra inferior · ambas interfaces");
+        ui.label("Barra de progreso · todos los estilos");
         ui.add(Slider::new(&mut p.bar,55..=100).text("Ancho de la barra").suffix("%"));
         ui.add(Slider::new(&mut p.offset,-100..=100).text("Izquierda / derecha"));
         ui.add(Slider::new(&mut p.height,-6..=9).text("Arriba / abajo"));

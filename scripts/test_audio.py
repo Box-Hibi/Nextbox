@@ -68,3 +68,11 @@ if __name__ == "__main__":
         v.drm = True
         check_failure(req, "restricted")
     print("PASS: quality limits across muxed and video-only H264 and restricted formats")
+
+    for mode in ("eco","high"):
+        req = dict(mode=mode, target="https://www.youtube.com/watch?v=abcdefghijk")
+        assert worker.resolve(req)["bytes"] == 123
+        opts = worker.players[mode].opts
+        assert opts["format_sort"] == ["abr"] if mode == "high" else "[abr<=80]" in opts["format"]
+        worker.players[mode].drm = True
+        check_failure(req, "restricted")

@@ -57,7 +57,8 @@ impl App {
                 Image::new(tex).uv(uv).corner_radius(12).paint_at(ui,photo);
             }
             let row=band(ui,47.);
-            title(ui,x,row.center().y,&artist,16.,WHITE,w-100.);
+            let display=if self.desk.card.info.as_ref().is_some_and(|p|p.verified){format!("{artist}  ✓")}else{artist.clone()};
+            title(ui,x,row.center().y,&display,16.,WHITE,w-100.);
             let followed=self.db.follows.iter().any(|(k,n)|if key.is_empty()||k.is_empty(){n.eq_ignore_ascii_case(&artist)}else{*k==key});
             if !artist.is_empty() && chip(ui,rect(end-94.,row.center().y-14.,94.,28.),if followed{"Siguiendo"}else{"+ Seguir"},followed){
                 self.follow(key.clone(),artist.clone());

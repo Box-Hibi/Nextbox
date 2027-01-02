@@ -15,7 +15,10 @@ pub(super) fn backdrop(app:&App,ui:&Ui,r:Rect) {
         .or_else(||app.db.remote.get(&id).and_then(|s|app.online.colors.get(&s.id).copied())));
     let palette=active.unwrap_or([Color32::from_rgb(76,79,186),Color32::from_rgb(163,96,183)]);
     glass::field(ui,r,palette,2.7,false);
-    block(ui,r,0,Color32::from_rgba_unmultiplied(6,8,17,if finish::liquid(){74}else{176}));
+    if finish::liquid(){
+        if let Some(grid)=app.now.id.and_then(|id|app.cache.haze.get(&id)){stage::haze(ui,grid,0.34);}
+    }
+    block(ui,r,0,Color32::from_rgba_unmultiplied(6,8,17,if finish::liquid(){113}else{176}));
 }
 
 fn centered(ui:&Ui,area:Rect,label:&str,size:f32,c:Color32) {

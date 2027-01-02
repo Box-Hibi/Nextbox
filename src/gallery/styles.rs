@@ -194,6 +194,7 @@ impl Layout {
         view::slider_mapped(ui, r, self.hit_rect(ui, r), value, map)
     }
     fn frost(&self, r: Rect) {
+        if view::finish::oled(){return}
         let rad = 33. * self.s;
         let mut mesh = Mesh::default();
         for j in 0..=36 {
@@ -495,7 +496,7 @@ impl App {
                 .map_or(0., |id| self.db.tracks[id].seconds as f32)
         };
         let pos = self.now.pos;
-        let bar = l.area(x, y, w, 22.);
+        let bar = self.db.look.rail(l.area(x, y, w, 22.));
         if let Some(v) = l.slider(ui, bar, (pos / duration.max(1.)).clamp(0., 1.)) {
             if duration > 0. {
                 self.engine.send(Command::Seek(v * duration));
@@ -704,7 +705,7 @@ impl App {
         }
         if video && missing {
             if let Some(msg) = self.gallery.video.badge(ui.ctx()) {
-                let badge = l.area(666., 252., 250., 38.);
+                let badge = l.area(666., 252., 340., 38.);
                 l.round(badge, 19., Color32::from_black_alpha(166));
                 l.text(666., 252., msg, 16., WHITE);
             }

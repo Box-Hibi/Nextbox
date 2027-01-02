@@ -90,6 +90,7 @@ impl Scene {
         [mix(from[0], to[0], u), mix(from[1], to[1], u)]
     }
     pub fn paint(&mut self, ui: &Ui, target: [Color32; 2], animate: bool, reduced: bool) {
+        if crate::view::finish::oled(){ui.painter().rect_filled(ui.max_rect(),0,Color32::BLACK);return}
         let now = ui.input(|i| i.time);
         if self.to != Some(target) {
             self.from = Some(if reduced || self.to.is_none() {

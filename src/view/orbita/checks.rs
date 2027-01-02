@@ -92,6 +92,7 @@ fn render_windows(){
             a.db.look.theme=match i{20|22=>1,21=>2,_=>0};
             a.db.hide_panel=i<20;
             a.scene.settings=i==22;
+            if i>=20{a.online.input.clear();a.db.accent_rgb=[95,226,215];apply_color(&ctx,a.db.accent_rgb);}
             a.desk.section=1;
             if i>=20 {a.online.portraits.insert("artist-0".into(),a.online.pics["demo-000000"].clone());}
             a.gallery.open=(i>0&&i<17)||i==19;

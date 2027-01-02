@@ -212,3 +212,13 @@ fn filters_act_on_pcm_and_report_energy() {
     assert!(filtered[2400..].iter().all(|v| v.abs() < 0.15));
     assert!(ctrl.level(5) > ctrl.level(0));
 }
+
+#[test]
+fn normalization_is_optional_and_attenuates_loud_input(){
+    let ctrl=Arc::new(Controls::default());
+    ctrl.set(&Settings{normalize:true,..Default::default()});
+    let src=rodio::buffer::SamplesBuffer::new(2,48000,vec![0.8f32;96000]);
+    let mut eq=Equalizer::new(src,ctrl);
+    let sample=eq.nth(95000).unwrap();
+    assert!(sample>0.18 && sample<0.25);
+}

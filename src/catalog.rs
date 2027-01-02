@@ -225,6 +225,7 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 }
 #[derive(Default, Clone)]
 pub struct Profile {
+    pub verified: bool,
     pub channel: String,
     pub name: String,
     pub bio: String,
@@ -307,6 +308,10 @@ pub fn artist_profile(root: &Value, channel: &str, name: &str) -> Profile {
                 .or_else(|| a.first())
         });
     let mut info = Profile {
+        verified: find(&h["badges"],"iconType").and_then(Value::as_str)
+            .is_some_and(|kind| matches!(kind,"CHECK_CIRCLE_THICK"|"VERIFIED"|"OFFICIAL_ARTIST_BADGE")) ||
+            find(&h["badges"],"style").and_then(Value::as_str)
+                .is_some_and(|style| matches!(style,"BADGE_STYLE_TYPE_VERIFIED"|"BADGE_STYLE_TYPE_VERIFIED_ARTIST")) ,
         channel: channel.into(),
         name: if label(&h["title"]).is_empty(){name}else{label(&h["title"])}.into(),
         bio: biography(label(desc)),

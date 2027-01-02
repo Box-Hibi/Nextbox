@@ -3,7 +3,7 @@ use gallery::Mode;
 
 const SCENES:[&str;14]=["Eclipse","Póster","Órbita","Editorial","Nocturno","Verso","Panorama","Retrato","Neón","Aire","Horizonte","Eco","Luna","Telón"];
 
-fn haze(ui:&Ui,grid:&media::Haze,opacity:f32) {
+pub(super) fn haze(ui:&Ui,grid:&media::Haze,opacity:f32) {
     let mut m=Mesh::default();
     let r=ui.max_rect();
     for (y,line) in grid.iter().enumerate(){

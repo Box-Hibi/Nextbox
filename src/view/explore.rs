@@ -492,7 +492,7 @@ impl App {
                 } else {
                     top += 12.;
                 }
-                if self.db.interface == "orbita" && w >= 495. {
+                if w >= 495. {
                     if let Feed::Search(query) = &self.online.feed {
                         let candidate = self.online.songs.iter().find(|s| {
                             !s.artist.is_empty() && s.artist.eq_ignore_ascii_case(query.trim())
@@ -510,13 +510,38 @@ impl App {
                                 face_tile(ui, Rect::from_center_size(card.center() - vec2(0., 22.), Vec2::splat(92.)), img, &name);
                                 caption(ui, rect(x + 9., top + 114., span - 18., 24.), &name, WHITE);
                                 center(ui, pos2(card.center().x, top + 149.), "Artista", 13., DIM);
-                                if link.clicked() { artist = Some(Some(Feed::Artist(key, name))); }
+                                if link.clicked() { artist = Some(Some(Feed::Artist(key, name.clone()))); }
                             }
                             for (k, i) in order.drain(..count.min(3)).enumerate() {
                                 let row = rect(x + span + 14., top + k as f32 * 57., w - span - 14., 55.);
                                 if ui.is_rect_visible(row) { action = action.or(self.song_line(ui, row, i)); }
                             }
                             top += 196.;
+                            let mut choices=Vec::<(String,String,String)>::new();
+                            let limit=((w+14.)/118.).floor().clamp(3.,7.) as usize;
+                            for item in &self.online.songs {
+                                if item.artist.trim().is_empty() || item.artist.eq_ignore_ascii_case(&name)
+                                    || choices.iter().any(|(_,n,_)|n.eq_ignore_ascii_case(&item.artist)){continue}
+                                choices.push((item.channel.clone(),item.artist.clone(),item.id.clone()));
+                                if choices.len()==limit{break}
+                            }
+                            if choices.len()>=2{
+                                title(ui,x,top,"Artistas de la búsqueda",19.,WHITE,w);
+                                top+=23.;
+                                let pitch=(w+12.)/limit as f32;
+                                for (i,(key,name,song)) in choices.into_iter().enumerate(){
+                                    let r=rect(x+pitch*i as f32,top,pitch-12.,127.);
+                                    if !ui.is_rect_visible(r){continue}
+                                    let res=hit(ui,r,Sense::click());
+                                    if res.hovered(){block(ui,r,14,glass::white(18));}
+                                    let face=self.online.request_face(&key,&name);
+                                    let img=self.online.portraits.get(&face).or_else(||self.online.pics.get(&song));
+                                    face_tile(ui,Rect::from_center_size(r.center()-vec2(0.,13.),Vec2::splat(88.)),img,&name);
+                                    caption(ui,r.with_min_y(r.bottom()-29.),&name,WHITE);
+                                    if res.clicked(){artist=Some(Some(Feed::Artist(key,name)));}
+                                }
+                                top+=151.;
+                            }
                             if !order.is_empty() {
                                 title(ui, x, top, "Más canciones", 20., WHITE, w);
                                 top += 27.;

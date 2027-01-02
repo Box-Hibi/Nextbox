@@ -69,9 +69,9 @@ impl App {
         {
             let dy = (i as f32 - k as f32 + shift) * h;
             let c = if k == i && (!words.timed || line.at <= t) {
-                WHITE
+                if finish::liquid()||finish::oled(){accent()}else{WHITE}
             } else {
-                glass::white((135. - dy.abs() * 0.88).max(15.) as u8)
+                glass::white((175. - dy.abs() * 0.75).max(15.) as u8)
             };
             let mut job = epaint::text::LayoutJob::simple(
                 line.words.clone(),
