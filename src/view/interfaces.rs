@@ -13,6 +13,8 @@ const INSTALLED:&[Layout]=&[Layout{
     key:"nextbox",name:"Nextbox",page:classic,rail:App::sidebar,controls:App::transport,
 },Layout{
     key:"orbita",name:"Órbita",page:orbita::page,rail:App::sidebar,controls:App::transport,
+},Layout{
+    key:"studio",name:"Studio",page:classic,rail:App::sidebar,controls:App::transport,
 }];
 pub(super) fn classic(app:&mut App,ui:&mut Ui,r:Rect){
     match app.page{
@@ -33,11 +35,12 @@ pub(super) fn picker(ui:&mut Ui,db:&mut Library,changed:&mut bool){
         for item in INSTALLED {
             if ui.selectable_label(active(&db.interface).key==item.key,item.name).clicked() && db.interface!=item.key{
                 db.interface=item.key.into();
+                if item.key=="studio" {db.orbit_stage=0;}
                 *changed=true;
             }
         }
     });
-    if db.interface=="orbita" {
+    if db.interface=="orbita" || db.interface=="studio" {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Vista al ampliar");
             for (i,label) in ["Portada y letra","Vinilo","Cine","Estilos clásicos"].iter().enumerate(){

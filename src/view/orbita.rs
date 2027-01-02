@@ -56,7 +56,7 @@ pub(super) fn artist(ui:&Ui,r:Rect,info:&catalog::Profile,pic:Option<&TextureHan
 }
 
 // The seed order is stable while browsing. Each mix opens the actual related-song feed.
-fn seeds(app:&App)->Vec<&catalog::Song> {
+pub(super) fn seeds(app:&App)->Vec<&catalog::Song> {
     let mut out:Vec<&catalog::Song>=Vec::with_capacity(8);
     for song in app.db.history.iter().chain(&app.db.liked_at)
         .take(64).filter_map(|id|app.db.remote.get(id)).chain(app.online.songs.iter().take(64)) {

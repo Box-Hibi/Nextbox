@@ -124,11 +124,7 @@ impl App {
                 path = None;
                 Library::default()
             });
-        if !cfg!(test) && !db.orbit_seen {
-            db.interface = "orbita".into();
-            db.orbit_seen = true;
-            if db.mode != gallery::Mode::Video { db.mode = gallery::Mode::Normal; }
-        }
+        if !cfg!(test) {view::studio::migrate(&mut db);}
         if !cfg!(test) {stream::set_quality(db.look.quality);}
         let engine = Engine::new(ctx.clone(), db.volume(), db.fast_playback);
         engine.eq.set(&db.eq);

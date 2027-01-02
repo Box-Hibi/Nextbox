@@ -211,7 +211,7 @@ impl App {
         if cinema&&btn(ui,ox+vw/2.+23.,oy,ic::HEART,"Favoritas",if self.db.likes.contains(&id){PINK}else{WHITE}){self.like(id);}
     }
 
-    fn orbit_lines(&mut self,ui:&mut Ui,id:Id,r:Rect,color:Color32,scene:Option<usize>){
+    pub(in crate::view) fn orbit_lines(&mut self,ui:&mut Ui,id:Id,r:Rect,color:Color32,scene:Option<usize>){
         let cinema=scene.is_some();
         let Some(words)=self.cache.items.get(&id).map(|a|&a.words).filter(|w|!w.lines.is_empty()) else {
             if self.gallery.search.querying(){

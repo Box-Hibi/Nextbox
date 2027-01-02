@@ -1,11 +1,11 @@
-name: Motor Rust · Windows
+name: Nextbox Studio · Windows
 on:
   push:
-    branches: [motor-rust-2]
+    branches: [nextbox-studio]
 permissions:
   contents: read
 concurrency:
-  group: nextbox-motor-rust-2
+  group: nextbox-studio
   cancel-in-progress: false
 jobs:
   windows:
@@ -48,8 +48,7 @@ jobs:
         with:
           name: Nextbox-Vistas
           path: |
-            capturas/vista-1240-2*.png
-            capturas/vista-850-2*.png
+            capturas/studio-*.png
       - uses: actions/cache/save@v4
         if: always()
         with:
@@ -97,6 +96,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Nextbox-Motor2-Windows-x64
+          name: Nextbox-Studio-Windows-x64
           path: Nextbox-Portable.exe
           if-no-files-found: error

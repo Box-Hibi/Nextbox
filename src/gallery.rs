@@ -1189,7 +1189,7 @@ impl App {
         let Some(id) = self.now.id else { return };
         let mode = self.db.mode;
         let style = self.db.player.selected();
-        let orbit=self.db.interface=="orbita" && self.db.orbit_stage<3 && mode!=Mode::Video;
+        let orbit=matches!(self.db.interface.as_str(),"orbita"|"studio") && self.db.orbit_stage<3 && mode!=Mode::Video;
         let desktop = !orbit && style == Style::Desktop && mode == Mode::Normal;
         let crystal = !orbit && style == Style::Crystal;
         if crystal && mode == Mode::Video && self.gallery.custom.last_mode != Mode::Video {
@@ -1296,6 +1296,7 @@ impl App {
                     tilt: None,
                 };
                 if orbit {
+                    if self.db.interface=="studio" && self.db.orbit_stage==0 {self.studio_stage(ui,id,palette);return;}
                     self.orbit_player(ui,id,palette,age);
                     return;
                 }

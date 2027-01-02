@@ -35,7 +35,7 @@ impl App {
             if self.now.loading{motion::skeleton(ui,info.with_min_y(info.bottom()-3.),2);}
             let actions=band(ui,31.);
             if chip(ui,actions.with_max_x(actions.center().x-3.),"Letra",false){
-                if self.db.interface=="orbita"{self.db.orbit_stage=0;}
+                if matches!(self.db.interface.as_str(),"orbita"|"studio"){self.db.orbit_stage=0;}
                 self.custom_mode(gallery::Mode::Lyrics);
                 self.gallery.open=true;
             }

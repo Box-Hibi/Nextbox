@@ -2,6 +2,7 @@ use super::*;
 mod community;
 mod controls;
 mod interfaces;
+pub(crate) mod studio;
 mod playing;
 pub(crate) mod finish;
 mod orbita;
@@ -524,6 +525,7 @@ pub(super) struct Desktop {
     reveal: bool,
     rename: Option<usize>,
     search_due:Option<Instant>,
+    studio_ui:studio::Studio,
     mix_offset: usize,
     featured: usize,
     slide_at: f64,
@@ -683,6 +685,7 @@ impl App {
                 let r = ui.max_rect();
                 let w = r.width();
                 let y = r.height() - 84.;
+                if studio::is_studio(self){studio::shell(self,ui,r);}else{
                 let wide = w >= 1080. && !self.db.hide_panel;
                 let left = if self.db.compact {
                     72.
@@ -724,7 +727,7 @@ impl App {
                     orbita::backdrop(self,ui,r);
                     if finish::liquid(){block(ui,rect(8.,5.,w-16.,53.),20,glass::white(13));}
                 }
-                self.header(ui, w);
+                self.header(ui, w,0.);
                 interfaces::rail(self,ui, rect(8., 64., left, y - 64.));
                 let mid = rect(16. + left, 64., w - left - right - 24., y - 64.);
                 let page_key =
@@ -742,6 +745,7 @@ impl App {
                     self.details(ui, rect(w - right, 64., right - 8., y - 64.))
                 }
                 interfaces::controls(self,ui, w, y);
+                }
                 let notice = if self.path.is_none() {
                     Some(
                         "Biblioteca inaccesible. Los cambios de esta sesión no se guardarán."
@@ -1619,7 +1623,7 @@ impl App {
                                     palette,
                                 );
                                 if hitbox.clicked() && style != self.db.player.selected() {
-                                    if self.db.interface=="orbita" {self.db.orbit_stage=3;}
+                                    if matches!(self.db.interface.as_str(),"orbita"|"studio") {self.db.orbit_stage=3;}
                                     self.db.player.select(style);
                                     self.gallery.reset_style();
                                     self.db.mode = gallery::Mode::Normal;
@@ -1766,11 +1770,12 @@ impl App {
 }
 
 impl App {
-    fn header(&mut self, ui: &mut Ui, w: f32) {
+    fn header(&mut self, ui: &mut Ui, w: f32, rail:f32) {
+        let studio=rail>0.;
         if self.connect.online
             && btn(
                 ui,
-                166.,
+                if studio{w-163.}else{166.},
                 30.,
                 ic::DEVICE_MOBILE,
                 "Control remoto activo",
@@ -1780,7 +1785,11 @@ impl App {
             self.scene.settings = true;
             self.desk.section = 2;
         }
-        let mid = 36.;
+        let mid=if studio{rail-10.}else{36.};
+        if studio{
+            studio::brand(ui,rail,rail<160.);
+            if hit(ui,rect(0.,0.,rail,60.),Sense::click()).on_hover_text("Inicio").clicked(){self.feed(Feed::Home);}
+        }else{
         let logo_rect = rect(mid - 17., 13., 34., 34.);
         if self.db.reduce_motion || (!self.now.playing && !ui.rect_contains_pointer(logo_rect)) {
             Image::new(&self.logo).paint_at(ui, logo_rect);
@@ -1819,6 +1828,7 @@ impl App {
         {
             self.feed(Feed::Home)
         }
+        }
         for (x, forward, icon, tip, enabled) in [
             (
                 mid + 46.,
@@ -1856,8 +1866,8 @@ impl App {
             && self.new_list.is_none()
             && self.adding.is_none()
             && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::K));
-        let width = (w * 0.39).clamp(312., 528.);
-        let x = (w - width) * 0.5;
+        let width=if studio{((w-rail)*0.47).clamp(260.,508.).min(w-rail-296.)}else{(w*0.39).clamp(312.,528.)};
+        let x=if studio{rail+111.}else{(w-width)*0.5};
         let right = x + width;
         let y = 0.;
         {
@@ -1938,8 +1948,9 @@ impl App {
                 input.request_focus()
             }
         }
-        self.bell(ui, w - 80.);
-        if btn(ui, w - 38., 30., ic::GEAR_SIX, "Ajustes", WHITE) {
+        if studio{studio::avatar(self,ui,w-40.);}
+        self.bell(ui, w - if studio{123.}else{80.});
+        if btn(ui, w - if studio{82.}else{38.}, 30., ic::GEAR_SIX, "Ajustes", WHITE) {
             self.scene.settings = true
         }
     }
@@ -2069,9 +2080,15 @@ impl App {
                     self.new_list = Some(String::new());
                 }
                 top += 46.;
+                top=self.list_links(ui,x,w,top,small,false);
+                ui.allocate_space(vec2(w, top - start + 15.));
+            });
+    }
+    fn list_links(&mut self,ui:&mut Ui,x:f32,w:f32,mut top:f32,small:bool,studio:bool)->f32{
+        let right=x+w;
                 let q = self.desk.filter.trim().to_lowercase();
                 let mut order = self.db.ordered_lists();
-                if !small {
+                if !small && !studio {
                     let trigger = hit(ui, rect(x + 5., top, w - 10., 24.), Sense::click());
                     let labels = [
                         "Personalizado",
@@ -2107,8 +2124,8 @@ impl App {
                     if !q.is_empty() && !small && !name.to_lowercase().contains(&q) {
                         continue;
                     }
-                    let row = rect(x, top, w, 47.);
-                    top += 50.;
+                    let row = rect(x, top, w, if studio{42.}else{47.});
+                    top += if studio{45.}else{50.};
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
@@ -2143,7 +2160,7 @@ impl App {
                     if res.hovered() || self.page == Page::List(i) {
                         block(ui, row, 7, glass::white(22))
                     }
-                    self.emblem(ui, Page::List(i), rect(x + 4., top - 43., 34., 34.));
+                    self.emblem(ui, Page::List(i), rect(x + 4., row.center().y-17., 34., 34.));
                     if !small {
                         title(ui, x + 49., row.center().y - 8., &name, 14., WHITE, w - 56.);
                         text(
@@ -2174,8 +2191,7 @@ impl App {
                     self.db.list_sort = 0;
                     self.changed()
                 }
-                ui.allocate_space(vec2(w, top - start + 15.));
-            });
+        top
     }
     fn emblem(&mut self, ui: &Ui, page: Page, r: Rect) {
         let (c, icon) = match page {
@@ -3472,7 +3488,7 @@ impl App {
             DIM,
         ) {
             if self.now.id.is_some() {
-                if self.db.interface=="orbita" {self.db.orbit_stage=0;}
+                if matches!(self.db.interface.as_str(),"orbita"|"studio") {self.db.orbit_stage=0;}
                 self.custom_mode(gallery::Mode::Lyrics);
                 self.changed();
                 self.gallery.open = true
