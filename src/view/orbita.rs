@@ -15,7 +15,7 @@ pub(super) fn backdrop(app:&App,ui:&Ui,r:Rect) {
         .or_else(||app.db.remote.get(&id).and_then(|s|app.online.colors.get(&s.id).copied())));
     let palette=active.unwrap_or([Color32::from_rgb(76,79,186),Color32::from_rgb(163,96,183)]);
     glass::field(ui,r,palette,2.7,false);
-    block(ui,r,0,Color32::from_rgba_unmultiplied(6,8,17,176));
+    block(ui,r,0,Color32::from_rgba_unmultiplied(6,8,17,if finish::liquid(){74}else{176}));
 }
 
 fn centered(ui:&Ui,area:Rect,label:&str,size:f32,c:Color32) {
@@ -134,7 +134,8 @@ pub(super) fn page(app:&mut App,ui:&mut Ui,r:Rect) {
     let mut go=None;
     let mut action=None;
     let mut all=false;
-    let pad=if r.width()<650.{15.}else{24.};
+    let gap=app.db.look.gap();
+    let pad=if r.width()<650.{9.+gap}else{16.+gap};
     let x=r.left()+pad;
     let w=r.width()-2.*pad;
     let end=x+w;
@@ -143,10 +144,7 @@ pub(super) fn page(app:&mut App,ui:&mut Ui,r:Rect) {
         let mut y=start+32.;
         let greeting=match chrono::Local::now().hour(){6..=11=>"Buenos días",12..=18=>"Buenas tardes",_=>"Buenas noches"};
         let label=if app.db.nickname.trim().is_empty(){greeting.to_owned()}else{format!("{}, {}",greeting,app.db.nickname.trim())};
-        title(ui,x,y,&label,if w>690.{30.}else{23.},WHITE,w-if w>625.{352.}else{217.});
-        if w>625.&&button(ui,rect(end-340.,y-16.,121.,32.),ic::LINK,"Importar",false){
-            app.desk.importer.open=true;app.desk.filter.clear();
-        }
+        title(ui,x,y,&label,if w>690.{30.}else{23.},WHITE,w-217.);
         if button(ui,rect(end-206.,y-16.,160.,32.),ic::CHART_LINE_UP,&format!("Top {}",if catalog::region_name(&app.db.region).chars().count()>11 {app.db.region.as_str()}else{catalog::region_name(&app.db.region)}),false) {
             go=Some(Feed::Charts(app.db.region.clone()))
         }
@@ -157,7 +155,7 @@ pub(super) fn page(app:&mut App,ui:&mut Ui,r:Rect) {
         let quick=count.min(cols*2);
         let pitch=(w+10.)/cols as f32;
         for (i,s) in app.online.songs.iter().take(quick).enumerate(){
-            let b=rect(x+pitch*(i%cols) as f32,y+60.*(i/cols) as f32,pitch-10.,52.);
+            let b=rect(x+pitch*(i%cols) as f32,y+(52.+gap)*(i/cols) as f32,pitch-10.,52.);
             if !ui.is_rect_visible(b){continue}
             let resp=hit(ui,b,Sense::click());
             app.prepare_player(&resp);
@@ -168,8 +166,9 @@ pub(super) fn page(app:&mut App,ui:&mut Ui,r:Rect) {
             if resp.hovered(){glyph(ui,b.right_center()-vec2(20.,0.),ic::PLAY,17.,WHITE)}
             if let Some(a)=app.menu(&resp,i){action=Some(a)}
         }
-        y+=quick.div_ceil(cols) as f32*60.+23.;
+        y+=quick.div_ceil(cols) as f32*(52.+gap)+15.+gap;
         let picks=seeds(app);
+        let known:Vec<_>=picks.iter().map(|s|s.artist.clone()).collect();
         if !picks.is_empty(){
             title(ui,x,y,"Mezclas para ti",22.,WHITE,w-112.);
             let visible=(((w+14.)/165.).round() as usize).clamp(2,6).min(picks.len());
@@ -199,13 +198,32 @@ pub(super) fn page(app:&mut App,ui:&mut Ui,r:Rect) {
             let cols=(((w+14.)/158.).round() as usize).clamp(2,9);
             let pitch=(w+14.)/cols as f32;
             let from=if quick<count {quick}else{0};
+            let mut rows=[Vec::new(),Vec::new(),Vec::new()];
+            let mut artists=std::collections::HashSet::new();
             for i in from..count {
-                let b=rect(x+((i-from)%cols) as f32*pitch,y+((i-from)/cols) as f32*(pitch+53.),pitch-14.,pitch+45.);
-                if ui.is_rect_visible(b){
-                    if let Some(a)=app.tile(ui,b,i){action=Some(a)}
-                }
+                let s=&app.online.songs[i];
+                let familiar=known.iter().any(|p|p.eq_ignore_ascii_case(&s.artist));
+                let group=if familiar {1}else if artists.insert(s.artist.to_lowercase()){0}else{2};
+                rows[group].push(i);
             }
-            y+=(count-from).div_ceil(cols) as f32*(pitch+53.);
+            let mut first=true;
+            for (k,items) in rows.iter().enumerate(){
+                if items.is_empty(){continue}
+                if !first{
+                    y+=gap+9.;
+                    title(ui,x,y,["Nuevos artistas","Más de tus artistas","Para seguir explorando"][k],21.,WHITE,w);
+                    y+=26.;
+                }
+                first=false;
+                let step=pitch+44.+gap;
+                for (j,&i) in items.iter().take(cols*2).enumerate(){
+                    let b=rect(x+(j%cols) as f32*pitch,y+(j/cols) as f32*step,pitch-14.,pitch+45.);
+                    if ui.is_rect_visible(b){
+                        if let Some(a)=app.tile(ui,b,i){action=Some(a)}
+                    }
+                }
+                y+=items.len().min(cols*2).div_ceil(cols) as f32*step;
+            }
         }
         ui.allocate_space(vec2(w,(y-start+16.).max(1.)));
     });

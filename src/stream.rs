@@ -45,7 +45,14 @@ fn preload_prefix(link: &MediaLink, agent: &ureq::Agent, stop: &AtomicBool) -> O
     }
     Some((total,data))
 }
+static QUALITY:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(1);
+pub fn set_quality(q:u8){
+    QUALITY.store(q.min(2),Ordering::Release);
+}
+fn quality()->u8{QUALITY.load(Ordering::Acquire)}
+fn hint_key(id:&str, q:u8)->String{format!("{id}:{q}")}
 pub struct Warm {
+    quality:u8,
     key: String,
     eco: bool,
     since: Instant,
@@ -79,7 +86,7 @@ impl Warm {
         Ok(None)
     }
     pub fn matches(&self, id: &str, eco: bool) -> bool {
-        self.key == id && self.eco == eco && self.since.elapsed() < Duration::from_secs(480)
+        self.key == id && self.quality==quality() && self.eco == eco && self.since.elapsed() < Duration::from_secs(480)
     }
     pub fn new(key: String, eco: bool, fast: bool) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -88,8 +95,9 @@ impl Warm {
         let id = key.clone();
         let promote = Cancel::default();
         let urgent = promote.clone();
+        let profile=quality();
         thread::spawn(move || {
-            let links = HINTS.lock().ok().and_then(|h| h.lookup(&id));
+            let links = HINTS.lock().ok().and_then(|h| h.lookup(&hint_key(&id,profile)));
             let result = match links {
                 Some(v) => Ok(v),
                 None => resolve_inner(&id, if eco { "warm_eco" } else { "warm" }, &cancel, Some(&urgent)),
@@ -123,6 +131,7 @@ impl Warm {
         });
         Self {
             key,
+            quality:profile,
             eco,
             since: Instant::now(),
             promote,
@@ -281,12 +290,12 @@ impl Hints {
 }
 pub(crate) fn invalidate(id: &str) {
     if let Ok(mut hints) = HINTS.lock() {
-        hints.forget(id);
+        for q in 0..=2 {hints.forget(&hint_key(id,q));}
     }
 }
 static HINTS: std::sync::LazyLock<Mutex<Hints>> = std::sync::LazyLock::new(Default::default);
 pub fn recent(id: &str) -> bool {
-    HINTS.lock().is_ok_and(|h| h.lookup(id).is_some())
+    HINTS.lock().is_ok_and(|h| h.lookup(&hint_key(id,quality())).is_some())
 }
 pub fn resolve(id: &str, mode: &str, stop: &Cancel) -> Result<Vec<MediaLink>> {
     resolve_inner(id, mode, stop, None)
@@ -310,11 +319,18 @@ fn resolve_until(
         return Err(UNAVAILABLE);
     }
     if stop.load(Ordering::Acquire) { return Err(OFFLINE); }
+    let mode=match (quality(),mode) {
+        (2,"warm"|"warm_eco")=>"warm_high",
+        (2,"normal"|"eco")=>"high",
+        (0,"warm")=>"warm_eco",
+        (0,"normal")=>"eco",
+        _=>mode
+    };
     if let Some(direct) = direct::resolve(id, mode, until) {
         return direct.map(|url| vec![url]);
     }
     if stop.load(Ordering::Acquire) { return Err(OFFLINE); }
-    let mode = if mode == "warm_eco" { "warm" } else { mode };
+
     let base = crate::runtime::engine_dir().ok_or(MISSING)?;
     let t = Instant::now();
     let result = crate::extractor_service::request(&base, id, mode, stop, promoted, until);
@@ -547,6 +563,7 @@ fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>, until: Option<
         }
     }
     let agent = catalog::media_agent().map_err(|_| OFFLINE)?;
+    let hint_id=hint_key(id,quality());
     let mode = if eco { "eco" } else { "normal" };
     if stop.load(Ordering::Relaxed) {
         return Err(OFFLINE);
@@ -557,7 +574,7 @@ fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>, until: Option<
     let mut links = match warm.as_ref().and_then(|w| w.rx.try_recv().ok()) {
         Some(r) => checked_hint(r)?,
         None => None,
-    }.or_else(|| HINTS.lock().ok()?.lookup(id));
+    }.or_else(|| HINTS.lock().ok()?.lookup(&hint_id));
     if links.is_none() {
         if let Some(w) = &warm { links = w.finish(&stop)?; }
     }
@@ -581,7 +598,7 @@ fn prepare(id: &str, eco: bool, stop: Cancel, warm: Option<Warm>, until: Option<
         );
         let stream = result?;
         if let (Some(url), Ok(mut hints)) = (hint, HINTS.lock()) {
-            hints.remember(id, &url);
+            hints.remember(&hint_id, &url);
         }
         Ok(stream)
     };
@@ -1598,6 +1615,7 @@ fn unseekable_station_decodes_silent_fixture() {
 fn reuse_matching_warm_without_restarting() {
     let (tx, rx) = mpsc::channel();
     let w = Warm {
+        quality:1,
         since: Instant::now(),
         rx,
         key: "abcdefghijkl".into(),

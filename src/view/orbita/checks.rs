@@ -88,7 +88,12 @@ fn render_windows(){
     let mut a=example_app(&ctx);
     let mut raster=raster::Raster::default();
     for (w,h) in [(1240usize,752usize),(850,545)]{
-        for i in 0usize..=19 {
+        for i in 0usize..=22 {
+            a.db.look.theme=match i{20|22=>1,21=>2,_=>0};
+            a.db.hide_panel=i<20;
+            a.scene.settings=i==22;
+            a.desk.section=1;
+            if i>=20 {a.online.portraits.insert("artist-0".into(),a.online.pics["demo-000000"].clone());}
             a.gallery.open=(i>0&&i<17)||i==19;
             a.db.orbit_stage=match i{2=>1,3..=16|19=>2,_=>0};
             a.db.cinema_style=if i==19 {1} else {i.saturating_sub(3) as u8};
@@ -108,7 +113,7 @@ fn render_windows(){
             for pass in 0..2 {
                 let time=ctx.input(|i|i.time)+if i==19 && pass==1 {3.2}else{0.025};
                 let input=RawInput{time:Some(time),screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(w as f32,h as f32))),..Default::default()};
-                let out=ctx.run(input,|ctx|if a.gallery.open{a.player(ctx)}else{a.window(ctx)});
+                let out=ctx.run(input,|ctx|{finish::apply(ctx,a.db.look);if a.gallery.open{a.player(ctx)}else{a.window(ctx)}});
                 raster.paint(&mut buffer,w,&ctx,out);
             }
             assert!(buffer.iter().any(|&v|v>0xe0e0e0));

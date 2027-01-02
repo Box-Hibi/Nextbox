@@ -53,6 +53,8 @@ def resolve(request):
         raise ValueError()
     choices = {
         'audio': 'bestaudio[ext=m4a][protocol=https]/bestaudio[ext=webm][acodec^=opus][protocol=https]/bestaudio[ext=mp3][protocol=https]',
+        'eco': 'bestaudio[ext=webm][acodec^=opus][abr<=80][protocol=https]/bestaudio[ext=m4a][abr<=80][protocol=https]/worstaudio[ext=m4a][protocol=https]/worstaudio[ext=webm][acodec^=opus][protocol=https]',
+        'high': 'bestaudio[ext=webm][acodec^=opus][protocol=https]/bestaudio[ext=m4a][protocol=https]',
         'offline': 'bestaudio[ext=m4a][protocol=https]',
         'm4a': 'bestaudio[ext=m4a][protocol=https]',
         'opus': 'bestaudio[ext=webm][acodec^=opus][protocol=https]',
@@ -67,6 +69,9 @@ def resolve(request):
         selector = choices['audio' if key == 'checked' else key]
         opts = dict(common, check_formats=False if key == 'audio' else 'selected',
                     format=selector)
+        if key == 'high':
+            opts.update(format='bestaudio[acodec~="^(opus|mp4a)"][ext~="^(webm|m4a)$"][protocol=https]/' + selector,
+                        format_sort=['abr'], format_sort_force=True)
         players[key] = yt_dlp.YoutubeDL(opts)
     info = players[key].extract_info(target, download=False)
     if not info or info.get('id') != target[-11:] or info.get('is_live'):

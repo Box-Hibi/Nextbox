@@ -93,10 +93,12 @@ impl App {
         let mode=self.db.orbit_stage;
         let cinema=mode==2;
         let still=self.db.reduce_motion||self.db.player.still;
+        if !finish::oled(){
         self.scene.paint(ui,palette,!still&&self.now.playing,still);
         if let Some(old)=self.gallery.past.and_then(|old|self.cache.haze.get(&old)).filter(|_|age<1.){haze(ui,old,0.52*(1.-age));}
         if let Some(grid)=self.cache.haze.get(&id){haze(ui,grid,0.52*age);}
         block(ui,r,0,Color32::from_rgba_unmultiplied(4,6,15,if cinema{114}else{103}));
+        }
         let color=mix(palette[1],WHITE,0.67);
         let art=self.texture(id).or(self.art.as_ref()).cloned();
         let duration=if self.now.duration>0.{self.now.duration}else{self.db.tracks[id].seconds as f32};
@@ -187,7 +189,7 @@ impl App {
 
     fn orbit_transport(&mut self,ui:&mut Ui,id:Id,x:f32,y:f32,w:f32,duration:f32,pos:f32,cinema:bool,color:Color32){
         let left=x-w*0.5;
-        if let Some(f)=slider(ui,rect(left+45.,y-11.,w-90.,22.),pos){
+        if let Some(f)=slider(ui,self.db.look.rail(rect(left+45.,y-11.,w-90.,22.)),pos){
             if duration>0.{self.engine.send(Command::Seek(f*duration))}
         }
         center(ui,pos2(left+16.,y),&clock(self.now.pos as u64),12.,white(202));

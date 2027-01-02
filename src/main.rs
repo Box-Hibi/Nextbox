@@ -129,6 +129,7 @@ impl App {
             db.orbit_seen = true;
             if db.mode != gallery::Mode::Video { db.mode = gallery::Mode::Normal; }
         }
+        if !cfg!(test) {stream::set_quality(db.look.quality);}
         let engine = Engine::new(ctx.clone(), db.volume(), db.fast_playback);
         engine.eq.set(&db.eq);
         // Only the optional fast mode keeps the fallback JVM warm at startup.
@@ -428,6 +429,7 @@ impl App {
         }
     }
     fn draw(&mut self, ctx: &Context) {
+        view::finish::apply(ctx,self.db.look);
         view::apply_color(ctx, self.db.accent_rgb);
         motion::reduced(ctx, self.db.reduce_motion);
         self.poll(ctx);

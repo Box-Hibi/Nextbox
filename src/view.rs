@@ -2,6 +2,8 @@ use super::*;
 mod community;
 mod controls;
 mod interfaces;
+mod playing;
+pub(crate) mod finish;
 mod orbita;
 mod explore;
 mod mini;
@@ -109,7 +111,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
 }
 fn block(ui: &Ui, r: Rect, radius: u8, color: Color32) {
-    ui.painter().rect_filled(r, radius, color);
+    finish::coat(ui.painter(),r,radius,color);
 }
 fn text(ui: &Ui, x: f32, y: f32, s: &str, size: f32, c: Color32) {
     ui.painter().text(
@@ -530,7 +532,6 @@ pub(super) struct Desktop {
     pub(crate) old_pics: Vec<u64>,
     pub(crate) mini_lyrics: bool,
     pub(crate) drag_window: bool,
-    panel_tab: usize,
     card: catalog::ArtistCard,
     slide_start: f64,
     studio: playlists::Studio,
@@ -676,7 +677,7 @@ impl App {
     }
     pub fn window(&mut self, ctx: &Context) {
         CentralPanel::default()
-            .frame(Frame::NONE.fill(BG))
+            .frame(Frame::NONE.fill(if finish::oled(){Color32::BLACK}else{BG}))
             .show(ctx, |ui| {
                 let r = ui.max_rect();
                 let w = r.width();
@@ -713,13 +714,14 @@ impl App {
                 )
                 .max(72.);
                 let right = if wide {
-                    (w * 0.228).clamp(250., 356.) + 8.
+                    (w * 0.228 * self.db.look.pane as f32/100.).clamp(250., (w*0.31).min(445.)) + 8.
                 } else {
                     0.
                 };
                 self.desk.thumbs.clear();
-                if self.db.interface=="orbita" {
+                if !finish::oled() && (self.db.interface=="orbita"||finish::liquid()) {
                     orbita::backdrop(self,ui,r);
+                    if finish::liquid(){block(ui,rect(8.,5.,w-16.,53.),20,glass::white(13));}
                 }
                 self.header(ui, w);
                 interfaces::rail(self,ui, rect(8., 64., left, y - 64.));
@@ -730,6 +732,9 @@ impl App {
                 let alpha = motion::transition(ui, page_key);
                 let opacity = ui.opacity();
                 ui.multiply_opacity(0.54 + 0.46 * alpha);
+                let gap=self.db.look.gap();
+                let mid=mid.shrink2(vec2(gap-5.,0.));
+                if finish::liquid() && self.db.interface=="orbita" {block(ui,mid,20,glass::white(11));}
                 interfaces::page(self,ui,mid);
                 ui.set_opacity(opacity);
                 if wide {
@@ -1220,7 +1225,7 @@ impl App {
                 Frame::window(&ctx.style())
                     .inner_margin(21)
                     .corner_radius(18)
-                    .fill(Color32::from_rgb(23, 23, 29)),
+                    .fill(finish::surface(Color32::from_rgb(23, 23, 29))),
             )
             .show(ctx, |ui| {
                 let w = (ctx.screen_rect().width() - 82.).clamp(700., 1280.);
@@ -1358,6 +1363,7 @@ impl App {
                         if self.desk.section == 1 {
                             ui.heading("Apariencia");
                             interfaces::picker(ui,&mut self.db,&mut changed);
+                            finish::settings(ui,&mut self.db.look,&mut changed);
                             let mut rgb = self.db.accent_rgb;
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong("Color de acento");
@@ -2961,6 +2967,10 @@ impl App {
             self.db.hide_panel = true;
             self.changed();
         }
+        if let Some(id)=active {
+            self.now_panel(ui,rect(x,r.top()+58.,w,r.height()-74.),id);
+            return;
+        }
         let focus = self.scene.focus;
         let side = w.min((r.height() - if active.is_some() { 308. } else { 234. }).max(89.));
         let art = rect(x + (w - side) * 0.5, r.top() + 58., side, side);
@@ -3038,128 +3048,7 @@ impl App {
                 .register_in_feed(&self.online.songs[focus], &self.online.feed);
             self.like(id)
         }
-        let mut top = cy + 50.;
-        if let Some(id) = active {
-            for (k, label) in ["Cola", "Letra", "Artista"].iter().enumerate() {
-                if chip(
-                    ui,
-                    rect(x + k as f32 * (w + 5.) / 3., top, (w - 10.) / 3., 29.),
-                    label,
-                    self.desk.panel_tab == k,
-                ) {
-                    self.desk.panel_tab = k;
-                }
-            }
-            top += 39.;
-            let area = rect(x, top, w, r.bottom() - top - 16.);
-            if self.desk.panel_tab == 1 {
-                self.preview_lines(ui, area, id, false);
-                if hit(ui, area, Sense::click())
-                    .on_hover_text("Ampliar letra")
-                    .clicked()
-                {
-                    if self.db.interface=="orbita" {self.db.orbit_stage=0;}
-                    self.custom_mode(gallery::Mode::Lyrics);
-                    self.gallery.open = true;
-                    self.changed();
-                }
-                return;
-            }
-            if self.desk.panel_tab == 2 {
-                block(ui, area, 14, glass::white(12));
-                let key = self
-                    .db
-                    .remote
-                    .get(&id)
-                    .map(|s| s.channel.clone())
-                    .unwrap_or_default();
-                let busy =
-                    self.desk
-                        .card
-                        .load(ui.ctx(), &key, &artist, self.online.profile.as_ref());
-                let key = self
-                    .desk
-                    .card
-                    .info
-                    .as_ref()
-                    .map(|p| &p.channel)
-                    .filter(|k| !k.is_empty())
-                    .cloned()
-                    .unwrap_or(key);
-                let face=self.online.request_face(&key,&artist);
-                let mut body = panel(ui, area.shrink(9.));
-                let mut follow = false;
-                let mut open = None;
-                let mut retry = false;
-                ScrollArea::vertical()
-                    .id_salt(("artist-info", &key, &artist))
-                    .show(&mut body, |ui| {
-                        ui.spacing_mut().item_spacing.y = 10.;
-                        let r = band(ui, 58.);
-                        picture(
-                            ui,
-                            rect(r.left(), r.top(), 54., 54.),
-                            self.online.portraits.get(&face).or_else(|| self.texture(id)),
-                            27,
-                        );
-                        title(
-                            ui,
-                            r.left() + 64.,
-                            r.top() + 11.,
-                            &artist,
-                            16.,
-                            WHITE,
-                            r.width() - 66.,
-                        );
-                        let followed = self.db.follows.iter().any(|(_, n)| *n == artist);
-                        follow = chip(
-                            ui,
-                            rect(r.left() + 64., r.top() + 28., 98., 27.),
-                            if followed { "Siguiendo" } else { "+ Seguir" },
-                            followed,
-                        );
-                        if busy {
-                            for i in 0..4 {
-                                let r = band(ui, 10.);
-                                motion::skeleton(ui, r.with_max_x(r.right() - i as f32 * 12.), 5);
-                            }
-                        } else if let Some(info) = &self.desk.card.info {
-                            for (num, what) in [
-                                (&info.monthly, "oyentes al mes"),
-                                (&info.subs, "suscriptores"),
-                            ] {
-                                let n = explore::counter(num);
-                                if !n.is_empty() {
-                                    ui.colored_label(accent(), format!("{n}  {what}"));
-                                }
-                            }
-                            if !info.bio.is_empty() {
-                                let bio = info.bio.split(['.', '\n']).next().unwrap_or("");
-                                let mut brief = bio.chars().take(102).collect::<String>();
-                                brief.push_str(if brief == bio { "." } else { "…" });
-                                ui.label(RichText::new(brief).color(DIM));
-                            }
-                        } else {
-                            ui.weak("Perfil no disponible");
-                            retry = ui.button("Reintentar").clicked();
-                        }
-                        if ui.button("Ver perfil y discografía").clicked() {
-                            open = Some(Feed::Artist(key.clone(), artist.clone()))
-                        }
-                    });
-                if retry {
-                    self.desk.card = Default::default();
-                }
-                if follow {
-                    self.follow(key, artist);
-                }
-                if let Some(feed) = open {
-                    self.feed(feed);
-                }
-                return;
-            }
-        }
-
+        let top = cy + 50.;
         let group = rect(x, top, w, r.bottom() - top - 16.);
         block(ui, group, 9, Color32::from_gray(32));
         title(
@@ -3318,7 +3207,7 @@ impl App {
         let cy = y + 42.;
         let span = (w - if w >= 1080. { 596. } else { 530. }).clamp(290., 635.);
         let left = mid - span / 2.;
-        let r = rect(16., cy - 28., 56., 56.);
+        let r=Rect::from_center_size(pos2(44.,cy),Vec2::splat(56.*self.db.look.art as f32/100.));
         if let Some(name) = &self.now.live {
             let res = hit(ui, rect(16., cy - 28., left - 22., 56.), Sense::click());
             block(ui, r, 15, Color32::from_rgb(23, 61, 67));
@@ -3516,7 +3405,7 @@ impl App {
         );
         if let Some(v) = slider(
             ui,
-            rect(left + 45., y + 50., span - 90., 22.),
+            self.db.look.rail(rect(left + 45., y + 50., span - 90., 22.)),
             (self.now.pos / duration.max(1.)).min(1.),
         ) {
             if duration > 0. {

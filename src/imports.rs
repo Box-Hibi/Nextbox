@@ -378,18 +378,21 @@ impl App {
                 );
             }
         }
-        let room = (ctx.screen_rect().width() * 0.305 - 125.).clamp(121., 245.);
+        let room = (ctx.screen_rect().width() * 0.29).clamp(240., 340.);
         if imp.rx.is_some() && !imp.open {
             Area::new("importing".into())
                 .order(Order::Foreground)
-                .anchor(Align2::RIGHT_TOP, vec2(-106., 7.))
+                .anchor(Align2::RIGHT_BOTTOM, vec2(-22., -102.))
                 .show(ctx, |ui| {
                     Frame::window(ui.style())
                         .corner_radius(15)
                         .inner_margin(7)
                         .show(ui, |ui| {
                             ui.set_width(room);
-                            ui.label("Importando…");
+                            ui.horizontal(|ui|{
+                                ui.image((self.logo.id(),vec2(24.,24.)));
+                                ui.strong("Importando playlist…");
+                            });
                             let (r, _) = ui.allocate_exact_size(vec2(room, 4.), Sense::hover());
                             motion::skeleton(ui, r, 3);
                         });
@@ -399,7 +402,7 @@ impl App {
             let mut dismiss = false;
             Area::new("import-ready".into())
                 .order(Order::Foreground)
-                .anchor(Align2::RIGHT_TOP, vec2(-106., 7.))
+                .anchor(Align2::RIGHT_BOTTOM, vec2(-22., -102.))
                 .show(ctx, |ui| {
                     Frame::window(ui.style())
                         .corner_radius(15)

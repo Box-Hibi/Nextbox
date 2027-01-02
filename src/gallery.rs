@@ -102,8 +102,7 @@ impl Layout {
         Rect::from_center_size(self.at(x, y), vec2(w, h) * self.s)
     }
     fn round(&self, r: Rect, rad: f32, color: Color32) {
-        self.p
-            .rect_filled(r, (rad * self.s).round().min(255.) as u8, color);
+        view::finish::coat(&self.p,r,(rad*self.s).round().min(255.) as u8,color);
     }
     fn text(&self, x: f32, y: f32, t: &str, sz: f32, c: Color32) {
         self.p.text(
@@ -1329,7 +1328,7 @@ impl App {
                 self.tools(ui, &l, id);
             });
         if mode==Mode::Video && self.gallery.edit.is_none() && !self.scene.settings {
-            self.gallery.video.picker(ctx,crystal);
+            self.gallery.video.retry_button(ctx);
         }
         self.editor(ctx);
         self.dialog(ctx);

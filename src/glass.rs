@@ -118,6 +118,7 @@ impl Scene {
 }
 // Interpolated colour field. The mesh is independent of the monitor resolution.
 pub fn field(ui: &Ui, r: Rect, [a, b]: [Color32; 2], phase: f32, banner: bool) {
+    if crate::view::finish::oled(){ui.painter().rect_filled(r,0,Color32::BLACK);return}
     let mut m = Mesh::default();
     let (cols, rows) = (44, if banner { 12 } else { 28 });
     let t = phase * if banner { 0.28 } else { 0.61 };

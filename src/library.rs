@@ -62,6 +62,7 @@ pub struct Library {
     pub disk_audio: bool,
     pub fast_playback: bool,
     pub reduce_motion: bool,
+    pub look: crate::view::finish::Appearance,
     pub interface:String,
     pub orbit_seen:bool,
     pub orbit_stage:u8,
@@ -106,6 +107,7 @@ impl Default for Library {
             disk_audio: false,
             fast_playback: false,
             reduce_motion: false,
+            look:Default::default(),
             interface:"nextbox".into(),
             orbit_seen:false,
             orbit_stage:0,
@@ -183,7 +185,7 @@ impl Library {
     }
     pub fn input(&self, id: Id) -> crate::engine::Input {
         match self.remote.get(&id) {
-            Some(s) => crate::engine::Input::Online(s.id.clone(), false),
+            Some(s) => crate::engine::Input::Online(s.id.clone(), self.look.quality==0),
             None => crate::engine::Input::Local(self.tracks[id].path.clone()),
         }
     }
@@ -220,6 +222,7 @@ impl Library {
             *v = v.clamp(0., 1.);
         }
         db.player.sanitize();
+        db.look.sanitize();
         db.offline = db
             .remote
             .iter()

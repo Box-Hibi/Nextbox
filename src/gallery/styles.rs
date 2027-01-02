@@ -361,6 +361,8 @@ impl App {
                 Color32::from_gray(220),
             );
             l.round(screen, 0., Color32::from_rgba_unmultiplied(9, 6, 20, 51));
+        } else if crate::view::finish::oled() {
+            l.p.rect_filled(screen,0,Color32::BLACK);
         } else if crystal {
             let active = self.now.playing && !self.db.player.still && !self.db.reduce_motion;
             if active {

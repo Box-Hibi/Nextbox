@@ -154,7 +154,7 @@ pub fn request(
     until: Option<Instant>,
 ) -> Result<crate::stream::MediaLink, &'static str> {
     use crate::stream::{LOGIN, RATE, RESTRICTED};
-    if matches!(mode, "normal" | "eco" | "warm") && dir.join("jre/bin/java.exe").is_file() {
+    if matches!(mode, "normal" | "warm") && dir.join("jre/bin/java.exe").is_file() {
         let start = Instant::now();
         let fast = request_using(dir, id, mode, cancel, promoted, until, true);
         crate::audio_cache::log("newpipe", start, fast.as_ref().err().copied().unwrap_or("ok"));
@@ -194,7 +194,7 @@ fn request_using(
         8
     } else if mode == "offline" {
         45
-    } else if mode == "warm" {
+    } else if mode.starts_with("warm") {
         7
     } else {
         12
@@ -207,7 +207,7 @@ fn request_using(
         return Err(OFFLINE);
     }
     let mut priority = match mode {
-        "warm" | "offline" => 2,
+        "warm" | "warm_eco" | "warm_high" | "offline" => 2,
         "video" | "video480" | "video720" | "video1080" => 1,
         _ => 0,
     };
@@ -216,6 +216,8 @@ fn request_using(
     }
     let mut _request = Priority(priority);
     let kind = match mode {
+        "warm_high" | "high" => "high",
+        "warm_eco" | "eco" => "eco",
         "video" | "video480" | "video720" | "video1080" | "offline" | "m4a" | "opus" | "checked" => mode,
         _ => "audio",
     };

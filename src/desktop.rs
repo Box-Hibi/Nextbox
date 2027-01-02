@@ -97,6 +97,10 @@ impl Desktop {
             return;
         }
         let state = self.input.as_mut().unwrap();
+        let dpi=window.scale_factor() as f32;
+        let fit=(w.get() as f32/850.).min(h.get() as f32/545.)/dpi;
+        let target=(self.app.db.look.zoom as f32/100.).min(fit.max(0.7));
+        if (self.ctx.zoom_factor()-target).abs()>0.001 {self.ctx.set_zoom_factor(target);}
         let raw = state.take_egui_input(window);
         let started = Instant::now();
         let mut out = self.ctx.run(raw, |ctx| self.app.draw(ctx));

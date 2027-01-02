@@ -100,7 +100,7 @@ impl App {
         };
         self.gallery.hide();
         CentralPanel::default()
-            .frame(Frame::NONE.fill(PANEL))
+            .frame(Frame::NONE.fill(finish::surface(PANEL)))
             .show(ctx, |ui| {
                 let r = ui.max_rect();
                 let w = r.width();

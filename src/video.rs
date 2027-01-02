@@ -33,25 +33,8 @@ fn duration_hint_keeps_video_but_quality_and_track_changes_restart_it() {
 
 type Stop = std::sync::Arc<std::sync::atomic::AtomicBool>;
 #[derive(Default)]
-struct Clips{
-    items:Vec<catalog::Clip>,
-    selected:Option<String>,
-}
-impl Clips{
-    fn merge(&mut self,batch:&[catalog::Clip]){
-        self.items.extend_from_slice(batch);
-        self.items.sort_by_key(|c|c.0);
-        let mut ids=std::collections::HashSet::new();
-        self.items.retain(|c|ids.insert(c.1.clone()));
-        self.items.truncate(12);
-    }
-}
-type Choices=std::sync::Arc<std::sync::Mutex<Clips>>;
-#[derive(Default)]
 pub struct Video {
-    choices:Choices,
-    retry:Option<Option<String>>,
-    menu_open:bool,
+    retry:bool,
     started: Option<Instant>,
     failed_at: Option<Instant>,
     path: Option<Source>,
@@ -73,15 +56,15 @@ fn open_at(path: &std::path::Path, at: f32) -> Result<Opened, Box<dyn std::error
     let pic = reader.frame(at)?.ok_or("Sin imagen en esta posición")?;
     Ok((reader, pic))
 }
-fn reader(file: &Source, stop: &Stop, at: f32,choices:Choices,manual:Option<String>) -> Result<Session, Box<dyn std::error::Error>> {
+fn reader(file: &Source, stop: &Stop, at: f32) -> Result<Session, Box<dyn std::error::Error>> {
     if let Source::LocalFirst(path, fallback) = file {
-        if manual.is_none() { if let Ok((r, pic)) = open_at(path, at) {
+        if let Ok((r, pic)) = open_at(path, at) {
             return Ok((r, pic, None));
-        }}
+        }
         if stop.load(std::sync::atomic::Ordering::Acquire) {
             return Err("cancel".into());
         }
-        return reader(fallback, stop, at,choices,manual);
+        return reader(fallback, stop, at);
     }
     let Source::Catalog(key, title, artist, channel, quality, duration) = file else {
         let Source::File(path) = file else {
@@ -91,10 +74,6 @@ fn reader(file: &Source, stop: &Stop, at: f32,choices:Choices,manual:Option<Stri
         return Ok((r, pic, None));
     };
     let begin = Instant::now();
-    if let Some(id)=manual{
-        choices.lock().unwrap().selected=Some(id.clone());
-        return open_clip(&id,*quality,stop,at)
-    }
     let song = catalog::Song {
         id: key.clone(),
         name: title.clone(),
@@ -106,10 +85,10 @@ fn reader(file: &Source, stop: &Stop, at: f32,choices:Choices,manual:Option<Stri
     let (tx, rx) = mpsc::channel::<Vec<catalog::Clip>>();
     let seconds = *duration;
     let publish={
-        let list=choices.clone();
+
         move |batch:Vec<catalog::Clip>|{
             if batch.is_empty(){return}
-            list.lock().unwrap().merge(&batch);
+
             let _=tx.send(batch);
         }
     };
@@ -148,7 +127,7 @@ fn reader(file: &Source, stop: &Stop, at: f32,choices:Choices,manual:Option<Stri
         let (_,clip,_,_)=pending.remove(0);
         if seen.contains(&clip) || cancelled(){continue}
         seen.push(clip.clone());
-        choices.lock().unwrap().selected=Some(clip.clone());
+
         match open_clip(&clip, *quality, stop, at) {
             Ok(session) => {
                 audio_cache::log("video_imagen", begin, "ok");
@@ -159,6 +138,7 @@ fn reader(file: &Source, stop: &Stop, at: f32,choices:Choices,manual:Option<Stri
                     stream::LOGIN,
                     stream::RATE,
                     stream::MISSING,
+                    stream::RESTRICTED,
                 ]
                 .contains(&e.to_string().as_str()) =>
             {
@@ -198,7 +178,7 @@ fn open_clip(
     let first = open_quality(clip, quality, stop, at);
     if quality == 480 || stop.load(std::sync::atomic::Ordering::Relaxed) {return first;}
     match first {
-        Err(e) if matches!(e.to_string().as_str(), "No se pudo abrir el MP4" | stream::FORMAT)
+        Err(e) if matches!(e.to_string().as_str(), "No se pudo abrir el MP4" | stream::FORMAT | stream::UNAVAILABLE)
             => open_quality(clip,480,stop,at),
         result => result,
     }
@@ -221,7 +201,19 @@ fn open_quality(clip:&str,quality:u16,stop:&Stop,at:f32)
             return Ok(session);
         }
         if let Ok(mut h) = CLIPS.lock() { h.forget(&key); }
-    } else {
+    }
+    // Only use direct, public H.264 links, with the same origin policy as the relay.
+    // Do not skip the normal resolver when a cached link expired.
+    if stop.load(std::sync::atomic::Ordering::Acquire) { return Err("cancel".into()); }
+    if let Some(metadata) = catalog::player_metadata(clip, Duration::from_millis(800)) {
+        if let Some(link)=direct_mp4(&metadata,clip,quality)? {
+            if let Ok(session)=open_link(link.clone(),stop,at) {
+                if let Ok(mut h)=CLIPS.lock(){ h.remember(&key,&link); }
+                return Ok(session);
+            }
+        }
+    }
+    {
         match crate::extractor_service::video_candidate(clip, mode, stop) {
             Ok(url) => {
                 if let Ok(session) = open_link(url.clone(), stop, at) {
@@ -252,57 +244,17 @@ fn open_link(url: stream::MediaLink, stop: &Stop, at: f32)
     Ok((r, pic, Some(relay)))
 }
 impl Video {
-    pub fn picker(&mut self,ctx:&Context,crystal:bool){
-        let Some(path)=&self.path else{return};
-        if !matches!(path,Source::Catalog(..)|Source::LocalFirst(..)){return}
-        // Match Gallery::tools at every scale, leaving 14 px after the tabs.
-        let screen=ctx.screen_rect();
-        let scale=(screen.width()/1600.).min(screen.height()/900.);
-        let x=if crystal{-134.*scale}else{80.*scale.clamp(0.78,1.12)+68.};
-        let top=if crystal{17.}else{(41.*scale).max(26.)-16.5};
-        Area::new("clip-switch".into()).anchor(Align2::CENTER_TOP,vec2(x,top)).default_size(vec2(108.,33.)).order(Order::Foreground).show(ctx,|ui|{
-            let btn=Button::new(RichText::new(" •••   Videos ").size(14.).color(Color32::WHITE))
-                .fill(Color32::from_black_alpha(167)).corner_radius(17).min_size(vec2(108.,33.));
-            if ui.add(btn).on_hover_text("Elegir otra versión de video").clicked(){self.menu_open=true;}
-        });
-        if !self.menu_open{return}
-        let (items,selected)={let list=self.choices.lock().unwrap();(list.items.clone(),list.selected.clone())};
-        let mut close=false;
-        let popup=Modal::new("clip-choices".into()).frame(view::prefs::surface(ctx)).show(ctx,|ui|{
-            ui.set_width(400.);
-            ui.spacing_mut().item_spacing.y=10.;
-            ui.horizontal(|ui|{
-                ui.heading("Videos de esta canción");
-                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{close=ui.button("Cerrar").clicked();});
+    pub fn retry_button(&mut self,ctx:&Context){
+        if self.error.is_none() || matches!(self.path,None|Some(Source::Missing(_))) {return}
+        Area::new("clip-retry".into()).anchor(Align2::CENTER_TOP,vec2(0.,76.))
+            .order(Order::Foreground).show(ctx,|ui|{
+                if ui.button("Reintentar video").clicked(){self.retry=true;ctx.request_repaint();}
             });
-            ui.weak("El audio y la posición de reproducción se conservan.");
-            if items.is_empty(){
-                if self.frame.is_some(){ui.label("Se está usando el archivo local.");}
-                else if let Some(reason)=&self.error {ui.label(reason);}
-                else{ui.horizontal(|ui|{ui.spinner();ui.label("Buscando versiones…");});}
-            }
-            ScrollArea::vertical().max_height((ctx.screen_rect().height()*0.49).min(380.)).show(ui,|ui|{
-                for (rank,id,title,by) in items {
-                    let kind=match rank {0=>"Vinculado",1|2=>"Videoclip",4=>"Visualizador",5=>"Letra",6=>"En vivo",_=>"Relacionado"};
-                    let label=format!("{}\n{}  ·  {}",title.chars().take(68).collect::<String>(),kind,by.chars().take(48).collect::<String>());
-                    if ui.add_sized([ui.available_width()-8.,58.],SelectableLabel::new(selected.as_ref()==Some(&id),label)).clicked(){
-                        self.retry=Some(Some(id));
-                        close=true;
-                    }
-                }
-            });
-            if view::prefs::action(ui,egui_phosphor::regular::ARROWS_CLOCKWISE,"Buscar de nuevo en automático",false){
-                self.retry=Some(None);
-                close=true;
-            }
-        });
-        if close||popup.should_close(){self.menu_open=false;ctx.request_repaint();}
-        else if self.frame.is_some(){ctx.request_repaint_after(Duration::from_millis(600));}
     }
     pub fn has_unbound_frame(&self) -> bool {
         self.frame.is_some() && self.path.is_none()
     }
-    pub fn badge(&self, ctx: &Context) -> Option<&'static str> {
+    pub fn badge(&self, ctx: &Context) -> Option<&str> {
         if self.frame.is_some() {
             return None;
         }
@@ -312,7 +264,7 @@ impl Video {
                 return None;
             }
             ctx.request_repaint_after(left);
-            return Some("Video no disponible");
+            return self.error.as_deref().or(Some("Video no disponible"));
         }
         self.path.as_ref().map(|_| "Cargando video…")
     }
@@ -329,12 +281,8 @@ impl Video {
             (None,None)=>true,
             _=>false,
         };
-        let request=if unchanged {self.retry.take()}else{None};
-        if !unchanged || request.is_some() {
-            let manual=request.flatten();
-            let choices=if manual.is_some(){self.choices.clone()}else{Choices::default()};
+        if !unchanged || self.retry {
             *self = Self::default();
-            self.choices=choices.clone();
             if let Some(source) = path {
                 if matches!(source, Source::Missing(_)) {
                     self.path = Some(source.clone());
@@ -350,7 +298,7 @@ impl Video {
                 let wake = ctx.clone();
                 thread::spawn(move || {
                     let run = || -> Result<(), Box<dyn std::error::Error>> {
-                        let (mut reader, first, _relay) = reader(&file, &stop, position,choices,manual)?;
+                        let (mut reader, first, _relay) = reader(&file, &stop, position)?;
                         if results.send(Ok(first)).is_err() {
                             return Ok(());
                         }
@@ -774,7 +722,7 @@ fn stalled_video_releases_pending_requests() {
     v.path = Some(path.clone());
     v.started = Some(Instant::now() - Duration::from_secs(61));
     v.update(&ctx, Some(&path), 0.);
-    assert_eq!(v.badge(&ctx), Some("Video no disponible"));
+    assert_eq!(v.badge(&ctx), Some("Tiempo de espera agotado"));
     v.failed_at = Some(Instant::now() - Duration::from_secs(3));
     assert_eq!(v.badge(&ctx), None);
     assert!(v.error.is_some() && v.stop.load(std::sync::atomic::Ordering::Relaxed));
@@ -789,16 +737,52 @@ fn local_video_and_missing_file_fallback_open_without_a_prompt() {
         Source::LocalFirst(path.clone(), Box::new(Source::Missing(0))),
         Source::LocalFirst(PathBuf::from("absent.mp4"), Box::new(Source::File(path))),
     ] {
-        let (_, pic, _) = reader(&source, &stop, 0.0,Choices::default(),None).unwrap();
+        let (_, pic, _) = reader(&source, &stop, 0.0).unwrap();
         assert_eq!(pic.size, [96,64]);
     }
 }
 
+fn direct_mp4(v:&serde_json::Value, id:&str, quality:u16)
+    -> Result<Option<stream::MediaLink>, &'static str> {
+    match v.pointer("/playabilityStatus/status").and_then(|s|s.as_str()) {
+        Some("LOGIN_REQUIRED")=>return Err(stream::LOGIN),
+        Some("RATE_LIMIT")=>return Err(stream::RATE),
+        Some("RESTRICTED"|"AGE_CHECK_REQUIRED"|"CONTENT_CHECK_REQUIRED")=>return Err(stream::RESTRICTED),
+        Some("OK") if v["videoDetails"]["videoId"].as_str()==Some(id)=>{},
+        _=>return Ok(None),
+    }
+    let ceiling=if quality==0 {720} else {quality as u64};
+    let data=&v["streamingData"];
+    let best=["adaptiveFormats","formats"].into_iter()
+        .filter_map(|k|data[k].as_array()).flatten().filter_map(|f|{
+            let mime=f["mimeType"].as_str()?;
+            let h=f["height"].as_u64()?;
+            let url=f["url"].as_str()?;
+            if h==0 || h>ceiling || !mime.starts_with("video/mp4;") || !mime.contains("avc1")
+                || !stream::permitted(url) || ["cipher","signatureCipher","drmFamilies","licenseInfos"]
+                    .iter().any(|k|f.get(*k).is_some()) {return None}
+            let size=f["contentLength"].as_str().and_then(|s|s.parse::<u64>().ok());
+            if size.is_some_and(|n| !(1..=8_000_000_000).contains(&n)){return None}
+            let link=stream::MediaLink::from(url.to_owned()).with_size(size);
+            Some(((h,size.is_some()),link))
+        }).max_by_key(|(score,_)|*score);
+    Ok(best.map(|(_,link)|link))
+}
+
 #[test]
-fn picker_deduplicates_and_keeps_preferred_match(){
-    let mut c=Clips::default();
-    let clip=|rank,id:&str|(rank,id.to_owned(),"Luz".to_owned(),"Mar".to_owned());
-    c.merge(&[clip(6,"a"),clip(2,"b")]);
-    c.merge(&[clip(0,"a")]);
-    assert_eq!(c.items,vec![clip(0,"a"),clip(2,"b")]);
+fn public_mp4_selection_respects_provider_and_screen(){
+    use serde_json::json;
+    let mut v=json!({"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abcdefghijk"},
+      "streamingData":{"formats":[
+        {"height":360,"mimeType":"video/mp4; codecs=avc1","url":"https://a.googlevideo.com/low"},
+        {"height":720,"mimeType":"video/mp4; codecs=avc1","url":"https://a.googlevideo.com/high"},
+        {"height":720,"mimeType":"video/mp4; codecs=avc1","url":"https://a.googlevideo.com/bad","drmFamilies":[]},
+        {"height":480,"mimeType":"video/mp4; codecs=avc1","url":"https://example.com/bad"}
+      ]}});
+    for (q,end) in [(480,"low"),(0,"high")]{
+        assert!(direct_mp4(&v,"abcdefghijk",q).unwrap().unwrap().url.ends_with(end));
+    }
+    assert!(direct_mp4(&v,"other",720).unwrap().is_none());
+    v["playabilityStatus"]["status"]=json!("LOGIN_REQUIRED");
+    assert!(matches!(direct_mp4(&v,"abcdefghijk",720), Err(stream::LOGIN)));
 }

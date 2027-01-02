@@ -8,6 +8,7 @@ pub const HZ: [f32; 9] = [32., 64., 125., 250., 500., 1000., 2000., 4000., 8000.
 #[derive(Default, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct Settings {
+    pub normalize: bool,
     pub on: bool,
     pub bands: [i32; 9],
     pub fade: u32,
@@ -16,6 +17,7 @@ pub struct Settings {
 pub struct Controls {
     gains: [AtomicI32; 9],
     levels: [AtomicU32; 9],
+    normalize: AtomicBool,
     pub meters: AtomicBool,
     pub fade: AtomicU32,
 }
@@ -24,6 +26,7 @@ impl Controls {
         for (b, g) in self.gains.iter().zip(c.bands) {
             b.store(if c.on { g.clamp(-12, 12) } else { 0 }, Relaxed);
         }
+        self.normalize.store(c.normalize,Relaxed);
         self.fade.store(c.fade.min(10), Relaxed);
     }
     pub fn level(&self, i: usize) -> f32 {
@@ -77,6 +80,9 @@ pub struct Equalizer<T> {
     frames: u32,
     peaks: [f32; 9],
     gain: f32,
+    level:f32,
+    power:f32,
+    normalize:bool,
     monitor: bool,
     bypass: bool,
 }
@@ -94,11 +100,13 @@ impl<T: Source> Equalizer<T> {
             frames: 0,
             peaks: [0.; 9],
             gain: 1.,
+            level:1.,power:0.,normalize:false,
             monitor: false,
             bypass: true,
         }
     }
     fn sync(&mut self) {
+        self.normalize=self.ctrl.normalize.load(Relaxed);
         self.monitor = self.ctrl.meters.load(Relaxed);
         let rate = self.inner.sample_rate();
         let gains = std::array::from_fn(|i| self.ctrl.gains[i].load(Relaxed));
@@ -134,6 +142,14 @@ impl<T: Source> Iterator for Equalizer<T> {
             self.channel = 0;
             self.frames = self.frames.wrapping_add(1);
         }
+        // Slow linked gain control. Leave silence alone and cap the boost at 3 dB.
+        if self.normalize {
+            let hz=self.rate.max(1) as f32*self.states.len() as f32;
+            self.power+=(sample*sample-self.power)*(3./hz).min(1.);
+            let target=if self.power<0.0001 {1.}else{(0.155/self.power.sqrt()).clamp(0.25,1.41)};
+            self.level+=(target-self.level)*(if target<self.level{12.}else{0.6}/hz).min(1.);
+            sample=(sample*self.level).clamp(-1.,1.);
+        } else {self.level=1.;self.power=0.;}
         if self.bypass {
             return Some(sample);
         }

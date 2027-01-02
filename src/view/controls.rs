@@ -61,7 +61,7 @@ pub(super) fn dialog_frame(ctx: &Context) -> Frame {
     Frame::window(&ctx.style())
         .inner_margin(22)
         .corner_radius(21)
-        .fill(Color32::from_rgb(24, 26, 34))
+        .fill(finish::surface(Color32::from_rgb(24, 26, 34)))
 }
 pub(super) fn band(ui: &mut Ui, h: f32) -> Rect {
     ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover())

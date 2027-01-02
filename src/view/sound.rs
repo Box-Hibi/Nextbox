@@ -4,12 +4,27 @@ use std::sync::atomic::Ordering::Relaxed;
 impl App {
     pub(crate) fn sound_settings(&mut self, ui: &mut Ui, ctx: &Context) {
         let width = ui.available_width();
-        let previous = (self.db.eq.on, self.db.eq.bands, self.db.eq.fade);
+        let previous = (self.db.eq.on, self.db.eq.bands, self.db.eq.fade, self.db.eq.normalize);
         self.engine.eq.meters.store(true, Relaxed);
 
         ui.spacing_mut().item_spacing.y = 10.;
         let head = ui.allocate_exact_size(vec2(width, 30.), Sense::hover()).0;
         title(ui, head.left(), head.center().y, "Sonido", 23., WHITE, 210.);
+        let q=self.db.look.quality;
+        ui.strong("Calidad de streaming");
+        ui.horizontal(|ui|{
+            ui.spacing_mut().slider_width=(width-150.).clamp(110.,410.);
+            ui.add(Slider::new(&mut self.db.look.quality,0..=2).show_value(false));
+            ui.colored_label(accent(),["Ahorro","Automática","Alta"][self.db.look.quality as usize]);
+        });
+        ui.weak("Desde la próxima pista en línea. La calidad depende de la fuente. Se conservan las copias locales.");
+        if self.db.look.quality!=q {
+            stream::set_quality(self.db.look.quality);
+            if let Some(id)=self.now.id { self.sync_queue(id); }
+            self.changed();
+        }
+        let norm=band(ui,48.);
+        toggle_row(ui,norm,ic::WAVES,"Normalizar volumen","Ajusta el nivel de audio de forma gradual",&mut self.db.eq.normalize,self.db.reduce_motion);
         let quick = ui.allocate_exact_size(vec2(width, 56.), Sense::hover()).0;
         if toggle_row(ui, quick, ic::WAVES, "Reproducción más rápida",
             "Prepara el inicio de la siguiente canción", &mut self.db.fast_playback, self.db.reduce_motion) {
@@ -179,7 +194,7 @@ impl App {
                 Stroke::NONE,
             ));
         }
-        if previous != (eq.on, eq.bands, eq.fade) {
+        if previous != (eq.on, eq.bands, eq.fade, eq.normalize) {
             self.engine.eq.set(eq);
             self.changed();
         }

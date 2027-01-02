@@ -33,7 +33,7 @@ pub(crate) fn surface(ctx: &Context) -> Frame {
         .inner_margin(20)
         .corner_radius(23)
         .stroke(Stroke::new(1., glass::white(44)))
-        .fill(Color32::from_rgba_unmultiplied(24, 24, 31, 246))
+        .fill(finish::surface(Color32::from_rgba_unmultiplied(24, 24, 31, 246)))
 }
 pub(crate) fn key(ui: &mut Ui, r: Rect, icon: &str, label: &str, primary: bool) -> bool {
     let a = hit(ui, r, Sense::click());

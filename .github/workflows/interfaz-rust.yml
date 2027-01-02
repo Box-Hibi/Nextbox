@@ -37,10 +37,19 @@ jobs:
       - name: Comprobar el extractor sin red
         run: ./dist/motor/python/python.exe -B scripts/test_audio.py
       - name: Pruebas de reproducción y medición sin red
+        env:
+          NEXTBOX_SHOTS: capturas
         run: |
           cargo test --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --release --locked stream::probe:: -- --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('capturas/*.png') != ''
+        with:
+          name: Nextbox-Vistas
+          path: |
+            capturas/vista-1240-2*.png
+            capturas/vista-850-2*.png
       - uses: actions/cache/save@v4
         if: always()
         with:
