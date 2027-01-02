@@ -33,7 +33,7 @@ pub(super) fn brand(ui:&Ui,left:f32,small:bool){
 }
 pub(super) fn avatar(app:&mut App,ui:&mut Ui,x:f32){
     let face=Rect::from_center_size(pos2(x,30.),Vec2::splat(32.));
-    let res=hit(ui,face,Sense::click()).on_hover_text("Cuenta y perfil");
+    let res=hit(ui,face,Sense::click()).on_hover_text("Perfil de Discord");
     if let Some(tex)=app.presence.avatar.as_ref(){
         Image::new(tex).corner_radius(16).paint_at(ui,face);
     }else{
@@ -41,7 +41,7 @@ pub(super) fn avatar(app:&mut App,ui:&mut Ui,x:f32){
         let c=app.db.nickname.trim().chars().next().unwrap_or('N').to_uppercase().to_string();
         title_center(ui,face.center(),&c,14.,Color32::from_rgb(255,189,162));
     }
-    if res.clicked(){app.scene.settings=true;app.desk.section=0;}
+    if res.clicked(){app.scene.settings=true;app.desk.section=6;}
 }
 
 fn title_center(ui:&Ui,p:Pos2,s:&str,size:f32,c:Color32){
@@ -177,4 +177,45 @@ pub(crate) fn migrate(db:&mut Library){
     if db.accent_rgb==[183,169,255] {db.accent_rgb=CORAL;}
     db.orbit_stage=0;
     db.mode=gallery::Mode::Normal;
+}
+
+// Keep the same table, selection and drag/drop logic for every playlist.
+pub(super) fn collection_header(app:&mut App,ui:&mut Ui,r:Rect,name:&str){
+    let (label,cover)=match app.page{
+        Page::Likes=>("TU SELECCIÓN",6),
+        Page::Library=>("EN ESTE EQUIPO",2),
+        Page::History=>("ÚLTIMAS ESCUCHAS",3),
+        Page::Downloads=>("SIN CONEXIÓN",5),
+        _=>("PLAYLIST",8),
+    };
+    block(ui,r,17,Color32::from_rgb(28,28,32));
+    if let Page::List(i)=app.page{
+        if let Some(img)=app.playlist_pic(ui,i,1,false){
+            let aspect=r.aspect_ratio()/img.aspect_ratio();
+            let uv=Rect::from_center_size(pos2(0.5,0.5),vec2(aspect.min(1.),aspect.recip().min(1.)));
+            Image::new(&img).uv(uv).corner_radius(17).paint_at(ui,r);
+            ui.painter().rect_filled(r,17,Color32::from_black_alpha(155));
+        }
+        if hit(ui,r,Sense::click()).on_hover_text("Editar playlist").clicked(){
+            app.desk.rename=Some(i);
+            app.new_list=Some(name.to_owned());
+        }
+    }
+    prefs::rim(ui,r,17,glass::white(21));
+    let art=rect(r.left()+16.,r.top()+16.,r.height()-32.,r.height()-32.);
+    if matches!(app.page,Page::List(_)){
+        app.emblem(ui,app.page,art);
+    }else{
+        home::atlas(app,ui,art,cover);
+    }
+    let x=art.right()+24.;
+    let y=r.center().y;
+    let w=r.right()-x-18.;
+    let h=art.height();
+    caption(ui,pos2(x,y-h*0.35),label);
+    title(ui,x,y-2.,name,(h*0.36).min(w/8.).clamp(25.,51.),PAPER,w);
+    let user=app.db.nickname.trim();
+    let count=quantity(app.visible.len());
+    let info=if user.is_empty(){count}else{format!("{user}   ·   {count}")};
+    title(ui,x,y+h*0.35,&info,13.,Color32::from_gray(206),w);
 }

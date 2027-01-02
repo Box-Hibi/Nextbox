@@ -286,6 +286,17 @@ impl App {
             let height=g.size().y;
             let b=rect(r.left(),top-gap*0.35,r.width(),height+gap*0.7).intersect(r);
             if b.is_positive(){
+                let edge=(top-r.top()).min(r.bottom()-top-height);
+                if self.db.interface=="studio" && n!=f && edge<10. {
+                    if edge>0.{
+                        let mut fade=pen.clone();
+                        fade.set_opacity((edge/10.).clamp(0.,1.));
+                        let x=if align_center{r.center().x}else{r.left()+7.};
+                        fade.galley(pos2(x,top),g,WHITE);
+                    }
+                    top+=height+gap;
+                    continue;
+                }
                 if ui.rect_contains_pointer(b)&&words.timed{block(ui,b,10,white(14));}
                 paint(g,top);
                 regions.push((n+start,b));

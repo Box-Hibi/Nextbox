@@ -21,7 +21,7 @@ fn banner(app:&mut App,ui:&Ui,r:Rect){
     prefs::rim(ui,r,19,glass::white(21));
 }
 
-fn atlas(app:&mut App,ui:&Ui,r:Rect,i:usize){
+pub(super) fn atlas(app:&mut App,ui:&Ui,r:Rect,i:usize){
     let state=&mut app.desk.studio_ui;
     if state.sleeves.is_none(){
         state.sleeves=asset(ui.ctx(),"Studio · Radio",include_bytes!("../../../assets/collections.jpg"));
@@ -96,10 +96,10 @@ fn hero(app:&mut App,ui:&mut Ui,r:Rect){
     text(ui,x,y+17.*k,label,if compact{13.}else{16.},Color32::from_gray(228));
     let cy=y+69.*k;
     let d=(43.*k).max(36.);
-    let play=rect(x,cy-d/2.,if compact{134.}else{151.},d);
+    let play=rect(x,cy-d/2.,if compact{143.}else{151.},d);
     let res=hit(ui,play,Sense::click());
     ui.painter().rect_filled(play,26,if res.hovered(){Color32::WHITE}else{PAPER});
-    glyph(ui,pos2(x+25.,cy),if ready{ic::PLAY}else{ic::ARROW_CLOCKWISE},17.,BLACK);
+    glyph(ui,pos2(x+if compact{21.}else{25.},cy),if ready{ic::PLAY}else{ic::ARROW_CLOCKWISE},17.,BLACK);
     title_center(ui,play.center()+vec2(10.,0.),
         if ready{"Reproducir"}else if app.online.loading{"Cargando"}else{"Reintentar"},15.,BLACK);
     if res.clicked() && (ready||!app.online.loading){play_mix(app,false);}

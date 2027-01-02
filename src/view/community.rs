@@ -113,7 +113,11 @@ impl App {
             let header=band(ui,58.);
             Image::new(&self.logo).paint_at(ui,Rect::from_center_size(header.left_center()+vec2(23.,0.),Vec2::splat(46.)));
             title(ui,header.left()+60.,header.center().y-12.,"NEXTBOX PARA WINDOWS",12.,accent(),320.);
-            if env!("CARGO_PKG_VERSION_PRE").starts_with("orbita") {
+            if env!("CARGO_PKG_VERSION_PRE").starts_with("studio") {
+                title(ui,header.left()+60.,header.center().y+12.,"Nextbox Studio",24.,WHITE,320.);
+                ui.label(RichText::new("Prueba tu mix diario o busca una canción con Ctrl + K. Pulsa F11 mientras escuchas para ampliar la portada y seguir la letra.").size(16.));
+                ui.weak("Esta versión usa la biblioteca de pruebas de Motor 2. La versión estable conserva su propia biblioteca.");
+            } else if env!("CARGO_PKG_VERSION_PRE").starts_with("orbita") {
                 title(ui,header.left()+60.,header.center().y+12.,"Prueba de Órbita",24.,WHITE,320.);
                 ui.label(RichText::new("Reproduce una canción y pulsa F11 para elegir Portada, Vinilo o Cine. En Ajustes → Apariencia puedes volver a Nextbox.").size(16.));
                 ui.weak("Esta prueba guarda su propia biblioteca y no se actualiza automáticamente.");

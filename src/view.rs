@@ -1373,6 +1373,7 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong("Color de acento");
                                 for color in [
+                                    studio::CORAL,
                                     [224, 226, 236],
                                     [183, 169, 255],
                                     [131, 177, 255],
@@ -2392,6 +2393,8 @@ impl App {
             _ => ("Cola de reproducción", Color32::from_gray(59)),
         };
         let name = name.to_string();
+        let studio=studio::is_studio(self);
+        if !studio {
         block(ui, r, 0, PANEL);
         let palette = self
             .visible
@@ -2418,12 +2421,19 @@ impl App {
             2.,
             true,
         );
+        }
         let x = r.left() + 20.;
         let end = r.right() - 20.;
         let w = end - x;
         let d = ((r.height() - 275.) * 0.50).clamp(86., 158.);
+        let d=if studio{d.min(134.)}else{d};
         let top = r.top() + 20.;
-        let y = top + d + 41.;
+        let tx = x + d + 22.;
+        let y = top + d + if studio{54.}else{41.};
+        if studio{
+            let heading=if self.page==Page::Library {"Archivos locales"}else{&name};
+            studio::collection_header(self,ui,r.with_max_y(top+d+12.),heading);
+        }else{
         if let Page::List(i) = self.page {
             if let Some(tex) = self.playlist_pic(ui, i, 1, false) {
                 let banner = r.with_max_y(y + 29.);
@@ -2446,7 +2456,6 @@ impl App {
             }
         }
         self.emblem(ui, self.page, rect(x, top, d, d));
-        let tx = x + d + 22.;
         text(
             ui,
             tx,
@@ -2476,6 +2485,7 @@ impl App {
             14.,
             WHITE,
         );
+        }
         if self.page == Page::Downloads {
             if let Some((id, pct, left)) = self.offline.transfer() {
                 let bar = rect(tx, top + d + 1., end - tx, 5.);
@@ -2500,7 +2510,7 @@ impl App {
                 );
             }
         }
-        if play_button(ui, pos2(x + 24., y), 48., true, WHITE) {
+        if play_button(ui, pos2(x + 24., y), 48., true, if studio{accent()}else{WHITE}) {
             self.play(0, false)
         }
         if btn(ui, x + 81., y, ic::SHUFFLE, "Reproducción aleatoria", DIM) {

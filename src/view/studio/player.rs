@@ -38,7 +38,7 @@ pub(super) fn details(app:&mut App,ui:&mut Ui,r:Rect){
     match chosen{
         0=>app.now_panel(ui,body,id),
         1=>{
-            title(ui,x,body.top()+15.,"A continuación",17.,PAPER,w-35.);
+            title(ui,x,body.top()+15.,"Cola de reproducción",17.,PAPER,w-35.);
             if btn(ui,end-13.,body.top()+15.,ic::ARROWS_OUT_SIMPLE,"Editar cola",DIM){app.show_queue();}
             let mut pane=panel(ui,body.with_min_y(body.top()+45.));
             let first=app.now.index.min(app.queue.len());
@@ -65,7 +65,11 @@ pub(super) fn details(app:&mut App,ui:&mut Ui,r:Rect){
             let t=&app.db.tracks[id];
             title(ui,x+63.,row.top()+14.,&t.title,15.,PAPER,w-70.);
             title(ui,x+63.,row.top()+36.,&t.artist,13.,MUTED,w-70.);
-            app.preview_lines(ui,body.with_min_y(135.),id,false);
+            let area=body.with_min_y(135.);
+            if !cfg!(test){
+                app.gallery.search.update(ui.ctx(),id,app.db.remote.get(&id),app.now.duration,app.cache.items.get_mut(&id));
+            }
+            app.orbit_lines(ui,id,area,accent(),None);
         }
     }
 }

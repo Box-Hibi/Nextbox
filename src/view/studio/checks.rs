@@ -66,13 +66,14 @@ fn render_studio(){
     let mut a=example_app(&ctx);
     let mut raster=raster::Raster::default();
     for (w,h) in [(1440usize,900usize),(850,545)]{
-        for name in ["home","now","queue","player","settings"] {
-            a.desk.studio_ui.side=matches!(name,"now"|"queue");
-            a.desk.studio_ui.tab=if name=="queue"{1}else{0};
+        for name in ["home","now","queue","lyrics","player","history","settings"] {
+            a.desk.studio_ui.side=matches!(name,"now"|"queue"|"lyrics");
+            a.desk.studio_ui.tab=match name{"queue"=>1,"lyrics"=>2,_=>0};
+            a.set_page(if name=="history"{Page::History}else{Page::Online});
             a.scene.settings=name=="settings";
             a.desk.section=1;
             a.gallery.open=name=="player";
-            a.online.portraits.insert("artist-0".into(),a.online.pics["demo-000000"].clone());
+            a.online.portraits.insert("artist-0".into(),a.online.pics["demo-000009"].clone());
             let mut buffer=vec![0u32;w*h];
             for _ in 0..3 {
                 let time=ctx.input(|i|i.time)+0.05;
@@ -94,4 +95,39 @@ fn render_studio(){
             }
         }
     }
+}
+
+#[test]
+fn player_and_panel_preserve_playback(){
+    let ctx=Context::default();
+    let mut a=example_app(&ctx);
+    let click=|a:&mut App,x:f32,y:f32|{
+        let pos=pos2(x,y);
+        for state in [None, None, Some(true), Some(false)]{
+            let mut events=vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed)=state{
+                events.push(egui::Event::PointerButton{pos,pressed,button:PointerButton::Primary,modifiers:Modifiers::NONE});
+            }
+            let input=RawInput{screen_rect:Some(rect(0.,0.,1440.,900.)),events,..Default::default()};
+            let _=ctx.run(input,|ctx|{
+                if a.gallery.open{a.player(ctx)}else{a.window(ctx)}
+            });
+        }
+    };
+    click(&mut a,1233.,857.);
+    assert!(a.desk.studio_ui.side);
+    assert_eq!(a.desk.studio_ui.tab,1);
+    click(&mut a,1270.,857.);
+    assert!(a.desk.studio_ui.side);
+    assert_eq!(a.desk.studio_ui.tab,2);
+    click(&mut a,1270.,857.);
+    assert!(!a.desk.studio_ui.side);
+    click(&mut a,48.,857.);
+    assert!(a.gallery.open);
+    click(&mut a,36.,34.);
+    assert!(!a.gallery.open);
+    assert_eq!(a.now.id,Some(0));
+    assert_eq!(a.now.pos,25.6);
+    assert!(a.now.playing);
+    assert_eq!(a.queue,(0..9).collect::<Vec<_>>());
 }
